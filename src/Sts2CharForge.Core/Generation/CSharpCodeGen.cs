@@ -7136,6 +7136,21 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (withComment) w.Line($"// 生成 {nC} 张 {card} 放进{PileZh(pile)}");
             if (!e.HasSpawnModifier)
             {
+                if (pile != "Hand")
+                {
+                    // V0.3.146（用户实测：生成到 = 弃牌堆，打出来却都在手牌里）：
+                    // 非手牌不再走 AddToCombatAndPreview —— 那个 API 是「加进战斗 + 播一次预览」，
+                    // 预览那一步会把牌先摆到手牌上（本体怪物加状态牌时 creator 传 null、也不在手牌区停留），
+                    // 我们这样调用之后牌就留在手牌里了。
+                    // 改成本体另一条**明确落堆**的路：CombatState.CreateCard + AddGeneratedCardToCombat
+                    //（和上面「附加处理」那条分支、复制 / 变化那些效果用的是同一个 API；落哪一摞由 PileType 决定）。
+                    w.Line($"// 非手牌：先建实例、再直接放进{PileZh(pile)}（不走带预览的 AddToCombatAndPreview —— 那会让牌留在手牌里）");
+                    w.Open($"for (int __genIdx = 0; __genIdx < {n}; __genIdx++)");
+                    w.Line($"CardModel __gen = {creatureExpr}.CombatState.CreateCard(ModelDb.Card<{CardTypeExpr(p, card)}>(), {playerArg});");
+                    EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerArg});", countInto);
+                    w.Close();
+                    return;
+                }
                 w.Line($"await CardPileCmd.AddToCombatAndPreview<{CardTypeExpr(p, card)}>({creatureExpr}, PileType.{pile}, {n}, {playerArg});");
                 // V0.2.241：「本张牌这一次打出生成的卡牌数」—— 这一支是整批生成，张数就是那个表达式
                 if (countInto is not null) w.Line($"{countInto} += {n};");

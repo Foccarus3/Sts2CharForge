@@ -33881,9 +33881,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			exhaustGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 2m, SpawnCardId = "Shiv", SpawnTo = "Exhaust" });
 			spawnProbe.Cards.Add(exhaustGen);
 			string exhaustSrc = CSharpCodeGen.CardSource(spawnProbe, exhaustGen, 0);
-			Check("生成到消耗牌堆 → 走本体那套 CardPileCmd + PileType.Exhaust（消耗牌堆也是战斗内牌堆，本体允许直接放）",
-				exhaustSrc.Contains("CardPileCmd.AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Shiv>(base.Owner.Creature, PileType.Exhaust, 2, base.Owner)"),
-				exhaustSrc.Contains("PileType.Exhaust") ? "对" : "没写 Exhaust");
+			Check("V0.3.146：生成到消耗牌堆 → 明确建实例 + AddGeneratedCardToCombat（不走带预览的 AddToCombatAndPreview —— 那会让牌留在手牌里）",
+				exhaustSrc.Contains("CreateCard(ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Shiv>(), base.Owner)")
+				&& exhaustSrc.Contains("CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Exhaust, base.Owner)")
+				&& !exhaustSrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Shiv>(base.Owner.Creature, PileType.Exhaust"),
+				exhaustSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddGeneratedCardToCombat"))?.Trim() ?? "没写 Exhaust");
 			Check("卡面描述写「放入消耗牌堆」", LocalizationGen.CardsJson(spawnProbe).Contains("放入消耗牌堆"), "描述对");
 			Check("校验器会提示「生成到消耗牌堆 = 不经过手牌 / 抽牌堆，抽不到它」",
 				ProfileValidator.Validate(spawnProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("直接进消耗牌堆")), "提示在");
@@ -33893,6 +33895,42 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			spawnProbe.Cards.Add(exhaustGen2);
 			Check("带附加处理的那条路径也用 PileType.Exhaust",
 				CSharpCodeGen.CardSource(spawnProbe, exhaustGen2, 0).Contains("AddGeneratedCardToCombat(__gen, PileType.Exhaust, base.Owner)"), "对");
+
+			// ===== V0.3.146（用户实测：生成到 = 弃牌堆，打出来却都留在手牌里）=====
+			{
+				CharacterProfile spawn146 = ProfileFactory.Sample();
+				CardSpec discardGen = new CardSpec { Name = "自检生成到弃牌堆146", ClassName = "UiCheckSpawnDiscard146", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				discardGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 3m, SpawnCardId = "Shiv", SpawnTo = "Discard" });
+				spawn146.Cards.Add(discardGen);
+				string discardSrc = CSharpCodeGen.CardSource(spawn146, discardGen, 0);
+				Check("V0.3.146：生成到弃牌堆 → CreateCard + AddGeneratedCardToCombat(PileType.Discard)，不再用带预览的那个 API",
+					discardSrc.Contains("CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Discard, base.Owner)")
+					&& !discardSrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Shiv>(base.Owner.Creature, PileType.Discard"),
+					discardSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("PileType.Discard"))?.Trim() ?? "(没找到)");
+				CardSpec drawGen = new CardSpec { Name = "自检生成到抽牌堆146", ClassName = "UiCheckSpawnDraw146", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				drawGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 2m, SpawnCardId = "Shiv", SpawnTo = "Draw" });
+				spawn146.Cards.Add(drawGen);
+				Check("V0.3.146：生成到抽牌堆同样明确落堆（PileType.Draw）",
+					CSharpCodeGen.CardSource(spawn146, drawGen, 0).Contains("CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Draw, base.Owner)"), "抽牌堆");
+				Check("V0.3.146（红线）：生成到 = 手牌（默认档）还是原来的 AddToCombatAndPreview，一个字都没变",
+					CSharpCodeGen.CardSource(spawn146, exhaustGen, 0).Length > 0
+					&& CSharpCodeGen.CardSource(spawnProbe, new CardSpec { Name = "x", ClassName = "UiCheckHand146", CardType = "Skill", Cost = 1, Effects = { new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnCardId = "Shiv", SpawnTo = "Hand" } } }, 0)
+						.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Shiv>(base.Owner.Creature, PileType.Hand, 1, base.Owner)"),
+					"手牌档没动");
+				// 状态链的默认档 playerExpr 是 Creature（base.Owner）—— 非手牌那条路必须换成 Player（base.Owner.Player），否则编译不过
+				CharacterProfile spawnPow146 = ProfileFactory.Sample();
+				spawnPow146.CustomPowers.Clear();
+				spawnPow146.CustomPowers.Add(new CustomPowerSpec
+				{
+					Name = "自检状态生成弃牌堆146", ClassName = "UiCheckSpawnPower146", Type = "Buff",
+					Triggers = { new PowerTriggerSpec { Kind = "TurnStart", Effects = { new EffectSpec { Kind = "GenerateCard", Amount = 2m, SpawnCardId = "Shiv", SpawnTo = "Discard" } } } },
+				});
+				string powSrc146 = CustomPowerGen.Source(spawnPow146, spawnPow146.CustomPowers[0], 0);
+				Check("V0.3.146：状态链里「生成到弃牌堆」用 Player 建实例（base.Owner.Player），不会把 Creature 传进 CreateCard",
+					powSrc146.Contains("CreateCard(ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Shiv>(), base.Owner.Player)")
+					&& powSrc146.Contains("AddGeneratedCardToCombat(__gen, PileType.Discard, base.Owner.Player)"),
+					powSrc146.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CreateCard("))?.Trim() ?? "(没找到)");
+			}
 			// 状态触发器里的「生成卡牌」也用归一化后的值
 			CharacterProfile spawnPowerProbe = ProfileFactory.Sample();
 			spawnPowerProbe.CustomPowers.Clear();
