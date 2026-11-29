@@ -1419,7 +1419,7 @@ public static class ForgeGraphGen
         // V0.2.367：插件贡献的触发时机自带签名 → 原样写（方法名 / 参数由插件作者负责，
         // 写错是编译期报错 CS0115 之类，不会静默失效）。
         if (!string.IsNullOrWhiteSpace(t.Signature))
-            return "public override " + t.Signature.Trim();
+            return CSharpCodeGen.OverrideModifier(t.Signature) + " override " + t.Signature.Trim();   // V0.3.147：protected 钩子
         if (string.Equals(ctx.Scope, "Relic", StringComparison.Ordinal)
             && !string.Equals(t.Id, ForgeTimings.RelicClicked, StringComparison.Ordinal)
             && !string.Equals(t.Id, ForgeTimings.HpBelow, StringComparison.Ordinal))
@@ -1437,6 +1437,9 @@ public static class ForgeGraphGen
             //（不漏这一条的话会落到最后那个默认分支，生成 `AfterFlush(PlayerChoiceContext)` 这个**不存在的签名**，
             //  整个工程 CS0114 / CS0115）。
             "AfterFlush" => "public override async Task AfterFlush(PlayerChoiceContext choiceContext, Player player, IReadOnlyCollection<CardModel> flushedCards, IReadOnlyCollection<CardModel> retainedCards)",
+            // V0.3.147：和诅咒同一个钩子（本体 CardModel.OnTurnEndInHand 是 **protected**）——
+            // 写 public override 会 CS0507，整个工程编译不过（用户报的正是这条）。
+            "OnTurnEndInHand" => "protected override async Task OnTurnEndInHand(PlayerChoiceContext choiceContext)",
             "AfterCardPlayed" => "public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)",
             "AfterObtained" => "public override async Task AfterObtained()",
             "BeforeSideTurnStart" => "public override async Task BeforeSideTurnStart(PlayerChoiceContext choiceContext, CombatSide side, IReadOnlyList<Creature> participants, ICombatState combatState)",
@@ -1483,6 +1486,11 @@ public static class ForgeGraphGen
         if (methodName is null && !ctx.HasRoom) ctx = ctx with { AllowCardReward = false };
         else if (canReward) ctx = ctx with { AllowCardReward = true };
 
+        // V0.3.147：OnTurnEndInHand 必须**同时**把 HasTurnEndInHandEffect 改成 true，否则本体根本不会调那个钩子
+        //（本体注释写得很清楚）。两块布都撞上这个钩子时由 EmitGraphOnlyHookContainers 那边的壳统一声明，
+        // 嵌进卡自己钩子时（methodName 非空）由卡那一份声明 —— 这里只管「图自己 override」这一种。
+        if (methodName is null && string.Equals(plan.Timing.Hook, "OnTurnEndInHand", StringComparison.Ordinal))
+            sb.AppendLine("    public override bool HasTurnEndInHandEffect => true;");
         sb.AppendLine($"    {Signature(plan.Timing, ctx, methodName)}");
         sb.AppendLine("    {");
         // V0.2.176：「转化为先古卡」的预览收集列表（这条链上用到它才声明）

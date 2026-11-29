@@ -1161,7 +1161,7 @@ public static class CustomPowerGen
         string when = PowerTriggers.Find(kind)?.Display ?? kind;
         w.Line();
         w.Line($"// ===== 触发时机：{when}（插件自定义钩子 {plug.Hook}）=====");
-        w.Open("public override " + sig);
+        w.Open(CSharpCodeGen.OverrideModifier(sig) + " override " + sig);   // V0.3.147：protected 钩子别写成 public（CS0507）
         // 签名里声明了 choiceContext 才补它（否则会 CS0103 / 多余的局部变量）
         if (sig.Contains("PlayerChoiceContext choiceContext", StringComparison.Ordinal))
             EmitChoiceContextBootstrap(w, kind, items);

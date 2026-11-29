@@ -1236,8 +1236,10 @@ public static class ProfileValidator
             // 那就必须在这里**报错**，不能让用户看到「生成成功、编译成功、游戏里没反应」。
             foreach (string ovHook in ForgeGraphGen.CardGraphOverlapHooks(c))
             {
+                // V0.3.147：「回合结束时还在手牌里」（OnTurnEndInHand）也进了这份内置清单 ——
+                // 生成端 EmitGraphOnlyHookContainers 会为它写唯一那个壳 override（protected + HasTurnEndInHandEffect）。
                 bool builtin = ovHook is "AfterCardExhausted" or "AfterCardDiscarded" or "AfterCardDrawn"
-                    or "AfterCardPlayed" or "AfterFlush";
+                    or "AfterCardPlayed" or "AfterFlush" or "OnTurnEndInHand";
                 bool pluginSig = ForgeTimings.All.Any(t => !string.IsNullOrWhiteSpace(t.Signature)
                     && string.Equals(t.Hook, ovHook, StringComparison.Ordinal));
                 if (!builtin && !pluginSig)

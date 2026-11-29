@@ -25,6 +25,11 @@ public static class ForgeTimings
     public const string CardDrawn = "CardDrawn";
     /// <summary>卡牌（用户要求 V0.2.128）：这张牌被保留时 —— 和「卡牌」页「卡牌时机」那一档同名同语义。</summary>
     public const string CardRetained = "Retained";
+    /// <summary>
+    /// V0.3.147（用户要求「想调用诅咒的触发时机给不是诅咒的牌」）：
+    /// 回合结束时这张牌还在手牌里（本体 <c>CardModel.OnTurnEndInHand</c>，诅咒一直用的就是这个钩子）。
+    /// </summary>
+    public const string CardTurnEndInHand = "TurnEndInHand";
     public const string PotionUsed = "PotionUsed";
     public const string Obtained = "Obtained";
     public const string CombatStart = "CombatStart";
@@ -111,6 +116,12 @@ public static class ForgeTimings
         new TimingOption(CardRetained, "这张牌被保留时", "Card", "AfterFlush",
             "本体没有「被保留」这个钩子，它丢手牌时会把「这回合留下的牌」交出来（AfterFlush）——"
             + "判据 = 有「保留」关键词 / 这回合被单回合保留 / 整手牌都不丢。"),
+        // V0.3.147（用户要求「想调用诅咒的触发时机给不是诅咒的牌」）：诅咒一路用的就是这个钩子
+        //（CardModel.OnTurnEndInHand，本体是 protected → 生成端按 protected override 写）。
+        // 同时要声明 HasTurnEndInHandEffect => true，否则本体根本不会调它。
+        new TimingOption(CardTurnEndInHand, "回合结束时还在手牌里", "Card", "OnTurnEndInHand",
+            "和诅咒同一个钩子（CardModel.OnTurnEndInHand）：你的回合结束时这张牌还在手牌里就跑一次"
+            + "（打出去了 / 不在手上不触发）。它不要求这张牌是诅咒 —— 普通卡也能用。"),
 
         // ===== 药水 =====
         new TimingOption(PotionUsed, "药水被使用时", "Potion", "Use", "本体药水就是 Use()（喝下这瓶药水时执行）。"),

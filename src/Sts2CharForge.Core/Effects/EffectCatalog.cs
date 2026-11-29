@@ -2066,6 +2066,11 @@ public static class EffectCatalog
         // 挂的钩子是 AbstractModel.AfterCurrentHpChanged(creature, delta)，delta < 0 就是掉了血。
         new CardTimingOption("HpLost", "失去生命时"),
         new CardTimingOption("HpHealed", "回复生命时"),
+        // V0.3.147（用户要求「想调用诅咒的触发时机给不是诅咒的牌」）：诅咒一直用的就是本体的
+        // CardModel.OnTurnEndInHand（「在你的回合结束时，如果这张牌在你的手牌中」）。
+        // 本体那个钩子是 protected，而且必须同时声明 HasTurnEndInHandEffect => true 才会被调用 ——
+        // 这两句都由生成端按这条时机写出来（见 CSharpCodeGen.EmitCardTimingHooks 的 case "TurnEndInHand"）。
+        new CardTimingOption("TurnEndInHand", "回合结束仍在手牌中"),
     };
 
     /// <summary>存档里 Timing 字段的默认值（= 下拉第一项「被消耗」，也是老存档缺这一项时的退路）。</summary>
@@ -2091,6 +2096,7 @@ public static class EffectCatalog
         "DiscardedByScry" => "当这张牌因预见被丢弃时",
         "Transformed" => "当这张牌被变化（被变成别的牌）时",
         "GivenKeyword" => "当这张牌被给予自定义关键词时",
+        "TurnEndInHand" => "当这张牌在你的回合结束时还在手牌中",
         _ => "当这张牌被" + CardTimingZh(id) + "时",
     };
 

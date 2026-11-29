@@ -19310,9 +19310,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				list26.Any((ComboBox c) => c.ItemsSource == ConditionTargets && BindingOperations.GetBinding(c, Selector.SelectedValueProperty)?.Path?.Path == "Condition.Target"),
 				$"{ConditionTargets.Count} 个指向对象");
 			// 需求⑩：条件选到「卡牌时机」时，条件区底下要出现「子时机」下拉（被消耗 / 被生成 / 被保留 / 被丢弃 / 被变化 / 被给予自定义关键词）
-			Check("每条效果的「条件选项」有「卡牌时机」的子时机下拉（绑 Condition.Timing，8 个候选）",
+			// V0.3.147：又加了「回合结束仍在手牌中」→ 10 个（数量跟着表走，别再写死）
+			Check("每条效果的「条件选项」有「卡牌时机」的子时机下拉（绑 Condition.Timing，候选 = 卡牌时机表）",
 				list26.Any((ComboBox c) => c.ItemsSource == ConditionTimings && BindingOperations.GetBinding(c, Selector.SelectedValueProperty)?.Path?.Path == "Condition.Timing")
-				&& ConditionTimings.Count == 9,
+				&& ConditionTimings.Count == EffectCatalog.CardTimings.Count,
 				$"{ConditionTimings.Count} 个子时机");
 			List<CheckBox> list27 = new List<CheckBox>();
 			CollectCheckBoxes(groupBox, list27);
@@ -23201,7 +23202,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& CustomPowerGen.PowerHookOf("CombatEnd") == "CombatVictory", "同一份");
 				Check("状态那一档的时机没有混进卡牌 / 药水 / 遗物那三档（默认档输出不变的前提）",
 					ForgeTimings.For("Card").All(x => x.Scope == "Card")
-					&& ForgeTimings.For("Card").Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == 7
+					&& ForgeTimings.For("Card").Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == 8   // V0.3.147：+「回合结束时还在手牌里」
 					&& ForgeTimings.For("Potion").Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == 1
 					&& ForgeTimings.For("Relic").All(x => x.Scope == "Relic"), "各归各档");
 
@@ -40997,9 +40998,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			//（本体「战鼓」DrumOfBattle 的做法），所以断言要同时看「钩子挂对了」和「OnPlay 里没有它」。
 			Check("条件选项里有「卡牌时机」，而且只给卡牌用（遗物 / 药水 / 自定义状态没有「这张牌被消耗」这一说）",
 				EffectCatalog.Conditions.Any((ConditionOption o) => o.Id == "CardTiming" && o.ForCard && !o.ForRelic && !o.ForPower && o.NeedsTiming), "在");
-			Check("「卡牌时机」的子时机齐、中文名就是需求里那几个 + 后加的「失去生命时」「因预见而被丢弃时」",
+			Check("「卡牌时机」的子时机齐、中文名就是需求里那几个 + 后加的「失去生命时」「因预见而被丢弃时」「回合结束仍在手牌中」",
 				ConditionTimings.Select((CardTimingOption t) => t.Display)
-					.SequenceEqual(new[] { "被消耗", "被生成", "被保留", "被丢弃", "因预见而被丢弃时", "被变化", "被给予自定义关键词", "失去生命时", "回复生命时" }),
+					.SequenceEqual(new[] { "被消耗", "被生成", "被保留", "被丢弃", "因预见而被丢弃时", "被变化", "被给予自定义关键词", "失去生命时", "回复生命时", "回合结束仍在手牌中" }),
 				string.Join(" / ", ConditionTimings.Select((CardTimingOption t) => t.Display)));
 			Check("「卡牌时机」不在遗物 / 自定义状态的条件表里（选了会被校验器拦住）",
 				!RelicConditions.Any((ConditionOption o) => o.Id == "CardTiming")
@@ -45186,6 +45187,46 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				catch (Exception exv25)
 				{
 					Check("V0.3.25：两布 OnTurnEndInHand", false, "异常：" + exv25.Message);
+				}
+				// ----- V0.3.147（用户要求「想调用诅咒的触发时机给不是诅咒的牌」）-----
+				try
+				{
+					Check("V0.3.147：卡牌时机里有「回合结束仍在手牌中」（和诅咒同一个钩子，普通卡也能选）",
+						EffectCatalog.CardTimings.Any((CardTimingOption o) => o.Id == "TurnEndInHand" && o.Display.Contains("回合结束"))
+						&& CSharpCodeGen.CardTimingMethodName("TurnEndInHand") == "OnTurnEndInHand",
+						EffectCatalog.CardTimingZh("TurnEndInHand"));
+					Check("V0.3.147：本体这几个钩子是 protected（写 public override 就是 CS0507）——修饰符按签名算",
+						CSharpCodeGen.OverrideModifier("async Task OnTurnEndInHand(PlayerChoiceContext choiceContext)") == "protected"
+						&& CSharpCodeGen.OverrideModifier("async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)") == "protected"
+						&& CSharpCodeGen.OverrideModifier("async Task OnUse(PlayerChoiceContext choiceContext, Creature? target)") == "protected"
+						&& CSharpCodeGen.OverrideModifier("async Task AfterObtained()") == "public",
+						"OnTurnEndInHand/OnPlay/OnUse=protected、其它=public");
+
+					// 普通（非诅咒）卡：选这条卡牌时机 → 生成 protected override + HasTurnEndInHandEffect
+					var v147 = ProfileFactory.Sample();
+					v147.Cards.Clear(); v147.Curses.Clear(); v147.AncientCards.Clear();
+					var v147Card = new CardSpec { Name = "普通卡回合结束还在手牌", ClassName = "UiCheckCardTurnEnd147", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					v147Card.Effects.Add(new EffectSpec
+					{
+						Kind = "Block", Amount = 3m, TargetSide = "Self",
+						Condition = new ConditionSpec { Kind = "CardTiming", Timing = "TurnEndInHand" },
+					});
+					v147.Cards.Add(v147Card);
+					string v147Src = CSharpCodeGen.CardSource(v147, v147Card, 0);
+					Check("V0.3.147：普通卡用「回合结束仍在手牌中」→ 生成 protected override OnTurnEndInHand（不是 public）",
+						v147Src.Contains("protected override async Task OnTurnEndInHand(PlayerChoiceContext choiceContext)")
+						&& !v147Src.Contains("public override async Task OnTurnEndInHand("),
+						v147Src.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("OnTurnEndInHand("))?.Trim() ?? "(没找到)");
+					Check("V0.3.147：同时声明 HasTurnEndInHandEffect => true（缺了本体根本不调这个钩子）",
+						v147Src.Contains("public override bool HasTurnEndInHandEffect => true;"), "属性在");
+					Check("V0.3.147：钩子体里写了回读标记 CET:CardTiming=TurnEndInHand",
+						v147Src.Contains("// CET:CardTiming=TurnEndInHand"), "标记在");
+					Check("V0.3.147：这条时机不要求牌是诅咒（普通卡 / 非诅咒列表照样生成得出来）",
+						!v147Card.IsCurseCard && v147Src.Length > 0, "普通卡");
+				}
+				catch (Exception exv147)
+				{
+					Check("V0.3.147：卡牌时机「回合结束仍在手牌中」", false, "异常：" + exv147.Message);
 				}
 				// ----- V0.3.26：自定义状态的效果下拉只留 PowerKinds（下面那份全量下拉要藏掉） -----
 				try

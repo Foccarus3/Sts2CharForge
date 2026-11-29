@@ -6301,6 +6301,26 @@ public static class ExtraResourceEnergyCounterDiagPatch
     // 就合并进同一个 override，按效果列表顺序执行（和本体多效果卡的写法一致）。
 
     /// <summary>
+    /// V0.3.147：给插件 / 图里带来的**原始签名**加 override 时，修饰符必须和基类一致。
+    ///
+    /// <para>本体有几个钩子是 <c>protected virtual</c>（实测 sts2.dll：<c>CardModel.OnPlay</c> /
+    /// <c>OnTurnEndInHand</c> / <c>OnUpgrade</c>、<c>PotionModel.OnUse</c>）—— 对它们写
+    /// <c>public override</c> 直接 **CS0507**（不能更改访问修饰符），整个模组编译不过。
+    /// 以前这些地方一律硬写 <c>"public override "</c>，于是「回合结束还在手牌里」这个诅咒时机
+    /// 想用在普通卡上时就被卡住了（用户报的正是这条）。</para>
+    /// </summary>
+    public static string OverrideModifier(string? signature)
+    {
+        string s = signature ?? "";
+        return s.Contains("OnTurnEndInHand(", StringComparison.Ordinal)
+            || s.Contains("OnPlay(", StringComparison.Ordinal)
+            || s.Contains("OnUpgrade(", StringComparison.Ordinal)
+            || s.Contains("OnUse(", StringComparison.Ordinal)
+                ? "protected"
+                : "public";
+    }
+
+    /// <summary>
     /// 「卡牌时机」子时机 → 生成出来的**方法名**。回读（<see cref="ProjectRecovery"/>）按它把方法体抠出来，
     /// 所以这里和 <see cref="EmitCardTimingHooks"/> 里写的签名必须一致（改一处就得改另一处）。
     /// 被变化 / 被给予自定义关键词用的是**另一个方法名**（本体那个钩子是同步 void，效果体在私有异步方法里；
@@ -6319,6 +6339,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 而 EmitCardTimingHooks 里 HpLost 明明开的是 AfterCurrentHpChanged（两处口径不一致，
         // 按方法名认时机的代码会认错）。这里补上，和那个 switch 对齐。
         "HpLost" or "HpHealed" => "AfterCurrentHpChanged",
+        // V0.3.147：回合结束还在手牌里 —— 和诅咒同一个本体钩子（protected virtual）。
+        "TurnEndInHand" => "OnTurnEndInHand",
         _ => "AfterCardExhausted",
     };
 
@@ -6373,6 +6395,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 "AfterCardDrawn" => "public override async Task AfterCardDrawn(PlayerChoiceContext choiceContext, CardModel card, bool fromHandDraw)",
                 "AfterCardPlayed" => "public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)",
                 "AfterFlush" => "public override async Task AfterFlush(PlayerChoiceContext choiceContext, Player player, IReadOnlyCollection<CardModel> flushedCards, IReadOnlyCollection<CardModel> retainedCards)",
+                // V0.3.147：和诅咒同一个钩子，本体是 **protected** → 壳 override 也必须写 protected（CS0507）
+                "OnTurnEndInHand" => "protected override async Task OnTurnEndInHand(PlayerChoiceContext choiceContext)",
                 _ => null,
             };
             // V0.3.5（缺陷报告：插件触发时机在两张布上会生成孤儿方法）：
@@ -6386,7 +6410,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     && string.Equals(t.Hook, hook, StringComparison.Ordinal));
                 if (plugOpt is not null)
                 {
-                    sig = "public override " + plugOpt.Signature.Trim();
+                    sig = OverrideModifier(plugOpt.Signature) + " override " + plugOpt.Signature.Trim();   // V0.3.147：protected 钩子别写成 public
                     plugGuard = string.IsNullOrWhiteSpace(plugOpt.PluginGuard) ? null : plugOpt.PluginGuard.Trim();
                 }
             }
@@ -6720,6 +6744,26 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     if (!bodyAwaits) w.Line("await Task.CompletedTask;");
                     if (needsCardPlay) EmitCardPlayPlaceholder(w);
                     EmitCardTimingBody(w, p, effects, cardVars, xPlus, timingCostIsX, timingStarCostIsX);
+                    w.Close();
+                    break;
+
+                case "TurnEndInHand":
+                    // V0.3.147（用户要求「想调用诅咒的触发时机给不是诅咒的牌」）：诅咒一直走的就是这条本体钩子
+                    //（CardModel.OnTurnEndInHand，protected virtual）—— 普通卡也能用，不要求是诅咒。
+                    // ⚠ 两句缺一不可：钩子本体是 protected（写 public override 直接 CS0507），
+                    //   而且必须同时把 HasTurnEndInHandEffect 改成 true，否则本体根本不会调它（见本体注释）。
+                    w.Line()
+                     .Line("// 卡牌时机「回合结束仍在手牌中」：和诅咒同一个钩子（本体 CardModel.OnTurnEndInHand，protected）")
+                     .Line("// 本体要求同时把 HasTurnEndInHandEffect 改成 true —— 否则这个钩子根本不会被调用")
+                     .Line("public override bool HasTurnEndInHandEffect => true;")
+                     .Open("protected override async Task OnTurnEndInHand(PlayerChoiceContext choiceContext)")
+                     .Line("if (base.CombatState is null) return;")
+                     .Line("// CET:CardTiming=TurnEndInHand");
+                    if (!bodyAwaits) w.Line("await Task.CompletedTask;   // 这几条效果都不 await（补一句，免得 async 方法里没有 await）");
+                    if (needsCardPlay) EmitCardPlayPlaceholder(w);
+                    EmitCardTimingBody(w, p, effects, cardVars, xPlus, timingCostIsX, timingStarCostIsX);
+                    // 图上也有这一支时嵌进来的那一块（和诅咒体同一个钩子，走同一份嵌套调用）
+                    EmitNestedForgeGraphCall(w, c, "OnTurnEndInHand");
                     w.Close();
                     break;
 
@@ -12766,8 +12810,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         var plugTrigger = Plugins.PluginRegistry.TriggerOf(r.Trigger);
         bool customPluginTrigger = plugTrigger is not null && !string.IsNullOrWhiteSpace(plugTrigger.Signature);
         string? customSignature = customPluginTrigger ? plugTrigger!.Signature.Trim() : null;
-        if (customSignature is not null && !customSignature.StartsWith("public ", StringComparison.Ordinal))
-            customSignature = "public override " + customSignature;
+        if (customSignature is not null && !customSignature.StartsWith("public ", StringComparison.Ordinal)
+            && !customSignature.StartsWith("protected ", StringComparison.Ordinal))
+            customSignature = OverrideModifier(customSignature) + " override " + customSignature;   // V0.3.147：protected 钩子
         // 「获得时」的钩子没有 choiceContext，需要的时候生成端自己造一个（见 CanBootstrapContext）；
         // 「每消耗一个能量 / 每消耗一个额外资源量 / 生成卡牌时」同样没有，但那三条在战斗里 ——
         // 按本体 Hook.cs 的做法造 HookPlayerChoiceContext（见 BootstrapInCombat）。
@@ -14108,7 +14153,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
             && !string.IsNullOrWhiteSpace(customPlug.Signature))
         {
             string sig = customPlug.Signature.Trim();
-            return sig.StartsWith("public ", StringComparison.Ordinal) ? sig : "public override " + sig;
+            return sig.StartsWith("public ", StringComparison.Ordinal) || sig.StartsWith("protected ", StringComparison.Ordinal)
+                ? sig
+                : OverrideModifier(sig) + " override " + sig;   // V0.3.147：protected 钩子别写成 public（CS0507）
         }
         return triggerId switch
     {
