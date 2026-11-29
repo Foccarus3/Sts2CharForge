@@ -2298,11 +2298,26 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// <summary>取绝对值的那层壳（负数效果用；字面量和 DynamicVars 取值都适用）。</summary>
     internal static string AbsExpr(string expr) => $"System.Math.Abs({expr})";
 
+    /// <summary>
+    /// V0.3.148：「获得 N」这类效果的数值**运行时才可能是负数**（例：公式写 <c>-ThisPowerAmount</c>）。
+    ///
+    /// <para>本体的 <c>PlayerCmd.GainGold</c> / <c>GainEnergy</c> 第一句就是
+    /// <c>if (!(amount &gt; 0m)) return;</c> —— 传负数**什么都不做**（不是扣钱）。
+    /// 生成期能折出正负的（字面量 / 纯常数公式）已经走 <see cref="IsNegativeAmount"/> 分成两支；
+    /// 折不出来的（公式里带运行时量）以前一律按「获得」生成 → 负数公式静默失效（用户实测：
+    /// 金币该扣不扣）。这一档改成运行时按符号分开走。</para>
+    /// </summary>
+    internal static bool AmountSignUnknown(EffectSpec e, bool useX) =>
+        e.UsesAmountFormula && !(useX && e.AmountIsXEffective) && !IsNegativeFormulaAmount(e, useX);
+
     /// <summary>「获得 N 点能量」那一行（N 是负数时生成 LoseEnergy，数值取绝对值）。</summary>
     internal static string GainEnergyLine(EffectSpec e, string amt, bool useX, string ownerExpr) =>
         IsNegativeAmount(e, useX)
             ? $"await PlayerCmd.LoseEnergy({AbsExpr(amt)}, {ownerExpr});   // 负数 = 失去（本体 GainEnergy 对非正数直接返回）"
-            : $"await PlayerCmd.GainEnergy({amt}, {ownerExpr});";
+            : AmountSignUnknown(e, useX)
+                // 公式可能算出负数：先落成局部变量，再按符号分两支（GainEnergy 负数直接 return，扣能量必须走 LoseEnergy）
+                ? $"{{ decimal __fgEnergy = {amt}; await (__fgEnergy >= 0m ? PlayerCmd.GainEnergy(__fgEnergy, {ownerExpr}) : PlayerCmd.LoseEnergy(-(__fgEnergy), {ownerExpr})); }}   // 公式可能为负：正 = 获得、负 = 失去（本体 GainEnergy 对非正数直接返回）"
+                : $"await PlayerCmd.GainEnergy({amt}, {ownerExpr});";
 
     /// <summary>
     /// 「施加增益/减益 N 层」那一行。
@@ -2414,7 +2429,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static string GainGoldLine(EffectSpec e, string amt, bool useX, string ownerExpr) =>
         IsNegativeAmount(e, useX)
             ? $"await PlayerCmd.LoseGold({AbsExpr(amt)}, {ownerExpr});   // 负数 = 扣除（本体 GainGold 对非正数直接返回）"
-            : $"await PlayerCmd.GainGold({amt}, {ownerExpr});";
+            : AmountSignUnknown(e, useX)
+                // 公式可能算出负数：先落成局部变量，再按符号分两支（GainGold 负数直接 return，扣钱必须走 LoseGold）
+                ? $"{{ decimal __fgGold = {amt}; await (__fgGold >= 0m ? PlayerCmd.GainGold(__fgGold, {ownerExpr}) : PlayerCmd.LoseGold(-(__fgGold), {ownerExpr})); }}   // 公式可能为负：正 = 获得、负 = 扣除（本体 GainGold 对非正数直接返回）"
+                : $"await PlayerCmd.GainGold({amt}, {ownerExpr});";
 
     /// <summary>
     /// 把「对某个**玩家**做一件事」（获得能量 / 金币）按作用对象展开（V0.2.306，用户要求

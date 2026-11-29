@@ -25290,6 +25290,78 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					aePlainSrc.Contains("PlayerCmd.GainEnergy(base.DynamicVars.Energy.BaseValue, base.Owner)")
 					&& !aePlainSrc.Contains("__allyPlayer"), "没变");
 
+				// ===== V0.3.148（用户报：获得金币填了 -参数 的公式，游戏里该扣不扣）=====
+				// 本体 PlayerCmd.GainGold / GainEnergy 第一句就是 `if (!(amount > 0m)) return;` ——
+				// 负数**什么都不做**（不是扣钱）。生成期折不出正负的公式必须运行时按符号分两支。
+				{
+					var gsProf = ProfileFactory.Sample();
+					var gsNeg = new CardSpec { Name = "自检金币负公式", ClassName = "UiCheckGoldNegFormula", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					gsNeg.Effects.Add(new EffectSpec { Kind = "Gold", Amount = 1m, AmountFormula = "-X", TargetSide = "Self" });
+					var gsPos = new CardSpec { Name = "自检金币正数", ClassName = "UiCheckGoldPos", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					gsPos.Effects.Add(new EffectSpec { Kind = "Gold", Amount = 5m, TargetSide = "Self" });
+					var gsLitNeg = new CardSpec { Name = "自检金币负字面量", ClassName = "UiCheckGoldLitNeg", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					gsLitNeg.Effects.Add(new EffectSpec { Kind = "Gold", Amount = -3m, TargetSide = "Self" });
+					gsProf.Cards.Add(gsNeg);
+					gsProf.Cards.Add(gsPos);
+					gsProf.Cards.Add(gsLitNeg);
+					string gsNegSrc = CSharpCodeGen.CardSource(gsProf, gsNeg, 0);
+					Check("V0.3.148：金币效果填「-X」这种运行时公式 → 生成按符号分两支（正 GainGold / 负 LoseGold），不再直接 GainGold(负数)",
+						gsNegSrc.Contains("decimal __fgGold = -(__X);")
+						&& gsNegSrc.Contains("__fgGold >= 0m ? PlayerCmd.GainGold(__fgGold, base.Owner)")
+						&& gsNegSrc.Contains("PlayerCmd.LoseGold(-(__fgGold), base.Owner)")
+						&& !gsNegSrc.Contains("await PlayerCmd.GainGold(-(__X)"),
+						gsNegSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgGold"))?.Trim() ?? "(没生成)");
+					Check("V0.3.148：（红线）金币字面量正数还是老写法 GainGold（不套分支）",
+						CSharpCodeGen.CardSource(gsProf, gsPos, 0).Contains("await PlayerCmd.GainGold(base.DynamicVars[\"Gold\"].BaseValue, base.Owner);")
+						&& !CSharpCodeGen.CardSource(gsProf, gsPos, 0).Contains("__fgGold"), "老写法");
+					Check("V0.3.148：（红线）金币字面量负数还是老写法 LoseGold(Math.Abs(…))（不套分支）",
+						CSharpCodeGen.CardSource(gsProf, gsLitNeg, 0).Contains("await PlayerCmd.LoseGold(System.Math.Abs(base.DynamicVars[\"Gold\"].BaseValue), base.Owner);"),
+						"老写法");
+
+					// 锻造图那条链（用户实际踩到的就是它：状态图里「获得金币」公式 = -ThisPowerAmount）
+					var ggProf = ProfileFactory.Sample();
+					var ggCard = new CardSpec { Name = "自检图金币负公式", ClassName = "UiCheckGraphGoldNeg", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					ForgeGraphSpec MkGold(string amountText)
+					{
+						var g = new ForgeGraphSpec();
+						var t = new ForgeNodeSpec { Kind = "Trigger", X = 10, Y = 10 };
+						t.SetField("Timing", ForgeTimings.CardPlayed);
+						var f = new ForgeNodeSpec { Kind = "Effect", X = 300, Y = 10 };
+						f.SetField("Effect", "Gold");
+						f.SetField("Amount", amountText);
+						g.Nodes.AddRange(new[] { t, f });
+						g.Links.Add(new ForgeLinkSpec { From = t.Id, To = f.Id, FromPort = 0, ToPort = 0 });
+						return g;
+					}
+					ggCard.ForgeGraph = MkGold("-X");
+					ggProf.Cards.Add(ggCard);
+					string ggSrc = CSharpCodeGen.CardSource(ggProf, ggCard, 0);
+					Check("V0.3.148：锻造图的「获得金币」填运行时公式 → 同样按符号分两支（本体 GainGold 对非正数直接返回）",
+						ggSrc.Contains("decimal __fgGold =")
+						&& ggSrc.Contains("__fgGold >= 0m ? PlayerCmd.GainGold(__fgGold, __fgPlayer)")
+						&& ggSrc.Contains("PlayerCmd.LoseGold(-(__fgGold), __fgPlayer)"),
+						ggSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgGold"))?.Trim() ?? "(没生成)");
+					var ggLit = new CardSpec { Name = "自检图金币负字面量", ClassName = "UiCheckGraphGoldLitNeg", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true, ForgeGraph = MkGold("-3") };
+					ggProf.Cards.Add(ggLit);
+					Check("V0.3.148：（红线）锻造图金币字面量负数还是老写法 LoseGold(3m…)（不套分支）",
+						CSharpCodeGen.CardSource(ggProf, ggLit, ggProf.Cards.Count - 1).Contains("PlayerCmd.LoseGold(3m, __fgPlayer)"), "老写法");
+
+					// 自定义状态触发链也有一份手抄的金币行（V0.3.148 起复用同一份）
+					var gpProf = ProfileFactory.Sample();
+					gpProf.CustomPowers.Clear();
+					gpProf.CustomPowers.Add(new CustomPowerSpec
+					{
+						Name = "自检状态扣金币148", ClassName = "UiCheckGoldPower148", Type = "Buff",
+						Triggers = { new PowerTriggerSpec { Kind = "TurnStart", Effects = { new EffectSpec { Kind = "Gold", Amount = 1m, AmountFormula = "-X", TargetSide = "Self" } } } },
+					});
+					string gpSrc = CustomPowerGen.Source(gpProf, gpProf.CustomPowers[0], 0);
+					Check("V0.3.148：自定义状态触发链的「获得金币」也按符号分两支（复用卡牌链那一份，不再手抄）",
+						gpSrc.Contains("decimal __fgGold =")
+						&& gpSrc.Contains("__fgGold >= 0m ? PlayerCmd.GainGold(__fgGold, base.Owner.Player)")
+						&& gpSrc.Contains("PlayerCmd.LoseGold(-(__fgGold), base.Owner.Player)"),
+						gpSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgGold"))?.Trim() ?? "(没生成)");
+				}
+
 				// 卡面文案：队友要写清给谁；默认档照旧
 				string aeLoc = LocalizationGen.CardsJson(aeProf);
 				Check("V0.2.306：卡面写清给谁（「让指定队友获得…点能量」/「让所有队友获得…枚金币」）",

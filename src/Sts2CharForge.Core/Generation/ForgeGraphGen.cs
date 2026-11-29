@@ -3922,12 +3922,21 @@ public static class ForgeGraphGen
                 //   以前这里写的是 `DrawCards(count, choiceContext, player)`（方法名和参数顺序都不对），
                 //   生成的工程直接 CS0117（探针真编译时踩到）。和卡牌 / 遗物那条老链同一个写法（CSharpCodeGen）。
                 : $"await CardPileCmd.Draw({ctx.ChoiceVar}, {amount}, __fgPlayer);",
+            "Gold" when amountN.Runtime =>
+                // V0.3.148（用户报：公式写 -ThisPowerAmount 时金币该扣不扣）：本体 GainGold 对非正数**直接 return**，
+                // 生成期又折不出正负 —— 只能运行时按符号分两支（先落局部变量，只求值一次）。
+                PlayerPass("{{ decimal __fgGold = " + amount + "; await (__fgGold >= 0m ? PlayerCmd.GainGold(__fgGold, {0}) : PlayerCmd.LoseGold(-(__fgGold), {0})); }}   // 公式可能为负：正 = 获得、负 = 扣除"),
             "Gold" when !amountN.Runtime && amountN.Value < 0m =>
                 PlayerPass($"await PlayerCmd.LoseGold({Lit(Math.Abs((double)amountN.Value))}m, {{0}});   // 负数 = 失去金币（本体 GainGold 对非正数直接返回）"),
             "Gold" => PlayerPass($"await PlayerCmd.GainGold({amount}, {{0}});"),
+            "Energy" when amountN.Runtime =>
+                PlayerPass("{{ decimal __fgEnergy = " + amount + "; await (__fgEnergy >= 0m ? PlayerCmd.GainEnergy(__fgEnergy, {0}) : PlayerCmd.LoseEnergy(-(__fgEnergy), {0})); }}   // 公式可能为负：正 = 获得、负 = 失去"),
             "Energy" when !amountN.Runtime && amountN.Value < 0m =>
                 PlayerPass($"await PlayerCmd.LoseEnergy({Lit(Math.Abs((double)amountN.Value))}m, {{0}});   // 负数 = 失去能量（本体 GainEnergy 对非正数直接返回）"),
             "Energy" => PlayerPass($"await PlayerCmd.GainEnergy({amount}, {{0}});"),
+            "ExtraResource" when amountN.Runtime =>
+                // GainStars 传负数**会抛异常**（不是静默）—— 同样按符号分两支
+                $"{{ decimal __fgStars = {amount}; if (__fgStars >= 0m) await PlayerCmd.GainStars(__fgStars, __fgPlayer); else await PlayerCmd.LoseStars(-(__fgStars), __fgPlayer); }}   // 公式可能为负：正 = 获得、负 = 失去",
             "ExtraResource" when !amountN.Runtime && amountN.Value < 0m =>
                 $"await PlayerCmd.LoseStars({Lit(Math.Abs((double)amountN.Value))}m, __fgPlayer);   // 负数 = 失去额外资源量（本体 GainStars 对负数直接抛异常）",
             "ExtraResource" => $"await PlayerCmd.GainStars({amount}, __fgPlayer);",

@@ -2071,13 +2071,12 @@ public static class CustomPowerGen
                 break;
 
             case "Energy":
-                // 负数 = 失去能量（本体 GainEnergy 对非正数直接返回；和卡牌链 GainEnergyLine 同一口径）
+                // 负数 = 失去能量（本体 GainEnergy 对非正数直接返回）
                 // V0.2.306：作用对象能选「全部友方」了（状态触发链没有「玩家选中的目标」→「指定队友」退回自己，
                 // 校验器会报出来）；「自己」那一档的输出逐字不变。
+                // V0.3.148：复用卡牌链那一份（运行时公式可能算出负数 → 按符号分两支）
                 CSharpCodeGen.EmitPerPlayer(w, e, "base.Owner.Player", "base.Owner", null,
-                    player => CSharpCodeGen.IsNegativeAmount(e, useX: false)
-                        ? $"await PlayerCmd.LoseEnergy({CSharpCodeGen.AbsExpr(amt)}, {player});   // 负数 = 失去能量（本体 GainEnergy 对非正数直接返回）"
-                        : $"await PlayerCmd.GainEnergy({amt}, {player});");
+                    player => CSharpCodeGen.GainEnergyLine(e, amt, useX: false, player));
                 break;
 
             case "Heal":
@@ -2120,12 +2119,12 @@ public static class CustomPowerGen
                 break;
 
             case "Gold":
-                // 负数 = 失去金币（本体 GainGold 对非正数直接返回；和卡牌链 GainGoldLine 同一口径）
+                // 负数 = 失去金币（本体 GainGold 对非正数直接返回）
                 // V0.2.306：作用对象能选「全部友方」了（「指定队友」在状态链上退回自己，校验器会报出来）
+                // V0.3.148：**复用卡牌链的 GainGoldLine** —— 以前这里自己抄了一份、只认「生成期能折出负数」的，
+                // 公式是运行时量（例 -ThisPowerAmount / -MyGold）时一律按「获得」生成 → 该扣不扣。
                 CSharpCodeGen.EmitPerPlayer(w, e, "base.Owner.Player", "base.Owner", null,
-                    player => CSharpCodeGen.IsNegativeAmount(e, useX: false)
-                        ? $"await PlayerCmd.LoseGold({CSharpCodeGen.AbsExpr(amt)}, {player});   // 负数 = 失去金币（本体 GainGold 对非正数直接返回）"
-                        : $"await PlayerCmd.GainGold({amt}, {player});");
+                    player => CSharpCodeGen.GainGoldLine(e, amt, useX: false, player));
                 break;
 
             case "ExtraResource":
