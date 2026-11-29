@@ -989,6 +989,35 @@
           "publishedAt": "2026-11-29T12:06:55Z"
         }
       ]
+    },
+    {
+      "id": "attack_sfx_swap",
+      "name": "\u653B\u51FB\u97F3\u6548\u66FF\u6362\uFF08\u81EA\u5B9A\u4E49\u97F3\u9891\uFF09",
+      "author": "\u9B54\u5F39",
+      "description": "\u628A\u300C\u4E0B\u4E00\u6B21\u653B\u51FB\u300D\uFF08\u6216\u672C\u724C\u4F59\u4E0B\u7684\u5168\u90E8\u653B\u51FB\uFF09\u7684\u4F24\u5BB3\u547D\u4E2D\u97F3\u6362\u6210\u5DE5\u7A0B audio \u6587\u4EF6\u5939\u91CC\u7684\u81EA\u5B9A\u4E49\u97F3\u9891\uFF1B\u539F\u7248\u547D\u4E2D\u97F3\u540C\u65F6\u9759\u97F3\uFF0C\u4E0D\u4F1A\u53E0\u7740\u54CD\u3002",
+      "license": "MIT",
+      "apiVersion": 2,
+      "minGeneratorVersion": "V0.3.74",
+      "homepage": "",
+      "categories": [
+        "other"
+      ],
+      "keywords": [
+        "audio",
+        "\u6587\u4EF6\u5939\u91CC\u7684\u81EA\u5B9A\u4E49\u97F3\u9891",
+        "\u539F\u7248\u547D\u4E2D\u97F3\u540C\u65F6\u9759\u97F3",
+        "\u4E0D\u4F1A\u53E0\u7740\u54CD\u3002"
+      ],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "download": "https://raw.githubusercontent.com/Foccarus3/Sts2CharForge/main/market/packages/attack_sfx_swap-1.0.0.zip",
+          "sha256": "59a66349f8c92d14c2152d1870e475c0993609d8fbcb78892f949431ecd1d71f",
+          "notes": "",
+          "gameVersion": "v0.113.x",
+          "publishedAt": "2026-11-29T12:25:30Z"
+        }
+      ]
     }
   ]
 }
