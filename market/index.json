@@ -957,6 +957,38 @@
           "publishedAt": "2026-11-29T04:20:42Z"
         }
       ]
+    },
+    {
+      "id": "card_power_mult",
+      "name": "\u529B\u91CF/\u654F\u6377\u500D\u7387\uFF08\u672C\u5361\uFF09",
+      "author": "\u897F\u897F\u5F17\u65AF",
+      "description": "\u5361\u724C\u6548\u679C\uFF1A\u8FD9\u5F20\u724C\u4E0A\u529B\u91CF \u00D7X / \u654F\u6377 \u00D7Y\uFF08\u5206\u522B\u662F\u4E24\u4E2A\u6548\u679C\uFF0C\u5404\u6709\u4E00\u4E2A\u6570\u503C\u680F\uFF09\u3002",
+      "license": "MIT",
+      "apiVersion": 2,
+      "minGeneratorVersion": "V0.3.74",
+      "homepage": "",
+      "categories": [
+        "effects",
+        "content"
+      ],
+      "keywords": [
+        "\u529B\u91CF",
+        "\u654F\u6377\u500D\u7387\uFF08\u672C\u5361\uFF09",
+        "\u5361\u724C\u6548\u679C\uFF1A\u8FD9\u5F20\u724C\u4E0A\u529B\u91CF",
+        "\u00D7X",
+        "\u654F\u6377",
+        "\u00D7Y\uFF08\u5206\u522B\u662F\u4E24\u4E2A\u6548\u679C"
+      ],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "download": "https://raw.githubusercontent.com/Foccarus3/Sts2CharForge/main/market/packages/card_power_mult-1.0.0.zip",
+          "sha256": "8f28056b51affc882566dfac3599dfcafc1df84e5050cceec53b0509439204ed",
+          "notes": "",
+          "gameVersion": "v0.113.x",
+          "publishedAt": "2026-11-29T12:06:55Z"
+        }
+      ]
     }
   ]
 }
