@@ -570,6 +570,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		Raise("CardGroupChoices");
 		// 组名改了 → 「组：XXX」那几条候选的显示文字跟着变"
 		Raise("SpawnFilters");
+		Raise("DeckFilterOptions");   // V0.3.149：参数页「数牌组里的哪种牌」也要跟着变
 		Raise("CardFilterOptions");   // 「只对哪类牌生效」里也有「组：XXX」那几条（V0.2.118）"
 		Raise("ScrapeConds");
 		// V0.2.257：组名改了 → 「清除指定状态 → 或者清空一个组」下拉里的文字跟着变；
@@ -2778,6 +2779,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 「范围限定 / 范围界定 / 刮削条件 / 只对哪类牌生效」四处下拉里每个组都有一条「组：XXX」—— 
 		// 加 / 到 / 改组名之后必须重新取一次候选（和自定义关键词那套一样，见 RefreshCustomKeywordRegistry）。"
 		Raise("SpawnFilters");
+		// V0.3.149（用户要求「自定义参数 → 牌组里某种牌的数量 → 数牌组里的哪种牌，要能选自定义组」）：
+		// 参数页那个「数牌组里的哪种牌」下拉也绑在这份候选上，不跟着通知的话，
+		// 先打开参数页、再去「组」页建组，回来那个下拉里**看不到刚建的组**（界面是快照，不会自己重取）。
+		Raise("DeckFilterOptions");
 		Raise("CardFilterOptions");
 		Raise("ScrapeConds");
 		RaiseCardsGroupChanged();
@@ -3926,6 +3931,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 
 	private void OnUiThemeTabChanged(object sender, SelectionChangedEventArgs e)
 	{
+		// V0.3.149（用户要求「自定义参数 → 牌组里某种牌的数量 → 数牌组里的哪种牌，要能选自定义组」）：
+		// 那个下拉的候选是**组 / 关键词**建的，属于别的页；切页时重取一次，
+		// 免得「先打开参数页 → 再去组页建组 → 回来」时下拉里还是旧快照（看不到刚建的组）。
+		Raise("DeckFilterOptions");
 		if (!_uiDarkMode) return;
 		// 标签页内容是懒加载的：切过去之后再把新长出来的控件刷成深色。
 		Dispatcher.BeginInvoke(new Action(ApplyUiTheme), DispatcherPriority.Background);
@@ -6069,6 +6078,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		EffectCatalog.SetCustomKeywords(KeywordGen.All(_profile)
 			.Select(x => (x.Key, KeywordGen.DisplayName(x.Spec, x.Key))));
 		Raise("SpawnFilters");
+		Raise("DeckFilterOptions");   // V0.3.149：参数页「数牌组里的哪种牌」里也有一组「关键词：…」"
 		Raise("CardFilterOptions");   // 「只对哪类牌生效」里也有一组「关键词：…」"
 		// 「刮削」的条件下拉里也有一组「自定义关键词：…」，加 / 删关键词后同样要重新取一次
 		Raise("ScrapeConds");
@@ -28606,6 +28616,50 @@ public sealed record TriggerScopeOption(string Id, string Display);
 							&& EffectCatalog.SpawnFiltersFor(dcProf).Any(o => o.Id.StartsWith("Group:", StringComparison.Ordinal))
 							&& DeckFilterOptions.Count > 0,
 							$"{EffectCatalog.SpawnFiltersFor(dcProf).Count} 项");
+					}
+
+					// ===== V0.3.149（用户要求「参数页 → 牌组里某种牌的数量 → 数牌组里的哪种牌」要能选自定义组）=====
+					{
+						var deckCombos149 = new List<ComboBox>();
+						var paramsRoot149 = SelectTabRoot("自定义参数 / 组");
+						if (paramsRoot149 is not null) CollectCombos(paramsRoot149, deckCombos149);
+						var deckCombo149 = deckCombos149.FirstOrDefault((ComboBox c) =>
+							BindingOperations.GetBinding(c, Selector.SelectedValueProperty)?.Path?.Path == "DeckFilter");
+						// 先建一个组（uicheck 用的样例存档本来没有组）→ 通知 → 下拉候选里必须出现「组：…」
+						int groupCount149 = _profile.CardGroups.Count;
+						CardGroupSpec? added149 = null;
+						bool deckHasGroup149 = false;
+						string deckIds149 = "";
+						bool sawDeckFilter149 = false;
+						PropertyChangedEventHandler deckFilter149 = (object? s149, PropertyChangedEventArgs e149) =>
+						{
+							if (e149.PropertyName == nameof(DeckFilterOptions)) sawDeckFilter149 = true;
+						};
+						PropertyChanged += deckFilter149;
+						try
+						{
+							OnAddCardGroup(this, new RoutedEventArgs());
+							added149 = _profile.CardGroups.Count > groupCount149 ? _profile.CardGroups[^1] : null;
+							Raise("DeckFilterOptions");   // 切页 / 建组时走的同一条通知（绑定同步重取）
+							var items149 = deckCombo149?.ItemsSource as IEnumerable<SpawnFilterOption> ?? Array.Empty<SpawnFilterOption>();
+							deckHasGroup149 = items149.Any((SpawnFilterOption o) => o.Id.StartsWith(EffectCatalog.GroupFilterPrefix, StringComparison.Ordinal));
+							deckIds149 = string.Join(" / ", items149.Select((SpawnFilterOption o) => o.Id));
+						}
+						finally
+						{
+							PropertyChanged -= deckFilter149;
+							if (added149 is not null)
+							{
+								_profile.CardGroups.Remove(added149);
+								RaiseGroupsChanged();
+							}
+						}
+						Check("V0.3.149：参数页「数牌组里的哪种牌」下拉的候选里能选到自定义组（组：…）",
+							deckCombo149 is not null && deckHasGroup149,
+							deckCombo149 is null ? "(没找到绑 DeckFilter 的下拉)" : deckIds149);
+						Check("V0.3.149：新建组后会通知参数页重取候选（DeckFilterOptions），不用重开窗口",
+							sawDeckFilter149 && added149 is not null && _profile.CardGroups.Count == groupCount149,
+							$"通知={sawDeckFilter149} / 建组={added149 is not null} / 还原后组数={_profile.CardGroups.Count}");
 					}
 
 					// ===== V0.2.276（用户要求「自定义描述里能填能量图标」）=====
