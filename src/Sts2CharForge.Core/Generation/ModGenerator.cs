@@ -224,6 +224,10 @@ public static class ModGenerator
         // 自定义状态的「覆盖血条」：只有真的配了颜色才写（不配 = 一个文件都不多，也不打那个补丁）
         if (HpBarOverlayGen.Needs(profile))
             ProjectFilesGen.WriteText(Path.Combine(cs, HpBarOverlayGen.File + ".cs"), HpBarOverlayGen.Source(profile));
+        // V0.3.150：「生成卡牌时」+ 数值 0（= 一次生成行为只触发一次）用的批标记 + 前缀补丁；
+        // 没用到就不写这个文件（老存档一个文件都不多）
+        if (GenBatchGen.Needs(profile))
+            ProjectFilesGen.WriteText(Path.Combine(cs, GenBatchGen.File + ".cs"), GenBatchGen.Source(profile));
         // 卡牌图鉴（本体 NCardLibrary）对 mod 角色的补丁：**每个存档都写** ——
         // 只要玩的是我们生成的 mod 角色，本体图鉴打开时就会 KeyNotFoundException（表里没有我们的角色），
         // 那个异常抛在 NSubmenuStack.Push 里 → 图鉴卡在打开到一半（用户实测）。

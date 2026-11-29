@@ -4317,12 +4317,20 @@ public sealed class RelicTriggerSpec : SpecBase
             : ShowSpendFields
                 ? "留空 / 填 0 = **只要消耗就触发一次**（这个范围里只触发第一次，之后再不消耗不重复）；"
                   + "填 N = **每累计消耗 N 点触发一次**（例：3 = 每 3 点一次）。"
-                : "留空 / 填 0 = 每次都触发（老行为）；填 N = **每累计 N 次触发一次**。")
+                // V0.3.150（用户要求）：数值 0 = 一次生成卡牌行为只触发一次（不管这一下生成几张）。
+                : Kind == "CardGenerated"
+                    ? "留空 / 填 0 = **一次「生成卡牌」行为只触发一次**（不管这一下生成了 1 张还是 8 张都只算一次）；"
+                      + "填 N（≥1）= **每累计生成 N 张触发一次**（N=3 时：第 3、6、9… 张各触发一次）。"
+                      + "只数**你自己生成**的牌 —— 敌人往你牌堆里塞的状态牌不算。"
+                    : "留空 / 填 0 = 每次都触发（老行为）；填 N = **每累计 N 次触发一次**。")
           + (ShowScopeField ? "范围见下面那栏（本回合 / 本场战斗）。" : "")
         : Generation.CSharpCodeGen.TriggerValueExpr(Kind) is not null && !ShowSpendFields
             ? $"现在只有数值 ≥ {Amount:0.##} 的那次才触发。"
-            : $"现在每累计 {(ShowSpendFields ? "花掉 " : "")}{Amount:0.##} {(ShowSpendFields ? "点" : "次")}触发一次，范围 = "
-              + (_scope == "Combat" ? "本场战斗" : "本回合") + "。";
+            : Kind == "CardGenerated"
+                ? $"现在每累计生成 {Amount:0.##} 张牌触发一次，范围 = " + (_scope == "Combat" ? "本场战斗" : "本回合")
+                  + "（只数你自己生成的牌；这个计数从「拿到这只遗物那一刻」开始数）。"
+                : $"现在每累计 {(ShowSpendFields ? "花掉 " : "")}{Amount:0.##} {(ShowSpendFields ? "点" : "次")}触发一次，范围 = "
+                  + (_scope == "Combat" ? "本场战斗" : "本回合") + "。";
 
     /// <summary>界面用：触发时机那一行底下的说明（说清「留空 = 任意状态」和「跨过才触发」）。</summary>
     [JsonIgnore]
@@ -5561,15 +5569,23 @@ public sealed class PowerTriggerSpec : SpecBase
         ? (Kind is "EnergySpent" or "StarsSpent"
             ? "留空 / 填 0 = **只要消耗就触发一次**（这个范围里只触发第一次，之后再消耗不重复）；"
               + "填 N = **每累计消耗 N 点触发一次**（例：3 = 每 3 点一次）。"
-            : Generation.CSharpCodeGen.TriggerValueExpr(Kind) is not null
-                ? "留空 / 填 0 = 不过滤（老行为）；填 N = **只有数值 ≥ N 的那次才触发**。"
-                : "留空 / 填 0 = 每次都触发（老行为）；填 N = **每累计 N 次触发一次**。")
+            // V0.3.150（用户要求）：数值 0 = **一次生成卡牌行为只触发一次**（不管这一下生成几张）。
+            : Kind == "CardGenerated"
+                ? "留空 / 填 0 = **一次「生成卡牌」行为只触发一次**（不管这一下生成了 1 张还是 8 张都只算一次）；"
+                  + "填 N（≥1）= **每累计生成 N 张触发一次**（N=3 时：第 3、6、9… 张各触发一次）。"
+                  + "只数**你自己生成**的牌 —— 敌人往你牌堆里塞的状态牌不算。"
+                : Generation.CSharpCodeGen.TriggerValueExpr(Kind) is not null
+                    ? "留空 / 填 0 = 不过滤（老行为）；填 N = **只有数值 ≥ N 的那次才触发**。"
+                    : "留空 / 填 0 = 每次都触发（老行为）；填 N = **每累计 N 次触发一次**。")
           + (ShowTriggerScopeField ? "范围见下面那栏（本回合 / 本场战斗）。" : "")
         : Kind is "EnergySpent" or "StarsSpent"
             ? $"现在每累计花掉 {TriggerAmount:0.##} 点触发一次，范围 = " + (_triggerScope == "Combat" ? "本场战斗" : "本回合") + "。"
-            : Generation.CSharpCodeGen.TriggerValueExpr(Kind) is not null
-                ? $"现在只有数值 ≥ {TriggerAmount:0.##} 的那次才触发。"
-                : $"现在每累计 {TriggerAmount:0.##} 次触发一次，范围 = " + (_triggerScope == "Combat" ? "本场战斗" : "本回合") + "。";
+            : Kind == "CardGenerated"
+                ? $"现在每累计生成 {TriggerAmount:0.##} 张牌触发一次，范围 = " + (_triggerScope == "Combat" ? "本场战斗" : "本回合")
+                  + "（只数你自己生成的牌；这个计数从「挂上这条时机的那一刻」开始数）。"
+                : Generation.CSharpCodeGen.TriggerValueExpr(Kind) is not null
+                    ? $"现在只有数值 ≥ {TriggerAmount:0.##} 的那次才触发。"
+                    : $"现在每累计 {TriggerAmount:0.##} 次触发一次，范围 = " + (_triggerScope == "Combat" ? "本场战斗" : "本回合") + "。";
     [JsonIgnore] public bool NeedsCardFilter => Kind == "CardPlayed";
 
     private bool _requireAllTriggers;

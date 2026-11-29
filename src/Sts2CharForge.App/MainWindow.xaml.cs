@@ -45354,6 +45354,53 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					Check("V0.3.147：卡牌时机「回合结束仍在手牌中」", false, "异常：" + exv147.Message);
 				}
+				// ----- V0.3.150（用户要求：「生成卡牌时」的数值 0 = 一次生成行为只触发一次）-----
+				try
+				{
+					Check("V0.3.150：「生成卡牌时」+ 数值 0（没写公式）= 一次生成行为只放行第一张；1 / 3 才走「每累计 N 张」",
+						GenBatchGen.IsBatchZero("CardGenerated", 0m, false)
+						&& !GenBatchGen.IsBatchZero("CardGenerated", 1m, false)
+						&& !GenBatchGen.IsBatchZero("CardGenerated", 3m, false)
+						&& !GenBatchGen.IsBatchZero("CardPlayed", 0m, false), "判据对");
+
+					var gbProf = ProfileFactory.Sample();
+					gbProf.Relics.Clear();
+					var gbZero = new RelicSpec { Name = "自检生成时0", ClassName = "UiCheckGenBatchZero", Rarity = "Common", Trigger = "CardGenerated", TriggerAmount = 0m };
+					gbZero.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					gbProf.Relics.Add(gbZero);
+					var gbTwo = new RelicSpec { Name = "自检生成时2", ClassName = "UiCheckGenBatchTwo", Rarity = "Common", Trigger = "CardGenerated", TriggerAmount = 2m };
+					gbTwo.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					gbProf.Relics.Add(gbTwo);
+					string gbZeroSrc = CSharpCodeGen.RelicSource(gbProf, gbZero, 0);
+					string gbTwoSrc = CSharpCodeGen.RelicSource(gbProf, gbTwo, 1);
+					Check("V0.3.150：遗物「生成卡牌时」数值 0 → 钩子开头就拦掉「不是这一批第一张」的牌",
+						gbZeroSrc.Contains("IsFirstOfBatch(card)) return;") && gbZeroSrc.Contains("CET:GenBatch=1"),
+						gbZeroSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("IsFirstOfBatch"))?.Trim() ?? "(没生成)");
+					Check("V0.3.150：遗物「生成卡牌时」数值 2 → 不用批闸门，还是「每累计 2 张」那套计数",
+						!gbTwoSrc.Contains("IsFirstOfBatch") && gbTwoSrc.Contains("% 2 != 0"), "计数档没动");
+					Check("V0.3.150：只有真的用到才生成那个批次文件 / 打那个补丁",
+						GenBatchGen.Needs(gbProf) && !GenBatchGen.Needs(ProfileFactory.Sample()), "按需生成");
+
+					var gbPowProf = ProfileFactory.Sample();
+					gbPowProf.CustomPowers.Clear();
+					gbPowProf.CustomPowers.Add(new CustomPowerSpec
+					{
+						Name = "自检生成时0状态", ClassName = "UiCheckGenBatchPower", Type = "Buff",
+						Triggers = { new PowerTriggerSpec { Kind = "CardGenerated", TriggerAmount = 0m, Effects = { new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Self" } } } },
+					});
+					string gbPowSrc = CustomPowerGen.Source(gbPowProf, gbPowProf.CustomPowers[0], 0);
+					Check("V0.3.150：自定义状态的「生成卡牌时」数值 0 → 也按「这一批第一张」拦（用 if 包，不 return 掉同钩子的别的时机）",
+						gbPowSrc.Contains("IsFirstOfBatch(card)) {") && !gbPowSrc.Contains("IsFirstOfBatch(card)) return;"),
+						gbPowSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("IsFirstOfBatch"))?.Trim() ?? "(没生成)");
+					Check("V0.3.150：界面上那句说明也改了（0 = 一次生成行为只触发一次）",
+						new PowerTriggerSpec { Kind = "CardGenerated", TriggerAmount = 0m }.TriggerSpendHint.Contains("一次「生成卡牌」行为只触发一次")
+						&& new RelicTriggerSpec { Kind = "CardGenerated", Amount = 0m }.SpendHint.Contains("一次「生成卡牌」行为只触发一次"),
+						new PowerTriggerSpec { Kind = "CardGenerated", TriggerAmount = 0m }.TriggerSpendHint);
+				}
+				catch (Exception exv150)
+				{
+					Check("V0.3.150：生成卡牌时的数值 0", false, "异常：" + exv150.Message);
+				}
 				// ----- V0.3.26：自定义状态的效果下拉只留 PowerKinds（下面那份全量下拉要藏掉） -----
 				try
 				{

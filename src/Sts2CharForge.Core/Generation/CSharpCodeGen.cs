@@ -2299,6 +2299,22 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static string AbsExpr(string expr) => $"System.Math.Abs({expr})";
 
     /// <summary>
+    /// V0.3.150（用户要求）：触发时机「生成卡牌时」的**数值 0** = 「**一次生成卡牌行为**只触发一次」
+    /// （不管这一下生成了几张）。
+    ///
+    /// <para>生成端那一行就是一句守卫：这张牌不是「这一批的第一张」就跳过。批次由
+    /// <see cref="GenBatchGen"/> 生成的前缀补丁在 <c>CardPileCmd.AddGeneratedCardsToCombat</c> 上记；
+    /// 补丁没打上时 <c>IsFirstOfBatch</c> 永远 true → 退回「每张都触发」（和改之前一样，不会更糟）。</para>
+    ///
+    /// <para><paramref name="cardExpr"/> = 钩子的那张牌（遗物 / 状态两条链都叫 <c>card</c>）。</para>
+    /// </summary>
+    internal static string? GenBatchGuardLine(CharacterProfile p, string? kind, decimal amount, bool usesFormula,
+        string cardExpr = "card")
+        => GenBatchGen.IsBatchZero(kind, amount, usesFormula)
+            ? $"if (!{GenBatchGen.ClassName(p)}.IsFirstOfBatch({cardExpr})) return;   // 数值 0 = 一次生成行为只触发一次 // CET:GenBatch=1"
+            : null;
+
+    /// <summary>
     /// V0.3.148：「获得 N」这类效果的数值**运行时才可能是负数**（例：公式写 <c>-ThisPowerAmount</c>）。
     ///
     /// <para>本体的 <c>PlayerCmd.GainGold</c> / <c>GainEnergy</c> 第一句就是
@@ -12932,6 +12948,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                          "base.Owner.Creature", "base.Owner.Creature.CombatState", "base.Owner", TriggerValueExpr(trigger.Id),
                          CombatCountersClass(p), r.TriggerCardFilter, currentCardExpr: "cardPlay.Card"))
                 w.Line(amountLine);
+        // V0.3.150：「生成卡牌时」+ 数值 0 = 一次生成行为只触发一次（只放行这一批的第一张）
+        if (!customPluginTrigger && GenBatchGuardLine(p, trigger.Id, r.TriggerAmount, false) is { } genBatchGuard)
+            w.Line(genBatchGuard);
         // 数值也写一行标记（回读用：守卫那几行的写法以后改了就丢配置）
         // ⚠ V0.2.152：`PowerReached`（到达 N 层）**故意不写这一行** —— 它的 N 由上面那行
         // `// CET:PowerWatch=… CET:PowerReach=N` 记着，回读也按它 + 守卫正则还原；

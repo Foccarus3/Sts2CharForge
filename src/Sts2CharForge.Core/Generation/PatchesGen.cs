@@ -203,6 +203,25 @@ public static class PatchesGen
              .Line($"Log.Warn({Lit.Str("自定义状态覆盖血条补丁没打上：")} + e.Message);")
              .Close();
         }
+        // V0.3.150：「生成卡牌时」数值 0 = **一次生成卡牌行为只触发一次**（见 ForgeGenBatch.cs）。
+        // 打不上只丢这个细分语义（退回「每张都触发」），绝不影响别的补丁 / 角色注册 → 单独手动打 + try。
+        if (GenBatchGen.Needs(p))
+        {
+            w.Line()
+             .Line("// 「生成卡牌时」数值 0 = 一次生成行为只触发一次（见 ForgeGenBatch.cs）：单独手动打，打不上只丢这个细分语义")
+             .Open("try")
+             .Line($"var __genBatch = {GenBatchGen.ClassName(p)}.Target;")
+             .Open("if (__genBatch is not null)")
+             .Line($"    harmony.Patch(__genBatch, prefix: new HarmonyLib.HarmonyMethod(typeof({GenBatchGen.ClassName(p)}), nameof({GenBatchGen.ClassName(p)}.MarkBatchPrefix)));")
+             .Close()
+             .Open("else")
+             .Line($"    Log.Warn({Lit.Str("「生成卡牌时」数值 0：找不到 CardPileCmd.AddGeneratedCardsToCombat，会退回「每张都触发」")});")
+             .Close()
+             .Close()
+             .Open("catch (Exception e)")
+             .Line($"Log.Warn({Lit.Str("「生成卡牌时」数值 0 的批次补丁没打上（会退回「每张都触发」）：")} + e.Message);")
+             .Close();
+        }
 
         // 「资源不够、这张牌打不出去」那句提示（本体键里写死了「辉星」）也单独手动打：
         // 目标方法在**本体的 internal 类**里，编译期连 typeof 都写不出来（只能 AccessTools.TypeByName），
