@@ -926,6 +926,37 @@
           "publishedAt": "2026-11-23T02:42:27Z"
         }
       ]
+    },
+    {
+      "id": "card_title_richtext",
+      "name": "\u5361\u724C\u540D\u79F0\u5BCC\u6587\u672C\uFF08\u989C\u8272 / \u7279\u6548\uFF09",
+      "author": "\u9B54\u5F39",
+      "description": "\u8BA9\u5361\u724C\u540D\u79F0\u548C\u5361\u724C\u63CF\u8FF0\u4E00\u6837\u652F\u6301 [gold]\u2026[/gold]\u3001[sine]\u2026[/sine] \u7B49\u5BCC\u6587\u672C\u6807\u7B7E\uFF1A\u5F69\u8272\u3001\u6CE2\u6D6A\u3001\u6296\u52A8\u3001\u4E71\u7801\u3001\u98DE\u5165\u7B49\u90FD\u53EF\u7528\u5728\u5361\u540D\u4E0A\u3002",
+      "license": "MIT",
+      "apiVersion": 2,
+      "minGeneratorVersion": "V0.3.74",
+      "homepage": "",
+      "categories": [
+        "content"
+      ],
+      "keywords": [
+        "\u5361\u724C\u540D\u79F0\u5BCC\u6587\u672C\uFF08\u989C\u8272",
+        "\u7279\u6548\uFF09",
+        "[gold]\u2026[",
+        "gold]",
+        "[sine]\u2026[",
+        "sine]"
+      ],
+      "versions": [
+        {
+          "version": "1.0",
+          "download": "https://raw.githubusercontent.com/Foccarus3/Sts2CharForge/main/market/packages/card_title_richtext-1.0.zip",
+          "sha256": "3bd98a31ea11815c19024e2a1d2935c2cad39ee6a2a50ada08bd22f5286cd589",
+          "notes": "",
+          "gameVersion": "v0.113.x",
+          "publishedAt": "2026-11-29T04:20:42Z"
+        }
+      ]
     }
   ]
 }
