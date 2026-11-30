@@ -36,7 +36,17 @@ public static class HighlightDiffText
     /// 也避免把 <c>{IfUpgraded:show:…}</c> 这类本体自己的格式化器当成变量。
     /// </summary>
     private static readonly Regex PlaceholderRe = new(
-        @"\{(?<key>[A-Za-z_][A-Za-z0-9_]*)(?<diff>:diff\(\))?\}", RegexOptions.Compiled);
+        // V0.3.153：`:diff()` 后面允许跟一段**算术**（`{Damage:diff()*2}`，用户要的写法）。
+        // 只收四则运算那些字符，`:show:` 这类本体 formatter 不会被当成变量。
+        @"\{(?<key>[A-Za-z_][A-Za-z0-9_]*)(?<diff>:diff\(\)(?<arith>[^:|{}\[\]]*))?\}", RegexOptions.Compiled);
+
+    /// <summary>
+    /// 「高亮字段」开关专用的匹配式：除了 <c>{X}</c> / <c>{X:diff()}</c> / <c>{X:diff()*2}</c>，
+    /// 还要认**裸算式** <c>{X*2}</c>（V0.3.153：关掉高亮时要能保留那段算术）。
+    /// </summary>
+    private static readonly Regex ToggleRe = new(
+        @"\{(?<key>[A-Za-z_][A-Za-z0-9_]*)(?:(?<diff>:diff\(\))(?<arith>[^:|{}\[\]]*)|(?<arith2>[+\-*/%][^:|{}\[\]]*))?\}",
+        RegexOptions.Compiled);
 
     /// <summary>这段文字里所有 <c>{X}</c> / <c>{X:diff()}</c> 占位符（按出现顺序）。</summary>
     public static List<Placeholder> Scan(string? text)
@@ -53,7 +63,7 @@ public static class HighlightDiffText
     /// 键的形状和 <see cref="Scan"/> 完全一致 —— 两处不能各写一套，否则界面认得出、校验器认不出。
     /// </summary>
     private static readonly Regex DiffRe = new(
-        @"\{(?<key>[A-Za-z_][A-Za-z0-9_]*):diff\(\)\}", RegexOptions.Compiled);
+        @"\{(?<key>[A-Za-z_][A-Za-z0-9_]*):diff\(\)[^:|{}\[\]]*\}", RegexOptions.Compiled);
 
     /// <summary>去掉文本里所有的 <c>{X:diff()}</c>（剩下的就是「没有占位符」的原始文案）。</summary>
     public static string StripDiff(string? text) => text is null ? "" : DiffRe.Replace(text, "");
@@ -72,16 +82,20 @@ public static class HighlightDiffText
         var wanted = new HashSet<string>(checkedKeys ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
         var perKey = new Dictionary<string, int>(StringComparer.Ordinal);
         int changed = 0;
-        string result = PlaceholderRe.Replace(src, m =>
+        string result = ToggleRe.Replace(src, m =>
         {
             string key = m.Groups["key"].Value;
             bool hasDiff = m.Groups["diff"].Success;
+            string arith = m.Groups["arith"].Success ? m.Groups["arith"].Value.Trim()
+                : m.Groups["arith2"].Success ? m.Groups["arith2"].Value.Trim() : "";
             bool wantDiff = wanted.Contains(key);
             // 已经是想要的样子 → 一个字符都不动（幂等的关键）
             if (hasDiff == wantDiff) return m.Value;
             changed++;
             perKey[key] = perKey.TryGetValue(key, out int n) ? n + 1 : 1;
-            return wantDiff ? "{" + key + ":diff()}" : "{" + key + "}";
+            // V0.3.153：`{X:diff()*2}` / `{X*2}` 里那段算术要**原样保住** —— 只切高亮，不改数值。
+            if (wantDiff) return "{" + key + ":diff()" + arith + "}";
+            return arith.Length == 0 ? "{" + key + "}" : "{" + key + arith + "}";
         });
         return (result, changed, perKey);
     }

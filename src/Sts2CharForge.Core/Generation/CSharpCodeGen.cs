@@ -4081,13 +4081,21 @@ public static class ExtraResourceEnergyCounterDiagPatch
     ///   —— 只换 <c>base.Owner</c> 换不到它们，于是「伤害填 XSpent」的卡会整个编不过（探针真编译抓出来的）。
     ///   最后那一句把**剩下的所有 `base.`** 也换成 <c>(card).</c>（那四个成员在 CardModel 上都是公开的）。
     /// </summary>
-    internal static string FormulaPreviewExpr(CharacterProfile p, EffectSpec e, CardSpec? card = null)
+    internal static string FormulaPreviewExpr(CharacterProfile p, EffectSpec e, CardSpec? card = null, bool useBaseValue = false)
     {
         var baseResolver = ForgeFormula.ConditionResolver(p, "(target)");
         // V0.3.96：卡面预览 lambda 的参数是 CardModel，读不到派生卡类上的 this.ForgeThisCard*。
         // 能确定的那两条（造成的伤害 / 获得的格挡）按这张牌自己的效果算成常量；
         // 其余 ThisCard 读数（消耗 / 丢弃 / 变化 / 生成张数）要到打出时才知道，按 0 代入。
         // 以前整条公式退回 DamageVar(Amount) → 逆乱乾坤显示 0、破解的骇入显示 0。
+        // V0.3.153（用户问「{Damage:diff()*2} 这种写法能生效吗」）：
+        // ① 动态变量名（Damage / Block / Heal…）以前在描述公式里**认不出来** → 整条公式变 0m
+        //   （README 举的 `{=Damage*2}` 其实一直是 0）。现在退一步读**卡自己的** DynamicVars：
+        //   有就取 BaseValue / PreviewValue，没有就当 0（不会 KeyNotFound）。
+        // ② `{Name:diff()*2}` 这种「带升级差值高亮 + 算术」的写法也支持：同一个公式算两遍
+        //   （base / preview 两档），生成出来的变量同时有 BaseValue 和 PreviewValue，`:diff()` 才有得比。
+        int dynIdx = 0;
+        string dynValueMode = useBaseValue ? "BaseValue" : "PreviewValue";
         Func<string, string?> resolver = id =>
         {
             if (card is not null && string.Equals(id, ThisCardBlockId, StringComparison.OrdinalIgnoreCase))
@@ -4096,7 +4104,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 return CardReadingPreview(card, "Damage");
             if (CardReadingsAll.Any(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase)))
                 return "0m";
-            return baseResolver(id);
+            string? resolved = baseResolver(id);
+            if (resolved is not null) return resolved;
+            if (!Regex.IsMatch(id, @"^[A-Za-z_][A-Za-z0-9_]*$")) return null;
+            string local = "__fgD" + (dynIdx++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return $"(card.DynamicVars.TryGetValue({Lit.Str(id)}, out var {local}) ? {local}.{dynValueMode} : 0m)";
         };
         string expr = ForgeFormula.Emit(ForgeFormula.TryParse(e.AmountFormula, out _), resolver, out _) ?? "0m";
         return expr.Replace("base.Owner.Creature", "(card.Owner.Creature)", StringComparison.Ordinal)
@@ -4105,11 +4117,25 @@ public static class ExtraResourceEnergyCounterDiagPatch
     }
 
     /// <summary>
+    /// V0.3.153：`{Name:diff()*2}` 这种「带升级差值高亮 + 算术」的写法，在内部用这个前缀编码成
+    /// <c>diff:Name*2</c> —— 生成时要算两遍（BaseValue / PreviewValue），文案改写时要还原成
+    /// <c>{ForgeCardDescN:diff()}</c>。
+    /// </summary>
+    private const string DescDiffArithPrefix = "diff:";
+
+    /// <summary>`{Damage:diff()*2}` / `{Block:diff()+1}` 这种：名字 + `:diff()` + 一段算术后缀。</summary>
+    private static readonly Regex DescDiffArithRegex = new(
+        @"\{([A-Za-z_][A-Za-z0-9_]*):diff\(\)\s*([+\-*/%][^{}]*)\}",
+        RegexOptions.Compiled);
+
+    /// <summary>
     /// V0.3.115：卡牌自定义描述里的 `{=表达式}`（例：`{=Damage*2}`、`{=A}`、
     /// `{=ThisCardDamage}`）→ 生成一个只用于显示的动态变量。
     ///
     /// <para>为什么不能直接写进描述：SmartFormat 不执行 C# 表达式，只认 `CanonicalVars` 里的变量名。
     /// 每个 `{=...}` 单独生成 `ForgeCardDescN`，由 <c>ForgeCardDescVar</c> 在预览时求值。</para>
+    ///
+    /// <para>V0.3.153 起还认 `{Damage:diff()*2}`（带升级差值高亮的算术）—— 内部编码成 `diff:Damage*2`。</para>
     ///
     /// <para>只扫自定义描述 / 升级后的自定义描述；同一个表达式在两段里出现只生成一个变量。
     /// 顺序固定 = 先升级前、再升级后，重复按第一次出现的位置。</para>
@@ -4121,6 +4147,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
         foreach (string? text in new[] { c.CustomDescription, c.UpgradedCustomDescription })
         {
             if (string.IsNullOrWhiteSpace(text)) continue;
+            // ① 先收 `{Name:diff()<算术>}`（② 的通用正则会把它们当「带冒号」跳过，不会重复）
+            foreach (Match m in DescDiffArithRegex.Matches(text))
+            {
+                string key = DescDiffArithPrefix + m.Groups[1].Value + m.Groups[2].Value.Trim();
+                if (seen.Add(key)) exprs.Add(key);
+            }
             foreach (Match m in Regex.Matches(text, @"\{=\s*([^{}]+)\}|\{([^{}]+)\}"))
             {
                 string expr = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
@@ -4142,22 +4174,50 @@ public static class ExtraResourceEnergyCounterDiagPatch
         return Regex.IsMatch(expr, @"[+\-*/%]");
     }
 
-    /// <summary>V0.3.115：把描述里的 `{=表达式}` 换成生成好的 `ForgeCardDescN` 变量名。</summary>
+    /// <summary>V0.3.115：把描述里的 `{=表达式}` 换成生成好的 <c>ForgeCardDescN</c> 变量名。</summary>
     public static string RewriteCardDescFormulas(string? text, IReadOnlyList<string> exprs)
     {
         if (string.IsNullOrEmpty(text) || exprs.Count == 0) return text ?? "";
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 0; i < exprs.Count; i++) map[exprs[i]] = "ForgeCardDesc" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return Regex.Replace(text, @"\{=\s*([^{}]+)\}|\{([^{}]+)\}", m =>
+        return Regex.Replace(text, @"\{=\s*([^{}]+)\}|\{([A-Za-z_][A-Za-z0-9_]*):diff\(\)\s*([+\-*/%][^{}]*)\}|\{([^{}]+)\}", m =>
         {
-            string expr = (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
-            return map.TryGetValue(expr, out string? name) ? "{" + name + "}" : m.Value;
+            string key;
+            bool diff = false;
+            if (m.Groups[1].Success) key = m.Groups[1].Value.Trim();
+            else if (m.Groups[2].Success)
+            {
+                // V0.3.153：`{Name:diff()<算术>}` → 生成好的变量 + `:diff()`（高亮由本体那个 formatter 做）
+                key = DescDiffArithPrefix + m.Groups[2].Value + m.Groups[3].Value.Trim();
+                diff = true;
+            }
+            else key = m.Groups[4].Value.Trim();
+            if (!map.TryGetValue(key, out string? name)) return m.Value;
+            return "{" + name + (diff ? ":diff()" : "") + "}";
         });
     }
 
+    /// <summary>
+    /// V0.3.153：一行「描述公式变量」的声明（诅咒 / 普通卡两处共用）。
+    ///
+    /// <para>普通 `{=X*2}` → 一个 lambda（只算当前值）；<c>{X:diff()*2}</c>（内部编码 <c>diff:X*2</c>）
+    /// → 两个 lambda：base（升级前的值）+ preview（当前值）。本体 <c>:diff()</c> 拿 BaseValue 和
+    /// PreviewValue 比出差值来染色，所以两个都要给。</para>
+    /// </summary>
+    private static string DescVarDeclarationLine(CharacterProfile p, CardSpec c, string varName, string entry)
+    {
+        bool diff = entry.StartsWith(DescDiffArithPrefix, StringComparison.Ordinal);
+        string formula = diff ? entry[DescDiffArithPrefix.Length..] : entry;
+        string preview = FormulaPreviewExprFor(p, formula, c, useBaseValue: false);
+        if (!diff)
+            return $"    new ForgeCardDescVar(\"{varName}\", static (card, target) => ({preview})),";
+        string baseExpr = FormulaPreviewExprFor(p, formula, c, useBaseValue: true);
+        return $"    new ForgeCardDescVar(\"{varName}\", static (card, target) => ({preview}), static (card, target) => ({baseExpr})),";
+    }
+
     /// <summary>V0.3.115：`{=表达式}` 在预览变量 lambda 里的 C# 表达式（复用数值公式那套解析 / 替换）。</summary>
-    internal static string FormulaPreviewExprFor(CharacterProfile p, string formula, CardSpec? card)
-        => FormulaPreviewExpr(p, new EffectSpec { Kind = "Damage", AmountFormula = formula }, card);
+    internal static string FormulaPreviewExprFor(CharacterProfile p, string formula, CardSpec? card, bool useBaseValue = false)
+        => FormulaPreviewExpr(p, new EffectSpec { Kind = "Damage", AmountFormula = formula }, card, useBaseValue);
     /// <summary>
     /// V0.3.96：卡面预览里「本张牌这一次打出获得的格挡 / 造成的伤害」的估算值。
     /// 按这张牌自己的 Block / Damage 效果求和（数值公式按常量算、乘上生效次数 / 重复次数）；
@@ -4438,9 +4498,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Line("/// </summary>")
          .Open("internal sealed class ForgeCardDescVar : DynamicVar")
          .Line("private readonly Func<CardModel, Creature?, decimal> _formula;")
+         .Line("private readonly Func<CardModel, Creature?, decimal>? _baseFormula;   // 只有 `{X:diff()*2}` 这种才给：给 BaseValue 用，`:diff()` 才有得比")
          .Line("public ForgeCardDescVar(string name, Func<CardModel, Creature?, decimal> formula) : base(name, 0m) { _formula = formula; }")
+         .Line("public ForgeCardDescVar(string name, Func<CardModel, Creature?, decimal> formula, Func<CardModel, Creature?, decimal> baseFormula) : base(name, 0m) { _formula = formula; _baseFormula = baseFormula; }")
          .Open("public override void UpdateCardPreview(CardModel card, CardPreviewMode previewMode, Creature? target, bool runGlobalHooks)")
          .Open("if (card.Owner is not null)")
+         .Line("if (_baseFormula is not null) BaseValue = _baseFormula(card, target);   // 升级前的值（`:diff()` 拿它和 PreviewValue 比）")
          .Line("PreviewValue = _formula(card, target);   // 只显示；不调 base，避免力量 / 敏捷被重复叠一次")
          .Close()
          .Close()
@@ -5434,7 +5497,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         for (int di = 0; di < curseDescFormulas.Count; di++)
         {
             string descVar = "ForgeCardDesc" + di.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            w.Line("    new ForgeCardDescVar(\"" + descVar + "\", static (card, target) => (" + FormulaPreviewExprFor(p, curseDescFormulas[di], c) + ")),");
+            w.Line(DescVarDeclarationLine(p, c, descVar, curseDescFormulas[di]));
         }
 
         // 悬停说明（描述里提到的状态 / 自定义关键词）
@@ -5737,7 +5800,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         for (int di = 0; di < descFormulas.Count; di++)
         {
             string descVar = "ForgeCardDesc" + di.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            w.Line("    new ForgeCardDescVar(\"" + descVar + "\", static (card, target) => (" + FormulaPreviewExprFor(p, descFormulas[di], c) + ")),");
+            w.Line(DescVarDeclarationLine(p, c, descVar, descFormulas[di]));
         }
         // ⚠ V0.2.130：原来这里在 c.ShowPileCounts 为真时声明三个 ForgePileCountVar
         //   （{DrawPile} / {DiscardPile} / {ExhaustPile}）—— 用户要求整块去掉，连变量声明一起删。

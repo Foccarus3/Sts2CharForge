@@ -30557,6 +30557,47 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					CSharpCodeGen.FormulaVarsSource(dvProf).Contains("class ForgeCardDescVar")
 					&& CSharpCodeGen.UsesFormulaVars(dvProf), "有");
 			}
+			// ===== V0.3.153（用户问「{Damage:diff()*2} 这种写法能生效吗」）=====
+			{
+				var daProf = ProfileFactory.Sample();
+				var daCard = new CardSpec
+				{
+					Name = "自检描述算术", ClassName = "UiCheckDescArith", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true,
+					CustomDescription = "双倍 {=Damage*2}，差值 {Damage:diff()*2}，普通 {Damage:diff()}",
+					UpgradedCustomDescription = "升级后差值 {Damage:diff()*2}",
+				};
+				daCard.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 3m, UpgradeAmount = 2m, TargetSide = "Enemy" });
+				daProf.Cards.Add(daCard);
+				var daExprs = CSharpCodeGen.CardDescFormulaExprs(daCard);
+				Check("V0.3.153：`{Damage:diff()*2}` 会被认出来（内部编码 diff:Damage*2），普通 {Damage:diff()} 不会被误改",
+					daExprs.Contains("diff:Damage*2") && daExprs.Contains("Damage*2")
+					&& daExprs.Count((string s) => s == "diff:Damage*2") == 1,
+					string.Join(" | ", daExprs));
+				string daRewritten = CSharpCodeGen.RewriteCardDescFormulas(daCard.CustomDescription, daExprs);
+				Check("V0.3.153：改写后 `{Damage:diff()*2}` 变成 `{ForgeCardDescN:diff()}`（高亮交给本体 formatter），普通 {Damage:diff()} 原样留着",
+					System.Text.RegularExpressions.Regex.IsMatch(daRewritten, @"\{ForgeCardDesc\d:diff\(\)\}")
+					&& daRewritten.Contains("{Damage:diff()}") && !daRewritten.Contains(":diff()*2"),
+					daRewritten);
+
+				string daSrc = CSharpCodeGen.CardSource(daProf, daCard, 0);
+				Check("V0.3.153：`{=Damage*2}` 现在真的读卡自己的 DynamicVars（以前认不出 `Damage` → 恒 0）",
+					daSrc.Contains("DynamicVars.TryGetValue(\"Damage\"") && daSrc.Contains("PreviewValue")
+					&& !daSrc.Contains("static (card, target) => (0m);   // 描述"),
+					daSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("ForgeCardDesc0"))?.Trim() ?? "(没生成)");
+				Check("V0.3.153：`:diff()*2` 那个变量有两个 lambda —— BaseValue（升级前）和 PreviewValue（当前），高亮才有得比",
+					daSrc.Contains("__fgD0.BaseValue") && CSharpCodeGen.FormulaVarsSource(daProf).Contains("BaseValue = _baseFormula("),
+					daSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgD0.BaseValue"))?.Trim() ?? "(没生成)");
+				var daIssues = ProfileValidator.Validate(daProf);
+				Check("V0.3.153：校验器认得这两种写法（不再报「不是合法公式」）",
+					!daIssues.Any((ValidationIssue i) => i.Message.Contains("不是合法公式")),
+					string.Join(" / ", daIssues.Where((ValidationIssue i) => i.Message.Contains("公式")).Select((ValidationIssue i) => i.Message)));
+
+				// 「高亮字段…」开关不能把那段算术丢掉
+				var (daPlain, _, _) = HighlightDiffText.Apply("{Damage:diff()*2}", Array.Empty<string>());
+				var (daOn, _, _) = HighlightDiffText.Apply("{Damage*2}", new[] { "Damage" });
+				Check("V0.3.153：「高亮字段」开关会保住算术（关 → {Damage*2}，开 → {Damage:diff()*2}）",
+					daPlain == "{Damage*2}" && daOn == "{Damage:diff()*2}", $"关={daPlain} / 开={daOn}");
+			}
 			// 「填入参数」只能列**真的声明这**的变量：漏一个 / 多一个，卡面上就是「数字显示不出来」、"
 			// 用户报过「自定义描述的参数缺失」—— 查到的是「数值 = X」的「从抽牌堆拿牌」这类 
 			// 被当成了「有变量」，菜单里跑出一个 {Value:diff()}，可生成代码里根本没声明它。"

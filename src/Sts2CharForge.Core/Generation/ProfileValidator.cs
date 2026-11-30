@@ -4997,8 +4997,10 @@ public static class ProfileValidator
         // V0.3.115：{=表达式} / 裸 {A+2} 必须先能解析，否则生成出来只是 0。
         foreach (string expr in CSharpCodeGen.CardDescFormulaExprs(c))
         {
-            if (ForgeFormula.TryParse(expr, out _) is null)
-                issues.Add(new("错误", $"卡牌「{c.Name}」的描述占位符 `{{={expr}}}` 不是合法公式：请检查括号 / 运算符 / 参数名。"));
+            // V0.3.153：`{Damage:diff()*2}` 这种内部编码成 `diff:Damage*2` —— 校验时要剥掉前缀按公式解析
+            string formula = expr.StartsWith("diff:", StringComparison.Ordinal) ? expr[5..] : expr;
+            if (ForgeFormula.TryParse(formula, out _) is null)
+                issues.Add(new("错误", $"卡牌「{c.Name}」的描述占位符 `{{={formula}}}` 不是合法公式：请检查括号 / 运算符 / 参数名。"));
         }
         // 这张牌**真的声明过**的动态变量（含重名别名 Cards2；口径见 CSharpCodeGen.DeclaredVarKeysOf）。
         // V0.3.35：锻造卡的效果在节点图里，生成端会用 ForgeGraphGen.CardValueEffects 合成一批
