@@ -24,29 +24,64 @@ public static class GenBatchGen
     public static string ClassName(CharacterProfile p) => Naming.From(p).CharClass + "ForgeGenBatch";
 
     /// <summary>
-    /// 这个存档里有没有「生成卡牌时 + 数值 0（没写公式）」的触发时机 —— 有才生成那个补丁文件。
+    /// 这个存档里有没有需要这个运行时类的触发时机（生成 / 消耗 的数值 0 = 一次行为只触发一次）——
+    /// 有才生成这个文件 / 打那个补丁。
     /// </summary>
-    public static bool Needs(CharacterProfile p)
+    public static bool Needs(CharacterProfile p) => NeedsGenBatch(p) || NeedsExhaustBatch(p);
+
+    /// <summary>这条触发时机是不是「生成卡牌时 + 数值 0（没写公式）」= 要用「一次生成行为只触发一次」。</summary>
+    public static bool IsBatchZero(string? kind, decimal amount, bool usesFormula) =>
+        string.Equals(kind, "CardGenerated", StringComparison.Ordinal) && amount <= 0m && !usesFormula;
+
+    /// <summary>
+    /// V0.3.151（用户要求「打出一张牌和消耗 / 变化牌时也像这样改」）：
+    /// 这三档的**数值 0** 都改成「一次行为只触发一次」——
+    /// <list type="bullet">
+    /// <item><b>打出一张牌时</b>：同一张牌因「重放 N 次」连打多次只算一次（用本体的 <c>CardPlay.PlayIndex</c> 判，不需要补丁）；</item>
+    /// <item><b>消耗一张牌后</b>：一次效果消耗多张只算一次（工具自己开一段「批」，见 <see cref="BatchBeginLine"/>）；</item>
+    /// <item><b>生成卡牌时</b>：一次生成行为 / 一次变化多张只算一次。</item>
+    /// </list>
+    /// </summary>
+    public static bool UsesActionZero(string? kind, decimal amount, bool usesFormula) =>
+        IsBatchZero(kind, amount, usesFormula)
+        || (string.Equals(kind, "CardExhausted", StringComparison.Ordinal) && amount <= 0m && !usesFormula);
+
+    /// <summary>
+    /// 「打出一张牌时」+ 数值 0 的判据：只认同一张牌的**第一次**打出（重放的后续几段不算）。
+    /// </summary>
+    public static bool IsReplayZero(string? kind, decimal amount, bool usesFormula) =>
+        string.Equals(kind, "CardPlayed", StringComparison.Ordinal) && amount <= 0m && !usesFormula;
+
+    /// <summary>这个存档里有没有「消耗 / 变化 的多张一次」需要开批（效果那边据此决定要不要加 Begin/End）。</summary>
+    public static bool NeedsExhaustBatch(CharacterProfile p) => HasZero(p, "CardExhausted");
+
+    public static bool NeedsGenBatch(CharacterProfile p) => HasZero(p, "CardGenerated");
+
+    private static bool HasZero(CharacterProfile p, string kind)
     {
         foreach (var r in p.Relics)
         {
             if (r is null) continue;
-            if (IsBatchZero(r.Trigger, r.TriggerAmount, false)) return true;
+            if (UsesActionZero(r.Trigger, r.TriggerAmount, false) && string.Equals(r.Trigger, kind, StringComparison.Ordinal)) return true;
             foreach (var t in r.Triggers)
-                if (t is not null && IsBatchZero(t.Kind, t.Amount, false)) return true;
+                if (t is not null && string.Equals(t.Kind, kind, StringComparison.Ordinal) && UsesActionZero(t.Kind, t.Amount, false)) return true;
         }
         foreach (var cp in p.CustomPowers)
         {
             if (cp is null) continue;
             foreach (var t in cp.Triggers)
-                if (t is not null && IsBatchZero(t.Kind, t.TriggerAmount, t.UsesTriggerFormula)) return true;
+                if (t is not null && string.Equals(t.Kind, kind, StringComparison.Ordinal) && UsesActionZero(t.Kind, t.TriggerAmount, t.UsesTriggerFormula)) return true;
         }
         return false;
     }
 
-    /// <summary>这条触发时机是不是「生成卡牌时 + 数值 0（没写公式）」= 要用「一次生成行为只触发一次」。</summary>
-    public static bool IsBatchZero(string? kind, decimal amount, bool usesFormula) =>
-        string.Equals(kind, "CardGenerated", StringComparison.Ordinal) && amount <= 0m && !usesFormula;
+    /// <summary>效果那边「开一段批」那一行（回读整行跳过 —— 带 CET 标记）。</summary>
+    public static string BatchBeginLine(CharacterProfile p) =>
+        $"{ClassName(p)}.BeginBatch();   // 这一批多张只算一次 // CET:BatchBegin=1";
+
+    /// <summary>效果那边「收尾」那一行。</summary>
+    public static string BatchEndLine(CharacterProfile p) =>
+        $"{ClassName(p)}.EndBatch();   // CET:BatchEnd=1";
 
     public static string Source(CharacterProfile p)
     {
@@ -92,6 +127,36 @@ public static class GenBatchGen
          .Line("/// <summary>Harmony 前缀：生成一批牌的那一刻，记住这一批的第一张。</summary>")
          .Open("public static void MarkBatchPrefix(System.Collections.Generic.IEnumerable<MegaCrit.Sts2.Core.Models.CardModel> cards)")
          .Line("MarkBatch(cards);")
+         .Close()
+         .Line()
+         .Line("// ===== V0.3.151：效果自己开的「批」（一次消耗 / 变化多张只算一次）=====")
+         .Line("// 为什么用「开 / 关」两个显式调用、而不是 using 作用域：生成出来的效果代码本来是一段一段的语句，")
+         .Line("// using 会把整段包起来、把已经稳定的生成文本全打乱；而且这批语句可能跨 await（选牌 / 动画），")
+         .Line("// 用静态计数最省事 —— 游戏是单线程跑战斗逻辑，不会真的并发。")
+         .Line("private static int __batchOpen;")
+         .Line("private static bool __batchFired;")
+         .Line()
+         .Line("/// <summary>效果那边开始一段「多张一起做」的操作（消耗 / 变化）。</summary>")
+         .Open("public static void BeginBatch()")
+         .Line("__batchOpen = 1;")
+         .Line("__batchFired = false;")
+         .Close()
+         .Line()
+         .Line("/// <summary>这一批结束（不管中间跑了几张 / 有没有跑）。</summary>")
+         .Open("public static void EndBatch()")
+         .Line("__batchOpen = 0;")
+         .Line("__batchFired = false;")
+         .Close()
+         .Line()
+         .Line("/// <summary>")
+         .Line("/// 这一次事件是不是「这一批的第一次」：")
+         .Line("/// 不在批里（没开）→ 永远 true（= 老行为，每次都触发）；在批里 → 只有第一次 true。")
+         .Line("/// </summary>")
+         .Open("public static bool FirstInBatch()")
+         .Line("if (__batchOpen <= 0) return true;")
+         .Line("if (__batchFired) return false;")
+         .Line("__batchFired = true;")
+         .Line("return true;")
          .Close()
          .Close();
         return w.ToString();

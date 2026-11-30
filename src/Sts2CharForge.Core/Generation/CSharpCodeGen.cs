@@ -2299,19 +2299,31 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static string AbsExpr(string expr) => $"System.Math.Abs({expr})";
 
     /// <summary>
-    /// V0.3.150（用户要求）：触发时机「生成卡牌时」的**数值 0** = 「**一次生成卡牌行为**只触发一次」
-    /// （不管这一下生成了几张）。
+    /// V0.3.151（用户要求「打出一张牌和消耗 / 变化牌时也像这样改」）：数值 0 = **一次行为只触发一次**。
     ///
-    /// <para>生成端那一行就是一句守卫：这张牌不是「这一批的第一张」就跳过。批次由
-    /// <see cref="GenBatchGen"/> 生成的前缀补丁在 <c>CardPileCmd.AddGeneratedCardsToCombat</c> 上记；
-    /// 补丁没打上时 <c>IsFirstOfBatch</c> 永远 true → 退回「每张都触发」（和改之前一样，不会更糟）。</para>
+    /// <list type="bullet">
+    /// <item><b>打出一张牌时</b>：<c>cardPlay.PlayIndex == 0</c> —— 同一张牌因「重放 N 次」连打的后续几段不算
+    ///   （本体给的字段，不需要补丁）；</item>
+    /// <item><b>生成卡牌时</b>：<c>IsFirstOfBatch(card)</c>（补丁记的「这一批的第一张」）**且** <c>FirstInBatch()</c>
+    ///   （效果自己开的批：变化多张时，新牌不是经补丁那条路来的）；</item>
+    /// <item><b>消耗一张牌后</b>：<c>FirstInBatch()</c>（效果自己开批：一次消耗多张只算一次）。</item>
+    /// </list>
     ///
-    /// <para><paramref name="cardExpr"/> = 钩子的那张牌（遗物 / 状态两条链都叫 <c>card</c>）。</para>
+    /// 返回 null = 这一档没开「一次行为」语义（数值 ≥ 1 或写了公式 → 还是原来的每 N 张 / 每张都触发）。
     /// </summary>
-    internal static string? GenBatchGuardLine(CharacterProfile p, string? kind, decimal amount, bool usesFormula,
-        string cardExpr = "card")
-        => GenBatchGen.IsBatchZero(kind, amount, usesFormula)
-            ? $"if (!{GenBatchGen.ClassName(p)}.IsFirstOfBatch({cardExpr})) return;   // 数值 0 = 一次生成行为只触发一次 // CET:GenBatch=1"
+    internal static string? BatchZeroCond(CharacterProfile p, string? kind, decimal amount, bool usesFormula)
+    {
+        if (GenBatchGen.IsReplayZero(kind, amount, usesFormula)) return "cardPlay.PlayIndex == 0";
+        if (GenBatchGen.IsBatchZero(kind, amount, usesFormula))
+            return $"{GenBatchGen.ClassName(p)}.IsFirstOfBatch(card) && {GenBatchGen.ClassName(p)}.FirstInBatch()";
+        if (GenBatchGen.UsesActionZero(kind, amount, usesFormula)) return $"{GenBatchGen.ClassName(p)}.FirstInBatch()";
+        return null;
+    }
+
+    /// <summary>「数值 0 = 一次行为只触发一次」的 return 式守卫（遗物单条时机那条路用；带 CET 标记，回读整行跳过）。</summary>
+    internal static string? BatchZeroGuardLine(CharacterProfile p, string? kind, decimal amount, bool usesFormula)
+        => BatchZeroCond(p, kind, amount, usesFormula) is { } cond
+            ? $"if (!({cond})) return;   // 数值 0 = 一次行为只触发一次 // CET:BatchZero=1"
             : null;
 
     /// <summary>
@@ -7995,6 +8007,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 自包含标记：这一档没有选牌语句可认，回读只能靠它（别的档位不写，生成文本逐字不变）。
             w.Line(SelfContainedMarker(e));
             w.Line($"// 全部：把{pileZh}里符合条件的牌**全部**消耗{ScopeZhSuffix(e)}（不弹选牌界面，本体「恶魔之焰」那种）");
+            bool batchAll = p is not null && GenBatchGen.NeedsExhaustBatch(p);
+            if (batchAll) w.Line(GenBatchGen.BatchBeginLine(p!));
             if (countInto is null)
                 w.Line($"foreach (CardModel c in {CardScopeFiltered(e, p, $"{PileCardsExpr(e)}")}.ToList()) await CardCmd.Exhaust(choiceContext, c);");
             else
@@ -8002,6 +8016,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                  .Line("await CardCmd.Exhaust(choiceContext, c);")
                  .Line($"{countInto} += 1m;")
                  .Close();
+            if (batchAll) w.Line(GenBatchGen.BatchEndLine(p!));
         }
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
@@ -8016,6 +8031,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             }
             else
                 w.Line($"var toExhaust = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.ExhaustSelectionPrompt", n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            bool batchAll2 = p is not null && GenBatchGen.NeedsExhaustBatch(p);
+            if (batchAll2) w.Line(GenBatchGen.BatchBeginLine(p!));
             if (countInto is null)
                 w.Line("foreach (CardModel c in toExhaust) await CardCmd.Exhaust(choiceContext, c);");
             else
@@ -8023,6 +8040,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                  .Line("await CardCmd.Exhaust(choiceContext, c);")
                  .Line($"{countInto} += 1m;")
                  .Close();
+            if (batchAll2) w.Line(GenBatchGen.BatchEndLine(p!));
         }
         else
         {
@@ -8030,11 +8048,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line(IsPileTop(e)
                 ? $"// 从牌顶（抽牌堆最上面那张）拿 {nC} 张消耗{ScopeZhSuffix(e)}（不用挑）"
                 : $"// 随机从{pileZh}消耗 {nC} 张{ScopeZhSuffix(e)}");
+            bool batchRand = p is not null && GenBatchGen.NeedsExhaustBatch(p);
+            if (batchRand) w.Line(GenBatchGen.BatchBeginLine(p!));
             w.Open($"for (int __pickIdx = 0; __pickIdx < {n}; __pickIdx++)");
             w.Line($"CardModel? pick = {PickOne(e, $"base.Owner.RunState.Rng.CombatCardSelection.NextItem({scopeExpr})", $"{scopeExpr}.FirstOrDefault()")};");
             w.Line("if (pick is null) break;");
             EmitCounted(w, "await CardCmd.Exhaust(choiceContext, pick);", countInto);
             w.Close();
+            if (batchRand) w.Line(GenBatchGen.BatchEndLine(p!));
         }
     }
 
@@ -8939,6 +8960,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 与 EmitGenerateCard 的 tempUpSource 是同一个约定。
         if (e.HasSpawnModifier) EmitTempUpgradePowerApply(w, tempUp, cardSource, creatureExpr);
         CountModeMarker(w, e);
+        // V0.3.151（用户要求「变化牌时也像这样改」）：存档里有「生成卡牌时 + 数值 0」的触发时机时，
+        // 一次变化多张要开一段「批」—— 那段触发只跑一次（本体变化 = 新建一张牌，每张都会广播一次
+        // AfterCardGeneratedForCombat）。没用到的存档一行都不多。
+        bool __batch = p is not null && GenBatchGen.NeedsGenBatch(p);
+        void BatchBegin() { if (__batch) w.Line(GenBatchGen.BatchBeginLine(p!)); }
+        void BatchEnd() { if (__batch) w.Line(GenBatchGen.BatchEndLine(p!)); }
 
         // V0.2.170：「取卡方式 = 多选1 / 从范围里自己挑一张」（用户点的第 1 条）——
         // 「变成什么」由玩家自己挑：候选 = 范围池（多选1 先按范围随机抽 M 张；自己挑 = 整池，最多 60 张），
@@ -8952,9 +8979,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (e.CountIsAll)
             {
                 w.Line($"// 全部：把{pileZh}里符合条件的牌**全部**变成挑中的那一张");
+                BatchBegin();
                 w.Open($"foreach (CardModel c in {SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.ToList())");
                 EmitTransformBody(w, e, "c", null, false, tempUp, p, playerExpr, creatureExpr, combatStateExpr, "__trPick", countInto);
                 w.Close();
+                BatchEnd();
             }
             else if (e.CardPick == "Chosen" && !IsPileTop(e))
             {
@@ -8964,7 +8993,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 else
                     w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
                 w.Open("foreach (CardModel c in toTransform)");
+                BatchBegin();
                 EmitTransformBody(w, e, "c", null, false, tempUp, p, playerExpr, creatureExpr, combatStateExpr, "__trPick", countInto);
+                BatchEnd();
                 w.Close();
             }
             else
@@ -8975,7 +9006,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Open($"for (int __pickIdx = 0; __pickIdx < {n}; __pickIdx++)");
                 w.Line($"CardModel? pick = {PickOne(e, $"{playerExpr}.RunState.Rng.CombatCardSelection.NextItem({SrcPile($"{PileCardsExpr(e, playerExpr)}")})", $"{SrcPile($"{PileCardsExpr(e, playerExpr)}")}.FirstOrDefault()")};");
                 w.Line("if (pick is null) break;");
+                BatchBegin();
                 EmitTransformBody(w, e, "pick", null, false, tempUp, p, playerExpr, creatureExpr, combatStateExpr, "__trPick", countInto);
+                BatchEnd();
                 w.Close();
             }
             w.Close();
@@ -8987,9 +9020,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 「全部」：那一摞里符合条件的牌**每一张**都变化（不弹选牌界面）。
             w.Line(SelfContainedMarker(e));   // 这一档没有选牌语句可认，回读靠它
             w.Line($"// 全部：把{pileZh}里符合条件的牌**全部**变化（不弹选牌界面）");
+            BatchBegin();
             w.Open($"foreach (CardModel c in {SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.ToList())");
             EmitTransformBody(w, e, "c", target, randomSpawn, tempUp, p, playerExpr, creatureExpr, combatStateExpr, countInto: countInto);
             w.Close();
+            BatchEnd();
         }
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
@@ -9000,7 +9035,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
             w.Line("foreach (CardModel c in toTransform)");
             w.Open("");
+            BatchBegin();
             EmitTransformBody(w, e, "c", target, randomSpawn, tempUp, p, playerExpr, creatureExpr, combatStateExpr, countInto: countInto);
+            BatchEnd();
             w.Close();
         }
         else
@@ -9011,7 +9048,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open($"for (int __pickIdx = 0; __pickIdx < {n}; __pickIdx++)");
             w.Line($"CardModel? pick = {PickOne(e, $"{playerExpr}.RunState.Rng.CombatCardSelection.NextItem({SrcPile($"{PileCardsExpr(e, playerExpr)}")})", $"{SrcPile($"{PileCardsExpr(e, playerExpr)}")}.FirstOrDefault()")};");
             w.Line("if (pick is null) break;");
+            BatchBegin();
             EmitTransformBody(w, e, "pick", target, randomSpawn, tempUp, p, playerExpr, creatureExpr, combatStateExpr, countInto: countInto);
+            BatchEnd();
             w.Close();
         }
     }
@@ -12948,9 +12987,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
                          "base.Owner.Creature", "base.Owner.Creature.CombatState", "base.Owner", TriggerValueExpr(trigger.Id),
                          CombatCountersClass(p), r.TriggerCardFilter, currentCardExpr: "cardPlay.Card"))
                 w.Line(amountLine);
-        // V0.3.150：「生成卡牌时」+ 数值 0 = 一次生成行为只触发一次（只放行这一批的第一张）
-        if (!customPluginTrigger && GenBatchGuardLine(p, trigger.Id, r.TriggerAmount, false) is { } genBatchGuard)
-            w.Line(genBatchGuard);
+        // V0.3.151：「打出一张牌时 / 消耗一张牌后 / 生成卡牌时」+ 数值 0 = 一次行为只触发一次
+        //（重放连打只算第一次 / 一次消耗多张只算一次 / 一次生成或变化多张只算一次）
+        if (!customPluginTrigger && BatchZeroGuardLine(p, trigger.Id, r.TriggerAmount, false) is { } batchZeroGuard)
+            w.Line(batchZeroGuard);
         // 数值也写一行标记（回读用：守卫那几行的写法以后改了就丢配置）
         // ⚠ V0.2.152：`PowerReached`（到达 N 层）**故意不写这一行** —— 它的 N 由上面那行
         // `// CET:PowerWatch=… CET:PowerReach=N` 记着，回读也按它 + 守卫正则还原；

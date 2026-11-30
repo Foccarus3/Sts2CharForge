@@ -45374,7 +45374,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					string gbZeroSrc = CSharpCodeGen.RelicSource(gbProf, gbZero, 0);
 					string gbTwoSrc = CSharpCodeGen.RelicSource(gbProf, gbTwo, 1);
 					Check("V0.3.150：遗物「生成卡牌时」数值 0 → 钩子开头就拦掉「不是这一批第一张」的牌",
-						gbZeroSrc.Contains("IsFirstOfBatch(card)) return;") && gbZeroSrc.Contains("CET:GenBatch=1"),
+						gbZeroSrc.Contains("IsFirstOfBatch(card) &&") && gbZeroSrc.Contains("CET:BatchZero=1"),
 						gbZeroSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("IsFirstOfBatch"))?.Trim() ?? "(没生成)");
 					Check("V0.3.150：遗物「生成卡牌时」数值 2 → 不用批闸门，还是「每累计 2 张」那套计数",
 						!gbTwoSrc.Contains("IsFirstOfBatch") && gbTwoSrc.Contains("% 2 != 0"), "计数档没动");
@@ -45390,7 +45390,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					});
 					string gbPowSrc = CustomPowerGen.Source(gbPowProf, gbPowProf.CustomPowers[0], 0);
 					Check("V0.3.150：自定义状态的「生成卡牌时」数值 0 → 也按「这一批第一张」拦（用 if 包，不 return 掉同钩子的别的时机）",
-						gbPowSrc.Contains("IsFirstOfBatch(card)) {") && !gbPowSrc.Contains("IsFirstOfBatch(card)) return;"),
+						gbPowSrc.Contains("IsFirstOfBatch(card) &&") && gbPowSrc.Contains("FirstInBatch()"),
 						gbPowSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("IsFirstOfBatch"))?.Trim() ?? "(没生成)");
 					Check("V0.3.150：界面上那句说明也改了（0 = 一次生成行为只触发一次）",
 						new PowerTriggerSpec { Kind = "CardGenerated", TriggerAmount = 0m }.TriggerSpendHint.Contains("一次「生成卡牌」行为只触发一次")
@@ -45400,6 +45400,61 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				catch (Exception exv150)
 				{
 					Check("V0.3.150：生成卡牌时的数值 0", false, "异常：" + exv150.Message);
+				}
+				// ----- V0.3.151（用户要求：「打出一张牌」和「消耗 / 变化牌」时也改成「一次行为只触发一次」）-----
+				try
+				{
+					var b151 = ProfileFactory.Sample();
+					b151.Relics.Clear();
+					var bPlay = new RelicSpec { Name = "自检打出0", ClassName = "UiCheckBatchPlay", Rarity = "Common", Trigger = "CardPlayed", TriggerAmount = 0m };
+					bPlay.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					b151.Relics.Add(bPlay);
+					var bPlay2 = new RelicSpec { Name = "自检打出2", ClassName = "UiCheckBatchPlay2", Rarity = "Common", Trigger = "CardPlayed", TriggerAmount = 2m };
+					bPlay2.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					b151.Relics.Add(bPlay2);
+					var bEx = new RelicSpec { Name = "自检消耗0", ClassName = "UiCheckBatchExhaust", Rarity = "Common", Trigger = "CardExhausted", TriggerAmount = 0m };
+					bEx.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					b151.Relics.Add(bEx);
+					string bPlaySrc = CSharpCodeGen.RelicSource(b151, bPlay, 0);
+					string bPlay2Src = CSharpCodeGen.RelicSource(b151, bPlay2, 1);
+					string bExSrc = CSharpCodeGen.RelicSource(b151, bEx, 2);
+					Check("V0.3.151：「打出一张牌时」数值 0 → 只认 PlayIndex == 0（同一张牌重放连打只算第一次）",
+						bPlaySrc.Contains("cardPlay.PlayIndex == 0") && bPlaySrc.Contains("CET:BatchZero=1"),
+						bPlaySrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("PlayIndex"))?.Trim() ?? "(没生成)");
+					Check("V0.3.151：（红线）「打出一张牌时」数值 2 → 还是原来的「每累计 2 张」计数，没有 PlayIndex 守卫",
+						!bPlay2Src.Contains("PlayIndex") && bPlay2Src.Contains("% 2 != 0"), "计数档没动");
+					Check("V0.3.151：「消耗一张牌后」数值 0 → 只认这一批的第一次（FirstInBatch）",
+						bExSrc.Contains("FirstInBatch()") && bExSrc.Contains("CET:BatchZero=1"),
+						bExSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("FirstInBatch"))?.Trim() ?? "(没生成)");
+
+					// 效果那边：消耗全部 / 变化全部 要开一段批（只在存档里真的有这种触发时机时才加）
+					var bGen151 = new RelicSpec { Name = "自检生成0", ClassName = "UiCheckBatchGen", Rarity = "Common", Trigger = "CardGenerated", TriggerAmount = 0m };
+					bGen151.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					b151.Relics.Add(bGen151);
+					var bCard = new CardSpec { Name = "自检批消耗变化", ClassName = "UiCheckBatchCard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					bCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, CountMode = "All", SelectPile = "Hand", TargetSide = "Self" });
+					bCard.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, CountMode = "All", SelectPile = "Hand", SpawnCardId = "Shiv", TargetSide = "Self" });
+					b151.Cards.Add(bCard);
+					string bCardSrc = CSharpCodeGen.CardSource(b151, bCard, 0);
+					Check("V0.3.151：有「消耗 0 / 生成 0」的触发时机时，卡上的「消耗全部 / 变化全部」会开一段批（BeginBatch / EndBatch 各两次）",
+						bCardSrc.Split("BeginBatch();").Length - 1 == 2 && bCardSrc.Split("EndBatch();").Length - 1 == 2,
+						$"Begin={bCardSrc.Split("BeginBatch();").Length - 1} / End={bCardSrc.Split("EndBatch();").Length - 1}");
+					var bPlain = ProfileFactory.Sample();
+					var bPlainCard = new CardSpec { Name = "自检无批", ClassName = "UiCheckBatchPlain", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+					bPlainCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, CountMode = "All", SelectPile = "Hand", TargetSide = "Self" });
+					bPlain.Cards.Add(bPlainCard);
+					Check("V0.3.151：（红线）没有这种触发时机的存档 → 消耗全部那段一个字都不多（没有 BeginBatch）",
+						!CSharpCodeGen.CardSource(bPlain, bPlainCard, 0).Contains("BeginBatch"), "老文本没动");
+					Check("V0.3.151：界面说明也改了（打出 / 消耗 的 0 = 一次行为只触发一次）",
+						new PowerTriggerSpec { Kind = "CardPlayed", TriggerAmount = 0m }.TriggerSpendHint.Contains("一次打出只触发一次")
+						&& new PowerTriggerSpec { Kind = "CardExhausted", TriggerAmount = 0m }.TriggerSpendHint.Contains("一次消耗行为只触发一次")
+						&& new RelicTriggerSpec { Kind = "CardPlayed", Amount = 0m }.SpendHint.Contains("一次打出只触发一次")
+						&& new RelicTriggerSpec { Kind = "CardExhausted", Amount = 0m }.SpendHint.Contains("一次消耗行为只触发一次"),
+						new PowerTriggerSpec { Kind = "CardPlayed", TriggerAmount = 0m }.TriggerSpendHint);
+				}
+				catch (Exception exv151)
+				{
+					Check("V0.3.151：打出 / 消耗 / 变化的数值 0", false, "异常：" + exv151.Message);
 				}
 				// ----- V0.3.26：自定义状态的效果下拉只留 PowerKinds（下面那份全量下拉要藏掉） -----
 				try

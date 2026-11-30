@@ -634,13 +634,13 @@ public static class CustomPowerGen
                 w.Close();
                 continue;
             }
-            // V0.3.150（用户要求）：「生成卡牌时」+ 数值 0 = **一次生成卡牌行为只触发一次**
-            // （不管这一下生成了几张）。这里**不能**用 `return` 守卫 —— 同一个钩子上可能合并了别的触发时机，
-            // 所以只把这一条包进 if 块。
-            if (GenBatchGen.IsBatchZero(kind, t.TriggerAmount, t.UsesTriggerFormula))
+            // V0.3.151：数值 0 = **一次行为只触发一次**（打出：重放连打只算第一次；消耗：一次消耗多张只算一次；
+            // 生成：一次生成 / 一次变化多张只算一次）。这里**不能**用 `return` —— 同一个钩子上可能合并了
+            // 别的触发时机，所以只把这一条包进 if 块。
+            if (CSharpCodeGen.BatchZeroCond(p, kind, t.TriggerAmount, t.UsesTriggerFormula) is { } batchZeroCond)
             {
-                w.Line("// 数值 0 = 一次「生成卡牌」行为只触发一次（不管这一下生成了几张）");
-                w.Open($"if ({GenBatchGen.ClassName(p)}.IsFirstOfBatch(card))");
+                w.Line("// 数值 0 = 一次行为只触发一次");
+                w.Open($"if ({batchZeroCond})");
                 EmitOne(t, foeFrom, ownScope);
                 w.Close();
                 continue;
