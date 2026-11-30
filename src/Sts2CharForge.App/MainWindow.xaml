@@ -2406,8 +2406,16 @@
                                           ToolTip="本体的诅咒全都带这个关键字。费用填 ≥ 0 后若还想让它打不出去，就勾上这里。"/>
                                 <TextBlock Text="卡牌关键字（「不能被打出」是诅咒自带的）" Style="{StaticResource Label}" FontWeight="Bold" Margin="6,10,6,0"/>
                                 <WrapPanel Margin="6,0,0,0">
+                                    <!-- V0.3.152（用户问「诅咒的虚无 / 保留 / 消耗怎么没了」）：这三条以前诅咒页根本没摆
+                                         （只有 固有 / 永恒），但模型和生成端一直都支持 —— 补上，和先古卡页对齐。 -->
+                                    <CheckBox Content="消耗（打出后移除）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding Exhausts}"
+                                              ToolTip="打出这张牌后进消耗堆，本场战斗不再回来。&#10;诅咒默认「不能被打出」，所以这一条通常没意义 —— 除非你把费用填 ≥ 0（让它能被打出去）。"/>
+                                    <CheckBox Content="虚无（回合末未打出则消耗）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding Ethereal}"
+                                              ToolTip="你的回合结束时，如果这张牌还在手牌里，它会被**消耗**（本场战斗不再回来）。&#10;诅咒用这条很合适：开局塞进手里、回合末自己烧掉。"/>
                                     <CheckBox Content="固有（开局必在手牌）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding Innate}"
                                               ToolTip="本体诅咒「苦恼 Writhe」就是 固有 + 不能被打出：开局就在手里卡着你。"/>
+                                    <CheckBox Content="保留（回合末不弃）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding Retain}"
+                                              ToolTip="回合结束时这张牌不会被弃掉，一直留在手里（本体的「保留」）。&#10;⚠ 和「虚无」一起勾时：虚无是回合末把牌消耗掉，两者会打架（实际以本体结算顺序为准），一般只勾一个。"/>
                                     <CheckBox Content="永恒（无法从牌组移除或变化）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding Eternal}"
                                               ToolTip="本体诅咒「厄运 BadLuck」= 永恒 + 不能被打出：商店 / 事件都删不掉它。"/>
                                 </WrapPanel>

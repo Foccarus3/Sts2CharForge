@@ -32304,6 +32304,28 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("诅咒页的勾选框跟数据同源（IsChecked 读的是这张诅咒的 GroupIds）",
 					curseGroupRow is not null && curseGroupBox is not null && curseGroupBox.IsChecked == curseGroupRow.IsChecked,
 					$"勾选框={(curseGroupBox?.IsChecked?.ToString() ?? "(null)")} / 数据={curseGroupRow?.IsChecked.ToString() ?? "(null)"}");
+				// V0.3.152（用户问「诅咒的虚无 / 保留 / 消耗怎么没了」）：诅咒页的「卡牌关键字」补齐这三条。
+				// 以前诅咒页只摆了 固有 / 永恒（模型和生成端一直支持另外三个，只是界面没露出来）。
+				{
+					FlushBindings(CurseDetail);
+					var curseKwBoxes = new List<CheckBox>();
+					CollectCheckBoxes(CurseDetail, curseKwBoxes);
+					var curseKwPaths = curseKwBoxes
+						.Select((CheckBox c) => BindingOperations.GetBinding(c, ToggleButton.IsCheckedProperty)?.Path?.Path ?? "")
+						.ToList();
+					Check("V0.3.152：诅咒页的「卡牌关键字」里有 消耗 / 虚无 / 保留（和先古卡页对齐，不再只有 固有 / 永恒）",
+						new[] { "Exhausts", "Ethereal", "Retain", "Innate", "Eternal" }.All((string k) => curseKwPaths.Contains(k)),
+						string.Join(" / ", curseKwPaths.Where((string s) => s.Length > 0)));
+					added.Ethereal = true;
+					added.Retain = true;
+					int curseIdx = Profile.Curses.IndexOf(added);
+					string curseKwSrc = CSharpCodeGen.CardSource(Profile, added, curseIdx < 0 ? 0 : curseIdx);
+					Check("V0.3.152：勾上「虚无 / 保留」之后生成端真的写进 CanonicalKeywords（不是只在界面上摆个勾）",
+						curseKwSrc.Contains("CardKeyword.Ethereal") && curseKwSrc.Contains("CardKeyword.Retain"),
+						curseKwSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CanonicalKeywords"))?.Trim() ?? "(没生成)");
+					added.Ethereal = false;
+					added.Retain = false;
+				}
 				if (curseGroupRow is not null)
 				{
 					curseGroupRow.IsChecked = true;
