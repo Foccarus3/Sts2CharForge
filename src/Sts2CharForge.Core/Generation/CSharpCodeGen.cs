@@ -3644,8 +3644,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Close()
          .Line()
          .Open($"internal static class {PowerRemovalClass}")
+         .Line("/// <summary>已经通知过的状态实例：本体有些路径会把 RemoveInternal 调两次（用户报「判两次 → 效果触发两次」）。</summary>")
+         .Line("private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PowerModel, object> __notifiedOnce = new();")
          .Line("/// <summary>把「哪个状态从谁身上被移除了」通知给关心它的遗物 / 状态。</summary>")
          .Open("public static void Notify(PowerModel power)")
+         .Line("if (power is null) return;")
+         .Line("// V0.3.154：同一只状态实例只通知一次 —— 本体同一只状态有时会走两遍移除（RemoveInternal 被调两次），")
+         .Line("// 以前两遍都转发 → 遗物 / 状态那边的效果整条跑两次（用户实测：减 2 力量变成了减 4）。")
+         .Line("if (!__notifiedOnce.TryGetValue(power, out _)) __notifiedOnce.Add(power, power);")
+         .Line("else return;")
          .Line("Creature? owner = power.Owner;   // 本体移除时只把自己从 Powers 里摘掉，Owner 还在")
          .Line("if (owner is null) return;")
          .Line("// 通知范围 = **这一场战斗里的所有生物**（不只「被移除那个状态所在的那只」）—— V0.2.162 修：")
@@ -13327,6 +13334,47 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 break;
         }
         return lines;
+    }
+
+    /// <summary>
+    /// V0.3.154：和 <see cref="ForgeTriggerGuardLines"/> 同一套条件，但写成**条件形式**（返回的每一条都要成立）。
+    ///
+    /// <para>为什么要两份：同一块布上两块【触发时机】落在同一个本体钩子上时，生成端会把它们**合并进一个方法**
+    /// （<c>ForgeGraphGen.EmitHook</c> 的 extra 块）。主块那句 <c>if (...) return;</c> 只保护主块自己 ——
+    /// 第 2 块以前是**裸跑**的：主块那个状态被移除时，第 2 块的效果也跟着跑（用户报「触发两次」）。
+    /// 合并块里不能再用 <c>return</c>（会把后面几块一起掐掉），所以这里给条件、由调用方包一层
+    /// <c>if (a &amp;&amp; b) { … }</c>。</para>
+    ///
+    /// <para>只覆盖「状态层数」那三条（用户报的就是「某个状态被移除时」）：PowerRemoved / PowerChanged / PowerReached，
+    /// 而且只在遗物 / 自定义状态两种布上（卡牌那块布的参数名不一样，留老行为）。</para>
+    /// </summary>
+    public static IReadOnlyList<string> ForgeTriggerGuardConds(string triggerId, string? triggerPowerId, decimal triggerAmount,
+        string? powerDirection = null, string? scope = null)
+    {
+        var conds = new List<string>();
+        if (!string.Equals(scope, "Relic", StringComparison.Ordinal)
+            && !string.Equals(scope, "Power", StringComparison.Ordinal)) return conds;
+        switch (triggerId)
+        {
+            case "PowerRemoved":
+            case "PowerChanged":
+            case "PowerReached":
+                // 遗物档的 Owner 是 Player、状态档的 Owner 就是 Creature —— 两种布上写的是同一个意思
+                conds.Add(string.Equals(scope, "Relic", StringComparison.Ordinal)
+                    ? "power.Owner is not null && power.Owner == base.Owner.Creature"
+                    : "power.Owner is not null && power.Owner == base.Owner");
+                if (!string.IsNullOrWhiteSpace(triggerPowerId))
+                    conds.Add($"power is {Lit.Identifier(triggerPowerId, "VulnerablePower")}");
+                if (string.Equals(triggerId, "PowerReached", StringComparison.Ordinal))
+                    conds.Add($"power.Amount >= {Lit.Dec(Math.Max(0m, triggerAmount))} && power.Amount - amount < {Lit.Dec(Math.Max(0m, triggerAmount))}");
+                else if (string.Equals(triggerId, "PowerChanged", StringComparison.Ordinal))
+                {
+                    if (string.Equals(powerDirection, "Up", StringComparison.Ordinal)) conds.Add("amount > 0m");
+                    else if (string.Equals(powerDirection, "Down", StringComparison.Ordinal)) conds.Add("amount < 0m");
+                }
+                break;
+        }
+        return conds;
     }
 
     // ==================== 遗物：多条触发时机（第 10 批） ====================

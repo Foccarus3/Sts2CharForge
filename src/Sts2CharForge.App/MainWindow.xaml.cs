@@ -39495,6 +39495,61 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					prPatch.Contains("UiCheckRemoveRelic __r") && prPatch.Contains("UiCheckRemovePower __c") && prPatch.Contains("UiCheckRemovePower __me"), "三处都转发");
 				Check("转发是 fire-and-forget（补丁是同步的，用本体自带的 TaskHelper.RunSafely 起安全任务）",
 					prPatch.Contains("TaskHelper.RunSafely("), "用了 TaskHelper");
+				// ===== V0.3.154（用户报：状态被移除时「判两次 → 效果触发两次」+ 两块同钩子「命名重复」）=====
+				{
+					Check("V0.3.154：通知按**状态实例**去重（本体同一只状态有时会走两遍移除 → 以前效果整条跑两次）",
+						prPatch.Contains("ConditionalWeakTable<PowerModel, object> __notifiedOnce")
+						&& prPatch.Contains("__notifiedOnce.TryGetValue(power, out _)"), "有去重");
+					// 图里两块「某个状态被移除时」（盯不同状态）→ 第 2 块必须自己包一层（局部函数）+ 自己的条件
+					var dupProf = ProfileFactory.Sample();
+					var dupRelic = new RelicSpec { Name = "自检两块移除", ClassName = "UiCheckDupRemove", Rarity = "Common" };
+					dupRelic.ForgeGraph = new ForgeGraphSpec();
+					foreach (string power in new[] { "VulnerablePower", "WeakPower" })
+					{
+						var tr = new ForgeNodeSpec { Kind = "Trigger", X = 100, Y = 100 };
+						tr.SetField("Timing", "PowerRemoved");
+						tr.SetField("PowerId", power);
+						var ef = new ForgeNodeSpec { Kind = "Effect", X = 400, Y = 100 };
+						ef.SetField("Effect", "ApplyPower");
+						ef.SetField("PowerId", "StrengthPower");
+						ef.SetField("Amount", "-1");
+						dupRelic.ForgeGraph.Nodes.Add(tr);
+						dupRelic.ForgeGraph.Nodes.Add(ef);
+						dupRelic.ForgeGraph.Links.Add(new ForgeLinkSpec { From = tr.Id, To = ef.Id, FromPort = 0, ToPort = 0 });
+					}
+					dupProf.Relics.Add(dupRelic);
+					string dupSrc = CSharpCodeGen.RelicSource(dupProf, dupRelic, 0);
+					Check("V0.3.154：同一钩子上的第 2 块生成成**局部函数**（以前内联 → 局部变量重名 CS0136，就是用户说的「命名重复」）",
+						dupSrc.Contains("async Task __ForgeBlock2()") && dupSrc.Contains("await __ForgeBlock2();"),
+						dupSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__ForgeBlock2"))?.Trim() ?? "(没生成)");
+					Check("V0.3.154：第 2 块带**自己的**条件（盯 WeakPower），不再跟着第 1 块的状态一起触发",
+						dupSrc.Contains("if (!(power.Owner is not null && power.Owner == base.Owner.Creature && power is WeakPower)) return;"),
+						dupSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("power is WeakPower"))?.Trim() ?? "(没生成)");
+					Check("V0.3.154：（红线）只有一块的钩子还是老样子 —— 没有 __ForgeBlock、没有多余的条件行",
+						!prRelicSrc.Contains("__ForgeBlock") && !prRelicSrc.Contains("这一块自己的条件"), "老文本没动");
+					// 状态（锻造图）那边：两块落在同一个钩子上也要能编过
+					var dupPowProf = ProfileFactory.Sample();
+					var dupPow = new CustomPowerSpec { Name = "自检两块状态", ClassName = "UiCheckDupPower" };
+					dupPow.ForgeGraph = new ForgeGraphSpec();
+					foreach (string power in new[] { "VulnerablePower", "WeakPower" })
+					{
+						var tr = new ForgeNodeSpec { Kind = "Trigger", X = 100, Y = 100 };
+						tr.SetField("Timing", "PowerReached");
+						tr.SetField("PowerId", power);
+						tr.SetField("PowerAmount", "2");
+						var ef = new ForgeNodeSpec { Kind = "Effect", X = 400, Y = 100 };
+						ef.SetField("Effect", "Block");
+						ef.SetField("Amount", "3");
+						dupPow.ForgeGraph.Nodes.Add(tr);
+						dupPow.ForgeGraph.Nodes.Add(ef);
+						dupPow.ForgeGraph.Links.Add(new ForgeLinkSpec { From = tr.Id, To = ef.Id, FromPort = 0, ToPort = 0 });
+					}
+					dupPowProf.CustomPowers.Add(dupPow);
+					string dupPowSrc = CustomPowerGen.Source(dupPowProf, dupPow, 0);
+					Check("V0.3.154：状态（锻造图）两块落同一个钩子时也包成局部函数（同一份修法）",
+						dupPowSrc.Contains("async Task __ForgeBlock1()") && dupPowSrc.Contains("async Task __ForgeBlock2()"),
+						dupPowSrc.Replace("\r\n", "\n").Split('\n').Count((string l) => l.Contains("__ForgeBlock")).ToString() + " 处");
+				}
 				// 生成 → 回读
 				string prRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_powremoved_" + Guid.NewGuid().ToString("N").Substring(0, 8));
 				try

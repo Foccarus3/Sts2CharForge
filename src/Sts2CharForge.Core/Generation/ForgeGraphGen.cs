@@ -1120,6 +1120,11 @@ public static class ForgeGraphGen
         if (!UsesGraph(cp)) return map;
         var g = cp.ForgeGraph!;
         int idx = 0;
+        // V0.3.154：一个钩子上可能落好几块（PowerReached + PowerChanged 都挂在 AfterPowerAmountChanged 上）。
+        // 先按「钩子分组键」收集，最后再拼正文：只有一块时**原样**（老存档文本逐字不变）；
+        // 多块时每块各包一个**局部函数** —— 直接内联会让第 2 块的 `__fgPlayer` / `__X` 和主块撞名
+        //（CS0136，用户报的「命名重复」），而且各块的守卫 `return;` 会互相掐掉。
+        var blocks = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         // 【状态】/【状态列表】没接【对象】时默认数**自己身上**的（见 ValueDefaultUnit 的说明）。
         var prevUnit = _valueDefaultUnit;
         _valueDefaultUnit = "__fgSelf";
@@ -1156,9 +1161,12 @@ public static class ForgeGraphGen
                          .Where(k => !string.IsNullOrEmpty(k)).Distinct(StringComparer.Ordinal))
             {
                 if (string.IsNullOrEmpty(mapKey)) continue;
-                map[mapKey] = map.TryGetValue(mapKey, out string? prevBody)
-                    ? prevBody + "        // ---- 同一个时刻的第 " + (idx + 1) + " 块 ----\n" + "        {\n" + body2 + "        }\n"
-                    : body2;
+                if (!blocks.TryGetValue(mapKey, out List<string>? list2))
+                {
+                    list2 = new List<string>();
+                    blocks[mapKey] = list2;
+                }
+                list2.Add(body2);
             }
             idx++;
         }
@@ -1166,6 +1174,23 @@ public static class ForgeGraphGen
         finally
         {
             _valueDefaultUnit = prevUnit;
+        }
+        // 拼回「钩子分组键 → 正文」：单块照旧；多块各包一个局部函数（局部变量不撞名，守卫的 return 也只退出自己）
+        foreach (var (key, list2) in blocks)
+        {
+            if (list2.Count == 1) { map[key] = list2[0]; continue; }
+            var sbAll = new StringBuilder();
+            for (int bi = 0; bi < list2.Count; bi++)
+            {
+                string fn = "__ForgeBlock" + (bi + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                sbAll.Append("        // ---- 同一个时刻的第 " + (bi + 1) + " 块（单独一个局部函数，局部变量不撞名）----\n");
+                sbAll.Append("        await " + fn + "();\n\n");
+                sbAll.Append("        async Task " + fn + "()\n");
+                sbAll.Append("        {\n");
+                sbAll.Append(list2[bi]);
+                sbAll.Append("        }\n");
+            }
+            map[key] = sbAll.ToString();
         }
         return map;
     }
@@ -1616,7 +1641,17 @@ public static class ForgeGraphGen
                 var exPlan = extra[__ex];
                 var (_, exReward) = WalkChain(g, exPlan.Trigger);
                 bool exPlay = HookHasCardPlay(exPlan.Timing) && !ctx.NoHookParams;
-                sb.AppendLine($"        // ---- 同一个时刻（{exPlan.Timing.Display}）的第 {__ex + 2} 块 ----");
+                // V0.3.154（用户报：「某个状态被移除时」配两块 → 命名重复 / 效果触发两次）：
+                // 第 2 块起改成一个**局部函数**，不再内联进同一个方法体 ——
+                //   · 内联时第 2 块的 `__fgPlayer` / `__fgSelf` / `__X` / `__Y`（还有链里的 `toExhaust` 这些）
+                //     和主块同名 → **CS0136**，整个工程编不过（用户说的「命名重复」就是它）；
+                //   · 局部函数有自己的一层作用域：同名局部合法，守卫里的 `return` 也只退出这一块
+                //     （不会像 `return` 那样把后面几块一起掐掉）。
+                string extraFn = "__ForgeBlock" + (__ex + 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                sb.AppendLine($"        // ---- 同一个时刻（{exPlan.Timing.Display}）的第 {__ex + 2} 块（单独一个局部函数，局部变量不撞名）----");
+                sb.AppendLine($"        await {extraFn}();");
+                sb.AppendLine();
+                sb.AppendLine($"        async Task {extraFn}()");
                 sb.AppendLine("        {");
                 // V0.3.31：同一钩子下「因预见被丢弃」那一块要单独判标记，不能跟着主块一起跑
                 if (!ctx.NoHookParams)
@@ -1624,6 +1659,16 @@ public static class ForgeGraphGen
                         sb.AppendLine("        " + line);
                 else if (string.Equals(exPlan.Timing.Id, ForgeTimings.CardDiscardedByScry, StringComparison.Ordinal))
                     sb.AppendLine("        " + ScryGuardLine(p));
+                // 这一块**自己的**条件：以前完全裸跑 —— 主块那个状态被移除时，第 2 块的效果也跟着跑
+                // （两块叠一起 = 用户看到的「触发两次」）。局部函数里可以用 return，所以这里写成 return 式。
+                var exConds = CSharpCodeGen.ForgeTriggerGuardConds(exPlan.Timing.Id, exPlan.Trigger.Get("PowerId"),
+                    (decimal)exPlan.Trigger.GetNumber("PowerAmount", 1),
+                    NormalizeDirection(exPlan.Trigger.Get("PowerDirection")), ctx.Scope);
+                if (exConds.Count > 0)
+                {
+                    sb.AppendLine("        // 这一块自己的条件（同钩子合并后，各块仍按各自的条件跑）");
+                    sb.AppendLine("        if (!(" + string.Join(" && ", exConds) + ")) return;");
+                }
                 EmitHookBody(sb, p, g, exPlan, ctx with { PlanIdx = __ex + 1 }, exPlay, false,
                     exReward && string.Equals(exPlan.Timing.Hook, "AfterCombatVictory", StringComparison.Ordinal));
                 sb.AppendLine("        }");
