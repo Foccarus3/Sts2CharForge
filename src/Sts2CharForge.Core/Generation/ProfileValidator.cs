@@ -507,15 +507,15 @@ public static class ProfileValidator
                                 + "自定义状态上没有「这张牌自己」，这一条会被忽略 —— 请填 ≥ 1 张，"
                                 + "或者把「取几张」改成「全部」（全部符合条件的牌都加上关键词）。"));
                     }
-                    // 复制 / 重放 / 回合结束时自动打出，以及「斩杀」条件：都要「打出某张牌」的上下文，
-                    // 状态触发器里没有 —— 生成时会留一行「已忽略」，这里也说清楚（不静默丢）。
-                    if (e.Kind is "CopyCard" or "ReplayCard" or "TurnEndPlay")
-                        // 为什么这一条**仍然要拦**：这三个都要「打出这张牌、此刻弹选牌界面」的上下文
-                        //（CopyCard 要原牌在战斗牌堆里 + 选牌界面、ReplayCard 要现在就把重放次数写上去、
-                        // TurnEndPlay 要把牌挂到本回合结束那一刻的钩子上）—— 状态触发器里只有「模型自己的钩子」，
-                        // 没有「打出的那张牌」，CustomPowerGen.EmitEffect 对这三个只写一行「已忽略」。
-                        // 所以它拦的是「生成端真的什么都不做」的组合，和需求 ⑥ 放开的
-                        //「按范围随机 / 生成出来的卡怎么处理 / 范围界定」是两回事。
+                    // 复制 / 回合结束时自动打出：都要「打出某张牌」的上下文，状态触发器里没有 ——
+                    // 生成时会留一行「已忽略」，这里也说清楚（不静默丢）。
+                    // V0.3.156（用户问「自定义状态里没有重放卡牌吗」）：重放卡牌已经从这一档放开了 ——
+                    // 它只要「选几张 + BaseReplayCount += N」，状态链已经实现（见 CustomPowerGen.EmitEffect）。
+                    if (e.Kind is "CopyCard" or "TurnEndPlay")
+                        // 为什么这一条**仍然要拦**：这两个都要「打出这张牌、此刻弹选牌界面」的上下文
+                        //（CopyCard 要原牌在战斗牌堆里 + 选牌界面、TurnEndPlay 要把牌挂到本回合结束那一刻的钩子上）
+                        // —— 状态触发器里只有「模型自己的钩子」，没有「打出的那张牌」，
+                        // CustomPowerGen.EmitEffect 对这两个只写一行「已忽略」。
                         issues.Add(new("警告", $"{who}「{when}」的第 {j + 1} 条「{EffectCatalog.FindKind(e.Kind).Display}」"
                             + "在**自定义状态**里用不了（它要「打出这张牌时选牌」的上下文）—— 生成时会被忽略，"
                             + "请把它放到卡牌 / 遗物 / 药水上。"));
@@ -2078,6 +2078,8 @@ public static class ProfileValidator
         // V0.3.57：状态链新补的效果里，生成代码会直接读 base.Owner.Player（敌人身上为 null）
         "CostDown", "EndTurn", "AncientRelicSwap",
         "TransformCard", "Scry", "ScrapeDraw", "PlaceCard", "FillHand",
+        // V0.3.156：状态里的「重放卡牌」也直接读 base.Owner.Player（选牌 + BaseReplayCount）
+        "ReplayCard",
     };
 
     private static string SelfScopedPowerTriggerZh(string kind)
@@ -3850,14 +3852,8 @@ public static class ProfileValidator
                     + "（本体 CardModel.BaseReplayCount：重放 N 次 = 打出去时连着打 N+1 次）。"
                     + "本体「转化 Transfigure / 隐藏宝石 HiddenGem / 剑圣 SwordSagePower」都是这一句。"
                     + "**只能给别的牌**加 —— 自己这张牌的重放次数在本体里是 OnPlay 之前就算好的，改它没有作用。"));
-                // 下面这条 ctx == "Power" 分支**永远不生效**：ValidateEffects 只在卡牌 / 诅咒 / 遗物 / 药水
-                // 四处被调用（ctx 传的是 Card / Curse / Relic / Potion），自定义状态触发器走的是上面那条
-                // PowerTriggers 专用校验（ValidateCustomPowers → 按 kind 判）。留着是为了和另外两处同款写法一致，
-                // 也让「假如以后有人把状态触发器接进这个函数」时不会漏掉这条拦住。
-                // 为什么这条**仍然要拦**：重放卡牌要「现在就把 BaseReplayCount 写上去」的牌上下文，
-                // CustomPowerGen.EmitEffect 对 ReplayCard 只写一行「已忽略」。
-                if (ctx == "Power")
-                    issues.Add(new("警告", $"{owner} 的「重放卡牌」在**自定义状态**里用不了，生成时会被忽略 —— 请把它放到卡牌 / 遗物 / 药水上。"));
+                // V0.3.156（用户问「自定义状态里没有重放卡牌吗」）：状态链已经实现（选几张 + BaseReplayCount），
+                // 这条「用不了」的兜底警告跟着删掉 —— 留着会误报。
             }
 
             // ===== 回合结束时自动打出（用户要求的新效果）=====

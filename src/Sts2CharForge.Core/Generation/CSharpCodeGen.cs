@@ -8217,13 +8217,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// （GeneratePlayCount 在 OnPlayWrapper 里、进 OnPlay 循环之前调用），
     /// 所以在自己的 OnPlay 里改 BaseReplayCount 对这一次打出没有作用（校验器会提示）。
     /// </summary>
-    private static void EmitReplayCard(CodeWriter w, CharacterProfile? p, EffectSpec e, bool useX = false, string? countExpr = null,
+    internal static void EmitReplayCard(CodeWriter w, CharacterProfile? p, EffectSpec e, bool useX = false, string? countExpr = null,
         string playerExpr = "base.Owner", string choiceExpr = "choiceContext", string sourceExpr = "this")
     {
         string n = countExpr ?? (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
         // V0.2.286（用户报「猩红创痕：变化效果数值给 0 会卡死」）：张数是**字面 0** 时整条跳过。
         // 本体 CardSelectorPrefs(提示, 0) 的选择界面会一直等一个不可能成立的确认 → 表现为卡死。
-        if (IsZeroCount(n)) { w.Line("// 张数 = 0：这条效果什么都不做（选 0 张会让本体的选择框一直等待 → 卡死）"); return; }
+        // V0.3.156：「取几张 = 全部」那一档根本不用张数（下面直接遍历候选池），数值 0 照常生成 ——
+        // 和「给予卡牌关键词」同一套口径（状态链上没「这张牌自己」，用户很容易留着 0）。
+        if (!e.CountIsAll && IsZeroCount(n)) { w.Line("// 张数 = 0：这条效果什么都不做（选 0 张会让本体的选择框一直等待 → 卡死）"); return; }
         string nC = CountComment(e, n);   // 注释里写人类可读的张数（升级后带上「升级后 N 张」）
         // 「重放次数」写了公式（用户要求⑦）：现算，夹到 1~20（和固定值那条同一个上限）
         int times = Math.Max(1, Math.Min(20, e.ReplayTimes));
@@ -9425,6 +9427,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
     public static bool IsInertZero(EffectSpec e) =>
         // 「数值 0 = 这张牌自己」的那几档：0 是有意义的档位，绝不能丢
         !AmountZeroIsSelf(e)
+        // V0.3.156（用户问「自定义状态里没有重放卡牌吗」）：重放卡牌「取几张 = 全部」那一档根本不用张数，
+        // 数值 0 照样要生成（以前这里把它当「0 = 没力度」整条丢掉，用户填 0 + 全部就什么都不发生）。
+        && !(e.Kind == "ReplayCard" && e.Amount == 0m && e.CountIsAll)
         && ((IsToggleKind(e) && e.Amount == 0m)
             // 「纯开关型」的效果（放回手牌 / 抽到就减费自己）：值 0 = 关，而且升级增量对它没有任何意义
             //（它们没有可升级的数值，校验器会提醒）—— 所以这里不看 UpgradeAmount，一律当「不生效」。

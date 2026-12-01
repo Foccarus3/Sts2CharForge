@@ -26418,17 +26418,18 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("能用的效果种类有白名单（选牌类效果现在已经支持，真正要卡牌上下文的仍然被挡住）",
 			PowerTriggers.Supports("Damage") && PowerTriggers.Supports("ApplyPower")
 			&& PowerTriggers.Supports("ExhaustCard") && PowerTriggers.Supports("DiscardCard")
-			&& !PowerTriggers.Supports("CopyCard") && !PowerTriggers.Supports("ReplayCard") && PowerTriggers.Supports("EndTurn"),
+			&& PowerTriggers.Supports("ReplayCard")
+			&& !PowerTriggers.Supports("CopyCard") && PowerTriggers.Supports("EndTurn"),
 			$"{PowerTriggers.SupportedEffectKinds.Count} 种可用");
-		Check("V0.3.57：状态可用效果补齐到 65 种（只留 6 个真正需要「这张牌」的种类）",
-			PowerTriggers.SupportedEffectKinds.Count == 65
+		Check("V0.3.57：状态可用效果补齐到 66 种（V0.3.156 补上「重放卡牌」；只留 5 个真正需要「这张牌」的种类）",
+			PowerTriggers.SupportedEffectKinds.Count == 66
 			&& PowerTriggers.Supports("Scry") && PowerTriggers.Supports("ScrapeDraw")
 			&& PowerTriggers.Supports("TransformCard") && PowerTriggers.Supports("PlaceCard")
 			&& PowerTriggers.Supports("FillHand") && PowerTriggers.Supports("CostDown")
 			&& PowerTriggers.Supports("DoublePower") && PowerTriggers.Supports("Expose")
 			&& PowerTriggers.Supports("InstantKill") && PowerTriggers.Supports("PetAttack")
 			&& !PowerTriggers.Supports("CheapenSelf") && !PowerTriggers.Supports("CopyCard")
-			&& !PowerTriggers.Supports("ReplayCard") && !PowerTriggers.Supports("TurnEndPlay"),
+			&& !PowerTriggers.Supports("TurnEndPlay"),
 			$"{PowerTriggers.SupportedEffectKinds.Count} 种可用");
 		CharacterProfile cpProbe = ProfileFactory.Sample();
 		cpProbe.CustomPowers.Clear();
@@ -29172,9 +29173,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("状态里「自己选牌丢弃」用的是丢手牌专用的 FromHandForDiscard（奇巧会描金）",
 				CustomPowerGen.Source(upProbe, upPow, 0).Contains("CardSelectCmd.FromHandForDiscard(choiceContext, base.Owner.Player,"), "专用入口");
 		}
-		Check("状态触发器**仍然不支持**「复制 / 重放 / 回合结束自动打出」（那几个真要卡牌上下文）",
-			!PowerTriggers.Supports("CopyCard") && !PowerTriggers.Supports("ReplayCard")
-			&& !PowerTriggers.Supports("TurnEndPlay"), "仍然不支持");
+		Check("状态触发器**仍然不支持**「复制 / 回合结束自动打出」（这两个真要卡牌上下文）",
+			!PowerTriggers.Supports("CopyCard") && !PowerTriggers.Supports("TurnEndPlay"), "仍然不支持");
+
+		// ===== V0.3.156（用户问「自定义状态的效果种类中没有重放卡牌的选项吗」）=====
+		// 重放只要「选几张 + card.BaseReplayCount += N」，状态钩子里 choiceContext + 玩家都有 —— 补上。
+		{
+			Check("V0.3.156：状态触发器现在**支持**「重放卡牌」，也出现在下拉里",
+				PowerTriggers.Supports("ReplayCard")
+				&& !PowerTriggers.NeedsCardPlayContext.Contains("ReplayCard")
+				&& PowerKinds.Any((EffectKindOption k) => k.Kind == "ReplayCard"),
+				$"{PowerKinds.Count} 种可用");
+			var rpProf = ProfileFactory.Sample();
+			var rpPow = new CustomPowerSpec { Name = "自检重放", ClassName = "UiCheckReplayPower" };
+			var rpTrig = new PowerTriggerSpec { Kind = "TurnStart" };
+			rpTrig.Effects.Add(new EffectSpec { Kind = "ReplayCard", Amount = 1m, SelectPile = "Hand", CardPick = "Chosen", ReplayTimes = 1, TargetSide = "Self" });
+			var rpTrig2 = new PowerTriggerSpec { Kind = "TurnEnd" };
+			rpTrig2.Effects.Add(new EffectSpec { Kind = "ReplayCard", Amount = 0m, SelectPile = "All", CardPick = "All", CountMode = "All", ReplayTimes = 2, TargetSide = "Self" });
+			rpPow.Triggers.Add(rpTrig);
+			rpPow.Triggers.Add(rpTrig2);
+			rpProf.CustomPowers.Add(rpPow);
+			string rpSrc = CustomPowerGen.Source(rpProf, rpPow, 0);
+			Check("V0.3.156：状态里「重放卡牌」真的生成（FromHand + BaseReplayCount +=，玩家取 base.Owner.Player）",
+				rpSrc.Contains("CardSelectCmd.FromHand(context: choiceContext, player: base.Owner.Player")
+				&& rpSrc.Contains("__replayCard.BaseReplayCount += 1;"), "生成出来了");
+			Check("V0.3.156：「取几张 = 全部」+ 数值 0 照常生成（遍历候选池，不再「张数 = 0 什么都不做」）",
+				rpSrc.Contains("var __replayPicked = __replayPool;") && rpSrc.Contains("__replayCard.BaseReplayCount += 2;")
+				&& !rpSrc.Contains("张数 = 0：这条效果什么都不做"), "全部档");
+			Check("V0.3.156：校验器不再把状态里的「重放卡牌」报成「用不了」",
+				!ProfileValidator.Validate(rpProf).Any((ValidationIssue i) => i.Message.Contains("在**自定义状态**里用不了")),
+				"不报了");
+		}
 
 		// ===== 「自己受到伤害后 / 失去生命时 → 失去生命」的无限循环闸（用户实测：会循环到死） ====
 		{
@@ -30735,21 +30764,21 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		};
 		powerTriggerSpec6.Effects.Add(new EffectSpec
 		{
-			// 这里要用一条**至今仍然被拦住**的效果：「消耗 / 丢弃 / 升级卡牌」现在状态里都能用了
+			// 这里要用一条**至今仍然被拦住**的效果：「消耗 / 丢弃 / 升级卡牌 / 重放卡牌」现在状态里都能用了
 			// （用户要求补的），拿它们来验「会报错」会直接把自检搞崩（First() 在空序列上抛异常）。"
-			// 「重放卡牌」仍然要「打出这张牌时选牌」的上下文，状态里永远做不了。"
-			Kind = "ReplayCard",
+			// 「复制卡牌」仍然要「打出的那张牌还在战斗牌堆里 + 此刻弹选牌界面」的上下文，状态里永远做不了。
+			Kind = "CopyCard",
 			Amount = 1m,
 			TargetSide = "Self"
 		});
 		customPowerSpec4.Triggers.Add(powerTriggerSpec6);
 		characterProfile28.CustomPowers.Add(customPowerSpec4);
 		string triggerErrText = string.Join(" / ", ProfileValidator.Validate(characterProfile28).Where((ValidationIssue i) => i.IsError).Select((ValidationIssue i) => i.Message));
-		// ⚠ 文案按**真实原因**分档了（「重放卡牌」要的是「打出这张牌」那一刻的上下文，
+		// ⚠ 文案按**真实原因**分档了（「复制卡牌」要的是「打出的那张牌」那一刻的上下文，
 		//    不是笼统的「卡牌上下文」）—— 这条断言跟着改成匹配新的说法。"
 		Check("触发器里用了需要卡牌上下文的效果 → 错误",
 			ProfileValidator.Validate(characterProfile28).Any((ValidationIssue i) => i.IsError
-				&& i.Message.Contains("状态触发器里没有这个上下文") && i.Message.Contains("重放卡牌")),
+				&& i.Message.Contains("状态触发器里没有这个上下文") && i.Message.Contains("复制卡牌")),
 			triggerErrText.Length > 60 ? triggerErrText.Substring(0, 60) + "…" : triggerErrText);
 		CharacterProfile characterProfile29 = ProfileFactory.Sample();
 		characterProfile29.CustomPowers.Clear();
@@ -41085,8 +41114,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Name = "自检重放状态", ClassName = "UiCheckReplayPower", Type = "Buff",
 				Triggers = { new PowerTriggerSpec { Kind = "TurnStart", Effects = { new EffectSpec { Kind = "ReplayCard", Amount = 1m, ReplayTimes = 1 } } } },
 			});
-			Check("自定义状态里放重放 → 校验器给警告（生成时留一行说明）",
-				ProfileValidator.Validate(rpPowerProbe).Any((ValidationIssue i) => i.Level == "警告" && i.Message.Contains("重放卡牌")), "有警告");
+			// V0.3.156（用户问「自定义状态里没有重放卡牌吗」）：状态链已经支持了 —— 以前那条「给警告」的断言改成正面检查
+			Check("自定义状态里放重放 → 校验器**不再**说「用不了」，生成端真的写出 BaseReplayCount（V0.3.156 起的支持）",
+				!ProfileValidator.Validate(rpPowerProbe).Any((ValidationIssue i) => i.Message.Contains("用不了") && i.Message.Contains("重放卡牌"))
+				&& CustomPowerGen.Source(rpPowerProbe, rpPowerProbe.CustomPowers[0], 0).Contains("BaseReplayCount"),
+				"支持了");
 
 			// ⑤ 回合结束时自动打出
 			Check("效果种类里有「回合结束时自动打出」，数值 0 有含义（不是「不生效」）",

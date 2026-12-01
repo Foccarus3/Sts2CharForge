@@ -2500,10 +2500,10 @@ public static class CustomPowerGen
                 break;
             }
 
-            // 复制卡牌 / 重放卡牌 / 回合结束时自动打出：状态里不支持
-            //（这几个都要「打出这张牌时选牌」的上下文，本体的状态钩子里没有）
+            // 复制卡牌 / 回合结束时自动打出：状态里不支持
+            //（这两个要「打出这张牌时选牌」的上下文 —— 真需要原牌本身 / 要挂到那一刻的钩子上）
+            // V0.3.156：重放卡牌已经补上实现（见下面的 case "ReplayCard"），不再落在这一档。
             case "CopyCard":
-            case "ReplayCard":
             case "TurnEndPlay":
                 w.Line($"// 「{EffectCatalog.FindKind(e.Kind).Display}」不支持放在自定义状态里 —— 请把它放到卡牌或药水上。已忽略。");
                 break;
@@ -2750,6 +2750,15 @@ public static class CustomPowerGen
             //   · TyrannyPower.AfterPlayerTurnStart → FromHand(..., ExhaustSelectionPrompt, ...) → CardCmd.Exhaust
             //   · ToolsOfTheTradePower.AfterPlayerTurnStart → FromHandForDiscard(..., DiscardSelectionPrompt, ...) → CardCmd.Discard
             // 差别只有「玩家从 base.Owner.Player 取」+「提示语只能用静态常量」。
+            // V0.3.156（用户问「自定义状态的效果种类里没有重放卡牌吗」）：补上。
+            // 重放只要「从某一摞挑几张 + 把 BaseReplayCount 加上去」，状态钩子里两样都有
+            // （choiceContext 由 EmitChoiceContextBootstrap 造，玩家 = base.Owner.Player）——
+            // 本体自己就在状态里干这事（HiddenGem 附魔 / 剑圣 SwordSagePower）。
+            case "ReplayCard":
+                CSharpCodeGen.EmitReplayCard(w, p, e, useX: false, countExpr: null,
+                    playerExpr: "base.Owner.Player", choiceExpr: "choiceContext", sourceExpr: "this");
+                break;
+
             case "ExhaustCard":
             case "DiscardCard":
             {

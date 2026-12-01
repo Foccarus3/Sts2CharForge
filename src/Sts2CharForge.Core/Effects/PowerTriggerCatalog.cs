@@ -297,6 +297,11 @@ public static class PowerTriggers
         "AncientTranscend", "AncientRelicSwap",
         // 伙伴攻击 / 按生命值算的三档：查得到宠物就能做（和 PetHeal 同一套）
         "PetAttack", "PetDamageByMaxHp", "PetDamageByCurHp", "PetDamageByMissingHp",
+        // V0.3.156（用户问「自定义状态的效果种类里没有重放卡牌吗」）：补上。
+        // 以前把它归到「需要打出这张牌的上下文」—— **那条理由是错的**：重放做的事就是
+        // 「从某一摞挑几张 + `card.BaseReplayCount += N`」，本体自己也在状态钩子里这么干
+        //（HiddenGem 附魔 / 剑圣 SwordSagePower.AfterPlayerTurnStart）。状态钩子有 choiceContext + 玩家就够。
+        "ReplayCard",
     };
 
     /// <summary>这个效果种类能不能放在状态触发器里。</summary>
@@ -314,9 +319,9 @@ public static class PowerTriggers
     /// </summary>
     public static IReadOnlyList<string> NeedsCardPlayContext { get; } = new[]
     {
-        // 重放要「现在就把重放次数写上去」，复制要「原牌还在战斗牌堆里 + 弹选牌界面」，
-        // 回合结束自动打出要把牌挂到本回合结束那一刻的钩子上 —— 三个都要「打出的那张牌」。
-        "CopyCard", "ReplayCard", "TurnEndPlay",
+        // 复制要「原牌还在战斗牌堆里 + 弹选牌界面」，回合结束自动打出要把牌挂到本回合结束那一刻的钩子上
+        // —— 两个都要「打出的那张牌」。V0.3.156：重放卡牌已经挪出去了（它只要选牌 + 改 BaseReplayCount）。
+        "CopyCard", "TurnEndPlay",
         // 「将此牌放回手牌」要的是「刚刚打出的这张牌」本身（打出之后才知道它在不在弃牌堆里），
         // 状态触发器里没有这张牌 —— 报错文案也因此走「需要打出这张牌的上下文」那一档。
         "ReturnSelfToHand",
