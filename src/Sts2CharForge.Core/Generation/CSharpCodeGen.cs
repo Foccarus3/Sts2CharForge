@@ -15329,12 +15329,22 @@ public static class ExtraResourceEnergyCounterDiagPatch
         {
             if (!selfAllowed)
             {
-                Warn(w, e, "（数值 0 = 这张牌自己，只有卡牌上有「这张牌」—— 请改成 ≥ 1 张）");
+                // V0.3.155（用户报「破封 → 给防御消耗不生效」）：状态 / 遗物 / 药水这条链上没有「这张牌自己」，
+                // 但「取几张 = 全部」这一档本来就**不看张数** —— 以前不管哪一档都整条忽略，
+                // 于是「给全部防御加上消耗」这种配置生成出来是空的（只在代码里留一句注释，游戏里什么都不做）。
+                // 现在「全部」档照常生成（= 全部符合条件的牌各加一次）。
+                if (!e.CountIsAll)
+                {
+                    Warn(w, e, "（数值 0 = 这张牌自己，只有卡牌上有「这张牌」—— 请改成 ≥ 1 张，或把「取几张」改成「全部」）");
+                    return;
+                }
+            }
+            else
+            {
+                w.Line("// 数值 0 = 这张牌自己");
+                EmitGiveKeywordTo(w, e, "this", creatureExpr, sourceExpr, customKw, kwEnum, customKey, notifyTiming: notifyTiming);
                 return;
             }
-            w.Line("// 数值 0 = 这张牌自己");
-            EmitGiveKeywordTo(w, e, "this", creatureExpr, sourceExpr, customKw, kwEnum, customKey, notifyTiming: notifyTiming);
-            return;
         }
         string n = (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
         // ⚠ 不能用 $"PileType.{e.SelectPile}..."：SelectPile = Top（牌顶）时那不是合法的 PileType 名字。

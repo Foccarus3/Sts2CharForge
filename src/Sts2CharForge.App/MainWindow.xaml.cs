@@ -31742,6 +31742,49 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					placeAllSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__place ="))?.Trim() ?? "(没找到)");
 			}
 
+			// ===== V0.3.155（用户报「破封这个状态怎么给防御消耗不生效」）=====
+			// 状态 / 遗物链上「给予卡牌关键词」数值 0 + 取几张 = 全部：以前整条被忽略（只在代码里留一句注释）。
+			// 「全部」那一档本来就不看张数 → 现在照常生成（全部符合条件的牌各加一次）。
+			{
+				var gkZeroProf = ProfileFactory.Sample();
+				var gkZeroPow = new CustomPowerSpec { Name = "自检给关键词0", ClassName = "UiCheckGiveKwZero" };
+				var gkZeroTrig = new PowerTriggerSpec { Kind = "PowerChanged", PowerId = "VulnerablePower", PowerDirection = "Up", TriggerAmount = 1m };
+				gkZeroTrig.Effects.Add(new EffectSpec
+				{
+					Kind = "GiveKeyword", Amount = 0m, GivenKeyword = "Exhaust", CountMode = "All",
+					SelectPile = "All", CardPick = "All", TargetSide = "Self", ScopeCardId = "Defend",
+				});
+				gkZeroPow.Triggers.Add(gkZeroTrig);
+				gkZeroProf.CustomPowers.Add(gkZeroPow);
+				string gkZeroSrc = CustomPowerGen.Source(gkZeroProf, gkZeroPow, 0);
+				Check("V0.3.155：状态链「给予关键词 + 取几张 = 全部」数值 0 也照常生成（不再整条忽略）",
+					gkZeroSrc.Contains("__kwCard.AddKeyword(CardKeyword.Exhaust)") && !gkZeroSrc.Contains("已忽略"),
+					gkZeroSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__kwCard in"))?.Trim() ?? "(没生成)");
+				// 非「全部」档填 0：仍然忽略（没有「这张牌自己」），但注释里说清怎么改
+				var gkZeroPick = new CustomPowerSpec { Name = "自检给关键词0自选", ClassName = "UiCheckGiveKwZero2" };
+				var gkZeroTrig2 = new PowerTriggerSpec { Kind = "PowerChanged", PowerId = "VulnerablePower", PowerDirection = "Up", TriggerAmount = 1m };
+				gkZeroTrig2.Effects.Add(new EffectSpec
+				{
+					Kind = "GiveKeyword", Amount = 0m, GivenKeyword = "Exhaust",
+					SelectPile = "Hand", CardPick = "Chosen", TargetSide = "Self",
+				});
+				gkZeroPick.Triggers.Add(gkZeroTrig2);
+				gkZeroProf.CustomPowers.Add(gkZeroPick);
+				string gkZeroPickSrc = CustomPowerGen.Source(gkZeroProf, gkZeroPick, 1);
+				Check("V0.3.155：（红线）非「全部」档数值 0 仍然忽略，但注释里给出两条改法",
+					gkZeroPickSrc.Contains("已忽略") && gkZeroPickSrc.Contains("或把「取几张」改成「全部」"),
+					gkZeroPickSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("已忽略"))?.Trim() ?? "(没生成)");
+				Check("V0.3.155：状态链这条配置会被校验器提醒（填 0 且不是「全部」= 会被忽略）",
+					ProfileValidator.Validate(gkZeroProf).Any((ValidationIssue i) => i.Message.Contains("给予卡牌关键词") && i.Message.Contains("会被忽略")),
+					string.Join(" / ", ProfileValidator.Validate(gkZeroProf).Where((ValidationIssue i) => i.Message.Contains("给予卡牌关键词")).Select((ValidationIssue i) => i.Level)));
+				// 红线：卡牌链的「数值 0 = 这张牌自己」一个字都不改
+				var gkSelfCard = new CardSpec { Name = "自检卡自己给", ClassName = "UiCheckGiveSelf", CardType = "Skill", Rarity = "Common", Cost = 1 };
+				gkSelfCard.Effects.Add(new EffectSpec { Kind = "GiveKeyword", Amount = 0m, GivenKeyword = "Retain", TargetSide = "Self" });
+				gkZeroProf.Cards.Add(gkSelfCard);
+				Check("V0.3.155：（红线）卡牌链的「数值 0 = 这张牌自己」照旧",
+					CSharpCodeGen.CardSource(gkZeroProf, gkSelfCard, 0).Contains("// 数值 0 = 这张牌自己"), "老文本没动");
+			}
+
 			// 临时关键词 Power：回合结束把关键词摘掉
 			Check("勾了临时关键词才生成那个临时 Power", CSharpCodeGen.UsesTempKeywordPower(gkProbe));
 			string gkPowerSrc = CSharpCodeGen.TempKeywordPowerSource(gkProbe);
