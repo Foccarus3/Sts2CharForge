@@ -1075,6 +1075,36 @@
           "publishedAt": "2026-12-02T13:34:22Z"
         }
       ]
+    },
+    {
+      "id": "dealerlink",
+      "name": "\u4F24\u5BB3\u6765\u6E90\u6548\u679C\uFF08\u53D7\u4F24\u89E6\u53D1\u4E13\u7528\uFF09",
+      "author": "\u9B54\u5F39",
+      "description": "\u628A\u6548\u679C\u843D\u5230\u4F24\u5BB3\u6765\u6E90\u8EAB\u4E0A\uFF1A\u751F\u7269\u7C7B\u6548\u679C\u6253\u7ED9\u6765\u6E90\u672C\u4F53\uFF08\u542B\u654C\u6211\u53EC\u5524\u7269\uFF09\uFF0C\u73A9\u5BB6\u7C7B\u6548\u679C\uFF08\u62BD\u724C/\u56DE\u80FD/\u989D\u5916\u8D44\u6E90\uFF09\u6253\u7ED9\u6765\u6E90\u6240\u5C5E\u73A9\u5BB6\uFF0C\u6765\u6E90\u4E0D\u662F\u73A9\u5BB6\u5C31\u6574\u6761\u8DF3\u8FC7\u3002",
+      "license": "MIT",
+      "apiVersion": 2,
+      "minGeneratorVersion": "V0.3.74",
+      "homepage": "",
+      "categories": [
+        "effects",
+        "triggers",
+        "assets"
+      ],
+      "keywords": [
+        "\u73A9\u5BB6\u7C7B\u6548\u679C\uFF08\u62BD\u724C",
+        "\u56DE\u80FD",
+        "\u6765\u6E90\u4E0D\u662F\u73A9\u5BB6\u5C31\u6574\u6761\u8DF3\u8FC7\u3002"
+      ],
+      "versions": [
+        {
+          "version": "1.0.0",
+          "download": "https://raw.githubusercontent.com/Foccarus3/Sts2CharForge/main/market/packages/dealerlink-1.0.0.zip",
+          "sha256": "ae3402762b0376f2d28328e0501f66df7714bf56b2051378cc000b17d01905f3",
+          "notes": "",
+          "gameVersion": "v0.113.x",
+          "publishedAt": "2026-12-02T13:35:11Z"
+        }
+      ]
     }
   ]
 }
