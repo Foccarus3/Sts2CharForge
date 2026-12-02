@@ -1113,6 +1113,37 @@
           "publishedAt": "2026-12-02T13:35:11Z"
         }
       ]
+    },
+    {
+      "id": "bgm_swap",
+      "name": "\u6218\u6597BGM\u66FF\u6362\uFF08\u81EA\u5B9A\u4E49\u97F3\u9891\uFF09",
+      "author": "\u9B54\u5F39",
+      "description": "\u6548\u679C\uFF1A\u66FF\u6362\u6218\u6597\u5185BGM\uFF0C\u6218\u6597\u7ED3\u675F\u8FD8\u539F\uFF0C\u53EF\u5355\u72EC\u8BBE\u7F6E\u97F3\u91CF\u6216\u603B\u4F53\u97F3\u91CF\uFF0C\u97F3\u9891\u653E\u5B8C\u4F1A\u8FDB\u884C\u5FAA\u73AF\u76F4\u5230\u4E00\u573A\u6218\u6597\u7ED3\u675F\u6216\u66FF\u6362\u6210\u5176\u4ED6BGM\u3002\u2014\u2014\u628A\u5F53\u524D\u6218\u6597\u7684 BGM \u6362\u6210\u5DE5\u7A0B audio \u6587\u4EF6\u5939\u91CC\u7684\u81EA\u5B9A\u4E49\u97F3\u9891\uFF08\u539F\u7248\u97F3\u4E50\u9759\u97F3\u3001\u73AF\u5883\u97F3\u4FDD\u7559\uFF09\uFF0C\u6218\u6597\u7ED3\u675F\u6216\u9000\u51FA\u573A\u666F\u81EA\u52A8\u8FD8\u539F\u3002\u63D2\u4EF6\u672C\u8EAB\u4E0D\u5E26\u4EFB\u4F55\u97F3\u9891\uFF0C\u6587\u4EF6\u7531\u4F7F\u7528\u8005\u81EA\u5DF1\u51C6\u5907\u3002",
+      "license": "MIT",
+      "apiVersion": 2,
+      "minGeneratorVersion": "V0.3.74",
+      "homepage": "",
+      "categories": [
+        "other"
+      ],
+      "keywords": [
+        "\u628A\u5F53\u524D\u6218\u6597\u7684",
+        "BGM",
+        "\u6362\u6210\u5DE5\u7A0B",
+        "audio",
+        "\u73AF\u5883\u97F3\u4FDD\u7559\uFF09",
+        "\u6587\u4EF6\u7531\u4F7F\u7528\u8005\u81EA\u5DF1\u51C6\u5907\u3002"
+      ],
+      "versions": [
+        {
+          "version": "1.2.0",
+          "download": "https://raw.githubusercontent.com/Foccarus3/Sts2CharForge/main/market/packages/bgm_swap-1.2.0.zip",
+          "sha256": "647e2c54214f139120a44a182ab38e6245167b9f6acf19b86986a556ff793d89",
+          "notes": "\u4FEE\u590D\u975E\u5361\u724C\u4F24\u5BB3\u7684\u97F3\u6548\u4F1A\u88AB\u540C\u6B65\u66FF\u6362\u7684bug",
+          "gameVersion": "v0.113.x",
+          "publishedAt": "2026-12-02T13:39:10Z"
+        }
+      ]
     }
   ]
 }
