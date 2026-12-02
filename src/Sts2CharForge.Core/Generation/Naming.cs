@@ -400,7 +400,12 @@ public sealed record Naming(
                 + (e.TempPowerReverse == TempPowerReverses.NextTurnStart ? "NextTurn" : "");
             return "ForgeDelayed" + e.Kind + Lit.Identifier(tail ?? "", "") + Lit.Identifier(side, "") + pet + sign;
         }
-        return "ForgeDelayed" + (e.PowerId ?? "Power");
+        // V0.3.157（用户报「下回合给自己虚弱变成给敌方全体」）：这条兜底是「下回合施加状态」那一档。
+        // 以前只有 `ForgeDelayed<状态>`，**不带作用对象** —— 于是「给自己」和「给敌人」两条同状态的效果
+        // 除了一样的类名，还会被 CollectDelayedEffects 按「状态名」合并成一个类（谁先谁赢）。
+        // 现在把 side 编进类名（默认的敌方位仍然不写，老存档的类名 / 文本逐字不变）。
+        string side2 = string.Equals(e.TargetSide, "Enemy", StringComparison.Ordinal) ? "" : (e.TargetSide ?? "");
+        return "ForgeDelayed" + (e.PowerId ?? "Power") + Lit.Identifier(side2, "");
     }
 
     /// <summary>

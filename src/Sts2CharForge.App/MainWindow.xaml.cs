@@ -22558,6 +22558,30 @@ public sealed record TriggerScopeOption(string Id, string Display);
 							Check("V0.3.85：带目标的延迟效果生成里没有 `null is …`（不会 CS8117）",
 								bad == 0, bad == 0 ? "干净" : bad + " 处：" + sample);
 						}
+						// ===== V0.3.157（用户报「预取未来：下回合虚弱，结果变成给敌方全体」）=====
+						// 「下回合给自己上虚弱」和「下回合给敌人上虚弱」以前按「状态名」去重成一个延迟类 →
+						// 谁先出现就用谁的目标，另一张牌的效果方向被改掉。
+						{
+							var dwProf = ProfileFactory.Sample();
+							dwProf.Cards.Clear();
+							dwProf.Relics.Clear();
+							var dwWrap = new CardSpec { Name = "自检下回合虚弱", ClassName = "UiCheckDelayedWeak", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+							dwWrap.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "WeakPower", Amount = 2m, NextTurn = true, TargetSide = "Self" });
+							dwProf.Cards.Add(dwWrap);
+							var dwEnemy = new CardSpec { Name = "自检下回合敌人虚弱", ClassName = "UiCheckDelayedWeakEnemy", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+							dwEnemy.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "WeakPower", Amount = 3m, NextTurn = true, TargetSide = "Enemy" });
+							dwProf.Cards.Add(dwEnemy);
+							string dwSrc = CSharpCodeGen.DelayedPowersSource(dwProf);
+							Check("V0.3.157：同状态但「作用对象」不同的两条下回合效果 → 生成**两个**延迟类（不再合成一个）",
+								dwSrc.Contains("class SevenForgeDelayedWeakPowerSelf") && dwSrc.Contains("class SevenForgeDelayedWeakPower "),
+								string.Join(" / ", dwSrc.Replace("\r\n", "\n").Split('\n').Where((string l) => l.Contains("sealed class")).Select((string l) => l.Trim()).Take(4)));
+							Check("V0.3.157：「给自己」那个延迟类里虚弱是加给 base.Owner（自己），不是 HittableEnemies",
+								dwSrc.Contains("await PowerCmd.Apply<WeakPower>(choiceContext, base.Owner, base.Amount, base.Owner, null);"),
+								dwSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("Apply<WeakPower>(choiceContext, base.Owner"))?.Trim() ?? "(没生成)");
+							Check("V0.3.157：（红线）只有「给敌人」那一档时类名和文本都不变（老存档逐字一致）",
+								CSharpCodeGen.DelayedPowersSource(ProfileFactory.Sample()).Contains("ForgeDelayedWeakPower")
+								&& !CSharpCodeGen.DelayedPowersSource(ProfileFactory.Sample()).Contains("ForgeDelayedWeakPowerSelf"), "老文本没动");
+						}
 						mgSpec.Kind = "PlaySfx";
 						mgSpec.NextTurn = true;
 						gateIssues = ForgeGraphGen.Issues(mgGraph, Profile, "Card");

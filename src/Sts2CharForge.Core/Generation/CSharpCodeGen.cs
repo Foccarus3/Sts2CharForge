@@ -12005,7 +12005,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (!e.NextTurn) continue;
             if (e.Kind == "ApplyPower")
             {
-                if (seen.Add("P:" + (e.PowerId ?? ""))) yield return e;
+                // V0.3.157（用户报「下回合给自己虚弱变成给敌方全体」）：去重键**必须带上「作用对象」** ——
+                // 以前只有 `P:状态`，于是「下回合给自己上虚弱」和「下回合给敌人上虚弱」被合成同一个类，
+                // 谁先出现就用谁的目标：另一张牌的效果就被改成了另一个方向。
+                // （类名那边同步带上 side，见 Naming.DelayedPowerSuffix，不然两个类会同名 → CS0101。）
+                if (seen.Add("P:" + (e.PowerId ?? "") + "|" + (e.TargetSide ?? ""))) yield return e;
             }
             else if (IsDelayedSpawnKind(e.Kind))
             {
@@ -12870,7 +12874,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string cls = n.DelayedPowerClass(e);
             bool toSelf = e.TargetSide == "Self";
 
-            w.Line($"/// <summary>下回合开始时{(toSelf ? "给自己" : "给所有敌人")}施加 {power}。</summary>")
+            w.Line($"/// <summary>下回合开始时{(toSelf ? "给自己" : e.TargetSide == "AllAllies" || e.TargetSide == "AllUnits" ? "给友方" : "给所有敌人")}施加 {power}。</summary>")
              .Open($"public sealed class {cls} : PowerModel")
              .Line("public override PowerType Type => PowerType.Buff;")
              .Line()
@@ -12881,7 +12885,32 @@ public static class ExtraResourceEnergyCounterDiagPatch
              .Line();
 
             if (toSelf)
+            {
                 w.Line($"await PowerCmd.Apply<{power}>(choiceContext, base.Owner, base.Amount, base.Owner, null);");
+                // V0.3.157：下回合才给自己上的减益，同样要清掉本体给「玩家侧减益」打的「跳过下一次结算」标记，
+                // 否则同样 2 层虚弱会比敌人那边多挂一轮（和立即生效那条同一个处理）。
+                EmitSelfDebuffTickFix(w, PowerTypeExprOf(e), "base.Owner");
+            }
+            else if (string.Equals(e.TargetSide, "AllAllies", StringComparison.Ordinal)
+                     || string.Equals(e.TargetSide, "AllUnits", StringComparison.Ordinal))
+            {
+                // 全部友方 / 全体单位：本体那一套「同一边的单位」遍历，排除自己
+                w.Open("if (base.Owner.CombatState is not null)");
+                w.Open(string.Equals(e.TargetSide, "AllAllies", StringComparison.Ordinal)
+                    ? "foreach (Creature ally in base.Owner.CombatState.Allies.Where(c => c != base.Owner).ToList())"
+                    : "foreach (Creature ally in base.Owner.CombatState.Allies.ToList())");
+                w.Line($"await PowerCmd.Apply<{power}>(choiceContext, ally, base.Amount, base.Owner, null);");
+                w.Close();
+                w.Close();
+            }
+            else if (string.Equals(e.TargetSide, "RandomEnemies", StringComparison.Ordinal))
+            {
+                w.Line("List<Creature> foes = base.Owner.CombatState.HittableEnemies.ToList();")
+                 .Open("if (foes.Count > 0)")
+                 .Line("Creature foe = base.Owner.RunState.Rng.CombatTargets.NextItem(foes);")
+                 .Line($"await PowerCmd.Apply<{power}>(choiceContext, foe, base.Amount, base.Owner, null);")
+                 .Close();
+            }
             else
                 w.Open("foreach (Creature foe in base.Owner.CombatState.HittableEnemies)")
                  .Line($"await PowerCmd.Apply<{power}>(choiceContext, foe, base.Amount, base.Owner, null);")

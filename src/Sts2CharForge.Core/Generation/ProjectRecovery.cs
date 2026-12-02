@@ -2515,12 +2515,22 @@ public static class ProjectRecovery
                 else if (power.Contains("ForgeDelayed", StringComparison.Ordinal))
                 {
                     e.NextTurn = true;
-                    // 类名 = <角色类名>ForgeDelayed<状态类名>（见 Naming.DelayedPowerSuffix）——
+                    // 类名 = <角色类名>ForgeDelayed<状态类名>[<作用对象>]（见 Naming.DelayedPowerSuffix）——
                     // 必须把前缀剥掉，不然 PowerId 会留在「SevenForgeDelayedWeakPower」这种**类名**上，
                     // 回读出来的存档再生成时报「增益 / 减益未选择有效的 Power」、整个存档生成不过去
                     //（「回读 → 再生成」的回归里踩到：ProfileFactory.Sample 的诅咒牌就是「下回合生效的虚弱」）。
                     int at = power.IndexOf("ForgeDelayed", StringComparison.Ordinal);
                     string real = power.Substring(at + "ForgeDelayed".Length);
+                    // V0.3.157：类名尾巴现在还编进了「作用对象」（自己 / 全体敌人 / 随机敌人 / 友方）——
+                    // 不剥掉的话 PowerId 会变成「WeakPowerSelf」（校验器：未选择有效的 Power）。
+                    // 默认档（敌人）**不写**后缀，所以老存档不受影响。
+                    foreach (string side in new[] { "RandomEnemies", "AllEnemies", "AllUnits", "AllAllies", "Self" })
+                    {
+                        if (!real.EndsWith(side, StringComparison.Ordinal) || real.Length == side.Length) continue;
+                        e.TargetSide = side;
+                        real = real.Substring(0, real.Length - side.Length);
+                        break;
+                    }
                     if (real.Length > 0) e.PowerId = real;
                 }
                 // 临时增益：打的是我们生成的临时 Power（<角色>ForgeTemp<状态>）——
