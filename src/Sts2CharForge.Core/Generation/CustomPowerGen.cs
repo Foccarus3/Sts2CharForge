@@ -2546,9 +2546,40 @@ public static class CustomPowerGen
                 // 这里以前**一个谓词都没传** —— 范围界定 / 只对这张卡整段被丢掉，选牌界面里什么牌都能选。
                 // 判据和别的链共用 `CardScopePredicate`（同一份实现，不会两边漂）。
                 string? takePred = CSharpCodeGen.CardScopePredicate(e, p);
-                w.Line($"// 从{EffectCatalog.SelectPileZh(e.SelectPile == "Hand" ? "Discard" : e.SelectPile)}拿 {(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张到手牌"
+                string pileCards = $"{pile}.GetPile(base.Owner.Player).Cards";
+                string filtered = CSharpCodeGen.CardScopeFiltered(e, p, pileCards);
+                // V0.3.160（用户报「不勾『数值 = 本状态的层数』就不行 / 勾了又说数值 1 不行」）：
+                // 这里以前**完全没看「取几张」**（最多 N / 任意张 / 全部），一律生成
+                // `CardSelectorPrefs(prompt, Math.Min(N, 候选数))` —— 「恰好 N 张」那一档。
+                // 于是「最多 1 张」实际是「必须选 1 张」；候选是 0 张时变成 `CardSelectorPrefs(prompt, 0)`
+                // → 选牌界面要求选 0 张，本体就一直等一个不可能成立的确认（表现为「不生效 / 卡住」）。
+                // 现在和卡牌 / 遗物那条链同一套：全部 → 直接全拿（不弹界面）；最多 / 任意 → 下限 0。
+                if (e.CountIsAll)
+                {
+                    w.Line("// 全部：把这一摞里符合条件的牌**全部**拿到手牌（不弹选牌界面）");
+                    w.Line($"var __fgTake = {filtered}.ToList();");
+                    w.Line("if (__fgTake.Count > 0) await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                    CSharpCodeGen.EmitDrawnKeyword(w, p, e, "__fgTake", "base.Owner", "null");
+                    break;
+                }
+                string takeZh = e.CountMode switch
+                {
+                    CountModes.UpTo => $"最多 {(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张",
+                    CountModes.Any => "任意张",
+                    _ => $"{(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张",
+                };
+                // 「恰好 N 张」才夹到候选数（不然要求超过牌数时本体那边会等不到确认）；
+                // 「最多 / 任意」不夹：下限是 0，牌少就是少选几张。
+                // ⚠ 两个档都要 **(int)**：SelectPrefsExpr 里是 `0, N` 那个重载（形参是 int），
+                //    字面量 1m / base.Amount 都是 decimal，不转会 CS1503。
+                string takeCount = e.CountMode == CountModes.Exact
+                    ? $"(int)Math.Min((decimal)({amt}), (decimal)({filtered}.Count()))"   // V0.3.160：必须是 Count()（Where 出来的是 IEnumerable，`.Count` 是方法组 → CS0030）
+                    : $"(int)({amt})";
+                // 非默认档写回读标记（「全部 / 最多 / 任意」靠它还原；默认档一个字都不加）
+                CSharpCodeGen.CountModeMarker(w, e);
+                w.Line($"// 从{EffectCatalog.SelectPileZh(e.SelectPile == "Hand" ? "Discard" : e.SelectPile)}拿 {takeZh} 到手牌"
                     + (takePred is null ? "" : "（只列符合范围界定的牌）"));
-                w.Line($"var __fgTake = (await CardSelectCmd.FromCombatPile(choiceContext, {pile}.GetPile(base.Owner.Player), base.Owner.Player, new CardSelectorPrefs({prompt}, (int)Math.Min((decimal)({amt}), (decimal)({CSharpCodeGen.CardScopeFiltered(e, p, $"{pile}.GetPile(base.Owner.Player).Cards")}.Count))){(takePred is null ? "" : ", " + takePred)})).ToList();");
+                w.Line($"var __fgTake = (await CardSelectCmd.FromCombatPile(choiceContext, {pile}.GetPile(base.Owner.Player), base.Owner.Player, {CSharpCodeGen.SelectPrefsExpr(e, prompt, takeCount)}{(takePred is null ? "" : ", " + takePred)})).ToList();");
                 w.Open("foreach (CardModel __fgTook in __fgTake)");
                 w.Line("await CardPileCmd.Add(__fgTook, PileType.Hand);");
                 w.Close();

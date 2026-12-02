@@ -27285,8 +27285,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			slowSrc.Contains("PowerCmd.Apply<SlowPower>(choiceContext, other, base.Amount") && !slowSrc.Contains("30m"),
 			"用的是 base.Amount");
 		var slowIssues = ProfileValidator.Validate(slowProbe);
-		Check("校验器会提醒「数值里填的 30 不会生效」（以前不提醒，用户以为会生效）",
-			slowIssues.Any((ValidationIssue i) => i.Message.Contains("不会生效") && i.Message.Contains("30")),
+		// V0.3.160：这条警告已经删了 —— 勾上「数值 = 本状态的层数」之后「数值」框会**收起来**，
+		// 里面残留的数字看不见也用不上，再报「你填的 30 不会生效」只会让人以为必须去删那个数字。
+		Check("V0.3.160：勾了「数值 = 本状态的层数」→ 不再报「数值里填的 30 不会生效」（改由「数值框收起来」表达）",
+			!slowIssues.Any((ValidationIssue i) => i.Message.Contains("不会生效"))
+			&& !new EffectSpec { Kind = "ApplyPower", PowerId = "SlowPower", AmountIsStack = true }.ShowAmountBox,
 			string.Join(" ｜ ", slowIssues.Select((ValidationIssue i) => i.Message)).Substring(0, Math.Min(160, string.Join(" ｜ ", slowIssues.Select((ValidationIssue i) => i.Message)).Length)));
 		Check("校验器会提醒本体「缓慢」显示的数字不是层数",
 			slowIssues.Any((ValidationIssue i) => i.Message.Contains("显示的数字不是层数") && i.Message.Contains("缓慢")),
@@ -28777,6 +28780,59 @@ public sealed record TriggerScopeOption(string Id, string Display);
 									} },
 								},
 							}, 0).Contains("c => c.Type == CardType.Status"), "没多传");
+						// ===== V0.3.160（用户报「不勾『数值 = 本状态的层数』就不行 / 勾了又说数值 1 不行」）=====
+						// 状态链的「从某摞拿牌」以前完全没看「取几张」：一律生成「恰好 N 张」，
+						// 候选 0 张时变成 CardSelectorPrefs(prompt, 0) → 选牌界面等一个不可能成立的确认。
+						{
+							string TakeSrc(string mode, bool stack)
+							{
+								var tp = ProfileFactory.Sample();
+								var pw = new CustomPowerSpec { Name = "自检拿牌" + mode, ClassName = "UiCheckTakeMode" + (mode.Length == 0 ? "Exact" : mode), Enabled = true, Type = "Buff" };
+								var tr = new PowerTriggerSpec { Kind = "PlayerTurnStart" };
+								tr.Effects.Add(new EffectSpec
+								{
+									Kind = "TakeFromDraw", Amount = 1m, AmountIsStack = stack, CountMode = mode,
+									CardPick = "Chosen", SelectPile = "Draw", SpawnFilter = "Attack", TargetSide = "Self",
+								});
+								pw.Triggers.Add(tr);
+								tp.CustomPowers.Add(pw);
+								return CustomPowerGen.Source(tp, pw, 0);
+							}
+							string exactSrc = TakeSrc("", false);
+							string upToSrc = TakeSrc("UpTo", false);
+							string upToStackSrc = TakeSrc("UpTo", true);
+							string anySrc = TakeSrc("Any", false);
+							string allSrc = TakeSrc("All", false);
+							Check("V0.3.160：「最多 N 张」在状态链上真的生成下限 0（本体「净化」那种，可以少选/不选）",
+								upToSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 0, (int)(1m))")
+								&& !upToSrc.Contains("Math.Min"),
+								upToSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgTake ="))?.Trim() ?? "(没生成)");
+							Check("V0.3.160：「最多 N 张」+「数值 = 本状态的层数」→ 上限是 base.Amount、下限 0",
+								upToStackSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 0, (int)(base.Amount))"), "对");
+							Check("V0.3.160：「任意张」上限用本体那个大数（0, 999999999）",
+								anySrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 0, 999999999)"), "对");
+							Check("V0.3.160：「全部」不弹选牌界面，直接全拿",
+								allSrc.Contains("var __fgTake = PileType.Draw.GetPile(base.Owner.Player).Cards")
+								&& allSrc.Contains("if (__fgTake.Count > 0) await CardPileCmd.Add(__fgTake, PileType.Hand);")
+								&& !allSrc.Contains("FromCombatPile(choiceContext"), "全拿");
+							Check("V0.3.160：（红线）默认档「恰好 N 张」文字不变（还是 Math.Min 夹到候选数）",
+								exactSrc.Contains("(int)Math.Min((decimal)(1m), (decimal)(") && !exactSrc.Contains(", 0, "),
+								exactSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgTake ="))?.Trim() ?? "(没生成)");
+							Check("V0.3.160：候选数那处必须是 Count()（Where 出来的是 IEnumerable，写 `.Count` 会 CS0030）",
+								exactSrc.Contains(".Count()"), "Count() 在");
+							Check("V0.3.160：勾了「数值 = 本状态的层数」时「数值」框收起来（不再留着那个删不掉的 1）",
+								!new EffectSpec { Kind = "TakeFromDraw", AmountIsStack = true }.ShowAmountBox
+								&& new EffectSpec { Kind = "TakeFromDraw" }.ShowAmountBox, "收起来了");
+							var stackIssueProf = ProfileFactory.Sample();
+							var stackIssuePow = new CustomPowerSpec { Name = "自检层数不报警", ClassName = "UiCheckStackNoWarn", Enabled = true };
+							var stackIssueTrig = new PowerTriggerSpec { Kind = "PlayerTurnStart" };
+							stackIssueTrig.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m, AmountIsStack = true, TargetSide = "Self" });
+							stackIssuePow.Triggers.Add(stackIssueTrig);
+							stackIssueProf.CustomPowers.Add(stackIssuePow);
+							Check("V0.3.160：勾了层数之后不再报「你填的 1 不会生效」（框都收起来了，那条只会让人去删数字）",
+								!ProfileValidator.Validate(stackIssueProf).Any((ValidationIssue i) => i.Message.Contains("不会生效")),
+								"不再报");
+						}
 					}
 					// V0.2.261（用户问「那我如何决定是哪张牌被替换呢」）：可以先古卡上自己指定「被换掉的那张初始卡」
 					var aiStarter = new CardSpec { Name = "自检初始卡", ClassName = "UiCheckAiStarter", CardType = "Attack", Rarity = "Basic", Cost = 1, InStartingDeck = true, StartingCopies = 4 };

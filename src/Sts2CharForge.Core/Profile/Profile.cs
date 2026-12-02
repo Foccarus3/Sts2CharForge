@@ -716,7 +716,7 @@ public sealed class EffectSpec : SpecBase
     /// 老存档里卡牌上那 5 种的固定数值会在**打开存档时自动转成公式**（见 <c>ProfileFactory.Load</c>）。
     /// </summary>
     [JsonIgnore]
-    public bool ShowAmountBox => !(FormulaSupports(Kind) && IsCardChain);
+    public bool ShowAmountBox => !(FormulaSupports(Kind) && IsCardChain) && !AmountIsStack;
 
     private bool _isCardChain;
 
@@ -2071,7 +2071,19 @@ public sealed class EffectSpec : SpecBase
     /// <summary>
     /// 「自定义状态（能力）」的触发器里用：数值 = <b>本状态的层数</b>（本体恶魔形态「每回合获得等于层数的力量」那种）。
     /// 卡牌/遗物/药水用不到这个开关（它们的数值就是填的数字）。</summary>
-    public bool AmountIsStack { get => _amountIsStack; set => Set(ref _amountIsStack, value); }
+    /// <remarks>V0.3.160：勾上之后「数值」那个框会**收起来**（界面里不用填了）—— 以前它还摆在那儿、
+    /// 里面留着上次的 1（decimal 绑定也删不掉），校验器再报一句「填的 1 不会生效」，用户以为必须把 1 删掉。</remarks>
+    public bool AmountIsStack
+    {
+        get => _amountIsStack;
+        set
+        {
+            if (!Set(ref _amountIsStack, value)) return;
+            Raise(nameof(ShowAmountBoxNormal));
+            Raise(nameof(ShowAmountBox));
+            Raise(nameof(Display));
+        }
+    }
 
     /// <summary>
     /// 「自定义状态」的触发器里用：<b>生效次数 = 本状态的层数</b>（整条效果按层数重复执行）。

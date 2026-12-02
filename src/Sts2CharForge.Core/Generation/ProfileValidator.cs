@@ -593,12 +593,9 @@ public static class ProfileValidator
                             $"{who}「{when}」的第 {j + 1} 条「{EffectCatalog.FindKind(e.Kind).Display}」", p, e);
                     if (e.AmountIsStack && e.Amount == 0 && e.Kind is "Damage" or "Block")
                         issues.Add(new("警告", $"{who}「{when}」的第 {j + 1} 条数值 = 层数，层数可能为 0，这条效果会打 0。"));
-                    // 「数值 = 本状态的层数」：用户报过「写了 30 层、游戏里只给 1 层」——
-                    // 勾上这个之后「数值」里填的数字是被忽略的（生成的是 base.Amount），不说清就会踩
-                    if (e.AmountIsStack && e.Amount != 0)
-                        issues.Add(new("警告", $"{who}「{when}」的第 {j + 1} 条勾了「数值 = 本状态的层数」，"
-                            + $"「数值」里填的 {e.Amount:0.##} 不会生效（游戏里用的是这个状态的层数 base.Amount）。"
-                            + "想要固定数值就把那个勾去掉。"));
+                    // V0.3.160（用户报「勾了『数值 = 本状态的层数』又说数值填了 1 不行，1 还删不掉」）：
+                    // 勾上之后「数值」那个框**已经收起来了**（见 EffectSpec.ShowAmountBox），里面残留的数字
+                    // 是看不见也用不上的 —— 再报一条「你填的 1 不会生效」只会让人以为必须把它删掉。这里不再报。
                     // 本体里有些状态显示的数字根本不是层数（自己 override 了 DisplayAmount）：
                     // 填多少层，状态栏那个数字都不会是你填的值（用户报过「30 层缓慢」）
 
