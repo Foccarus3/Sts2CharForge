@@ -218,15 +218,20 @@ public static class CustomPowerGen
             w.Line("// 描述里的公式只在**有归属**时算：无主实例（状态图鉴 / 遗物悬停）一律显示 0，绝不抛异常");
             for (int i = 0; i < descParts.Vars.Count; i++)
                 w.Line($"decimal __fgDescVal{i} = 0m;");
-            w.Open("if (base.Owner is not null)");
+            // V0.3.159（用户报「引用了别的状态 → 鼠标悬停状态图标不显示描述」）：
+            // **`base.Owner` 本身就会抛异常** —— 本体 `PowerModel.get_Owner` 第一句是 `AssertMutable()`，
+            // 而「别的状态 / 遗物悬停里引用这个状态」走的是**规范实例**（IsMutable == false）→
+            // 以前这层 `if (base.Owner is not null)` 光是判空就先炸 `CanonicalModelException`，
+            // 整个悬停面板的提示列表跟着失败（日志里 PigElectricDebuff.__ForgePowerDescription() 那一串）。
+            // 现在：先判 `IsMutable`（短路，规范实例上永远不读 Owner），外面再包一层 try/catch ——
+            // 任何意外都只损失那几个数字，描述本身照常显示。
+            w.Open("try");
+            w.Open("if (base.IsMutable && base.Owner is not null)");
             for (int i = 0; i < descParts.Vars.Count; i++)
-            {
-                w.Open("try");
                 w.Line($"__fgDescVal{i} = (decimal)({descParts.Vars[i].Expr});");
-                w.Close();
-                w.Line($"catch {{ __fgDescVal{i} = 0m; }}   // 算不出来就显示 0，不能因为悬停面板把游戏卡死");
-            }
             w.Close();
+            w.Close();
+            w.Line("catch { }   // 算不出来就保持 0：悬停 / 图鉴面板绝不能因为描述公式崩掉");
             for (int i = 0; i < descParts.Vars.Count; i++)
                 w.Line($"__loc.Add(\"{descParts.Vars[i].Name}\", __fgDescVal{i});");
             w.Line("return __loc;")

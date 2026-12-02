@@ -27121,12 +27121,24 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			ownerlessProf.CustomPowers.Add(ownerlessPow);
 			string ownerlessSrc = CustomPowerGen.Source(ownerlessProf, ownerlessPow, 0);
 			Check("V0.3.142：描述里的公式先判「有归属」再求值（图鉴 / 遗物悬停用的是无主实例）",
-				ownerlessSrc.Contains("if (base.Owner is not null)")
+				ownerlessSrc.Contains("if (base.IsMutable && base.Owner is not null)")
 				&& ownerlessSrc.Contains("__fgDescVal0 = (decimal)(")
 				&& !ownerlessSrc.Contains("__loc.Add(\"__fgPowerDesc0\", ForgeFormulaRuntime."),
 				ownerlessSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgDescVal0 ="))?.Trim() ?? "(没找到)");
 			Check("V0.3.142：外面还有一层 try/catch —— 算不出来就显示 0，绝不抛异常把悬停面板卡死",
-				ownerlessSrc.Contains("catch { __fgDescVal0 = 0m; }"), "有兜底");
+				ownerlessSrc.Contains("catch { }") && ownerlessSrc.Contains("悬停 / 图鉴面板绝不能因为描述公式崩掉"), "有兜底");
+			// ===== V0.3.159（用户报「引用了别的状态 → 鼠标悬停状态图标不显示描述」）=====
+			// 本体 `PowerModel.get_Owner` 第一句就是 AssertMutable()：**判空本身**在规范实例上就抛
+			// CanonicalModelException（日志：PigElectricDebuff.__ForgePowerDescription → get_Owner → AssertMutable）。
+			Check("V0.3.159：描述公式的守卫先判 `base.IsMutable`（规范实例上连 Owner 都不读，不再抛 CanonicalModelException）",
+				ownerlessSrc.Contains("if (base.IsMutable && base.Owner is not null)")
+				&& !ownerlessSrc.Contains("if (base.Owner is not null)"),
+				ownerlessSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("base.IsMutable"))?.Trim() ?? "(没找到)");
+			Check("V0.3.159：整个公式块外面包着 try/catch（任何意外只丢数字，描述照常显示）",
+				ownerlessSrc.IndexOf("try {", StringComparison.Ordinal) >= 0
+				&& ownerlessSrc.IndexOf("try {", StringComparison.Ordinal) < ownerlessSrc.IndexOf("if (base.IsMutable", StringComparison.Ordinal)
+				&& ownerlessSrc.IndexOf("catch { }", StringComparison.Ordinal) > ownerlessSrc.IndexOf("if (base.IsMutable", StringComparison.Ordinal),
+				"顺序：try → 守卫 → catch");
 			Check("V0.3.142：只用了「描述公式」的存档也要生成 ForgeFormulaRuntime.cs（否则工程 CS0103 编译不过）",
 				ForgeGraphGen.AnyNonCardFormula(ownerlessProf), "要生成");
 			// 对照：描述里没有 {=公式} 的状态，描述方法还是老文本（一个字符都不多）
