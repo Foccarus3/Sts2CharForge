@@ -28161,9 +28161,18 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						System.Text.RegularExpressions.Regex.Matches(aiSrc, "Character is not").Count >= 3, "有判断");
 					// V0.2.263（用户报「欧罗巴斯的两个遗物都没办法正常生效」+「古老牙齿换出来的先古卡跑进尘封魔典」）：
 					// 真正生效的是 AfterObtained，两个都要接过来；另外尘封魔典要排掉我们的「古老牙齿专用」卡
-					Check("V0.2.263：古老牙齿 → 还生成 AfterObtained 前缀，直接把那张初始卡 Transform 成这张先古卡",
-						aiSrc.Contains("typeof(ArchaicTooth), nameof(ArchaicTooth.AfterObtained)") && aiSrc.Contains("await CardCmd.Transform(starter, ancient);"),
-						"AfterObtained 补丁在");
+					// V0.3.162（用户报「先古之牙替换卡牌：原本的卡没了、也没给替换的卡」）：
+					// 局外牌组换牌不能用战斗内那套 CardCmd.Transform —— 旧牌被摘掉、新牌没落进牌组。
+					// 现在走牌组 API，而且**先加新卡再删旧卡**（顺序反了就是用户遇到的现象）。
+					Check("V0.3.162：古老牙齿换牌改用牌组 API（CardPileCmd.Add 进牌组 + RemoveFromDeck 移出旧卡）",
+						aiSrc.Contains("await CardPileCmd.Add(ancient, PileType.Deck);")
+						&& aiSrc.Contains("await CardPileCmd.RemoveFromDeck(starter);")
+						&& !aiSrc.Contains("await CardCmd.Transform(starter, ancient);"), "牌组 API");
+					Check("V0.3.162：顺序是「先加新卡、再删旧卡」（先删再加一旦加牌失败就是卡直接消失）",
+						aiSrc.IndexOf("CardPileCmd.Add(ancient, PileType.Deck);", StringComparison.Ordinal) >= 0
+						&& aiSrc.IndexOf("CardPileCmd.Add(ancient, PileType.Deck);", StringComparison.Ordinal)
+						   < aiSrc.IndexOf("CardPileCmd.RemoveFromDeck(starter);", StringComparison.Ordinal),
+						"先加后删");
 					Check("V0.2.263：欧洛巴斯之触 → 还生成 AfterObtained 前缀，直接 RelicCmd.Replace 成这只",
 						aiSrc.Contains("typeof(TouchOfOrobas), nameof(TouchOfOrobas.AfterObtained)") && aiSrc.Contains("await RelicCmd.Replace(starter, replace);"),
 						"AfterObtained 补丁在");

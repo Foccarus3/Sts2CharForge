@@ -120,7 +120,14 @@ public static class AncientItemPatchGen
              .Open("private static async Task TransformAsync(ArchaicTooth tooth, CardModel starter)")
              .Line($"CardModel ancient = tooth.Owner.RunState.CreateCard<{toothCls}>(tooth.Owner);")
              .Line("if (starter.IsUpgraded) CardCmd.Upgrade(ancient);   // 初始卡升级过 → 先古卡也跟着升级（本体同样的做法）")
-             .Line("await CardCmd.Transform(starter, ancient);")
+             // V0.3.162（用户报「先古之牙替换卡牌：原本的卡没了、也没给替换的卡」）：
+             // 以前这里用 `await CardCmd.Transform(starter, ancient)` —— 那是**战斗内**换牌用的
+             // （它按「旧牌所在那一摞」把新牌塞回去）；先古之牙是在**局外牌组**上换牌，旧牌那一摞
+             // 不是战斗牌堆，Transform 把旧的摘掉之后新牌没能落进牌组 → 卡直接消失。
+             // 改成牌组那套明确的 API：**先把新卡加进牌组、再把旧卡移出**（顺序不能反：
+             // 先删再加时，加牌那步一旦失败就是「旧的没了新的也没给」—— 正是用户遇到的现象）。
+             .Line("await CardPileCmd.Add(ancient, PileType.Deck);   // 先把先古卡加进牌组")
+             .Line("await CardPileCmd.RemoveFromDeck(starter);   // 再把原来那张初始卡移出牌组")
              .Close()
              .Close()
              .Line();
