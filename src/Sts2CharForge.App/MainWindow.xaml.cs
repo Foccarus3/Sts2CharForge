@@ -21370,6 +21370,34 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						"生成在");
 					Check("「变化卡牌」：没选目标卡时生成 TransformToRandom",
 						SrcFor("TransformCard", ("SpawnCardId", ""), ("Pick", "Random")).Contains("TransformToRandom("), "生成在");
+					// ===== V0.3.161（用户报「变化卡牌的『直接升级』选项无效」）=====
+					// 本体 Transform 是「新建一张、再把原卡移掉」：附加处理必须套在返回值 cardAdded 上，
+					// 以前套在传进去的模板上（或干脆没写），所以勾了「直接升级」也没用。
+					{
+						var trUpCard = new CardSpec { Name = "自检变化升级", ClassName = "UiCheckTransformUp161", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+						trUpCard.Effects.Add(new EffectSpec
+						{
+							Kind = "TransformCard", Amount = 1m, SpawnCardId = "Strike", SpawnUpgraded = true, SpawnFree = true,
+							CardPick = "Random", TargetSide = "Self",
+						});
+						Profile.Cards.Add(trUpCard);
+						string trUpSrc = CSharpCodeGen.CardSource(Profile, trUpCard, Profile.Cards.Count - 1);
+						Profile.Cards.Remove(trUpCard);
+						Check("V0.3.161：变化 + 勾「直接升级」→ 接住 CardCmd.Transform 的返回值、对 cardAdded 调 CardCmd.Upgrade",
+							trUpSrc.Contains("var __tr = await CardCmd.Transform(")
+							&& trUpSrc.Contains("if (__tr?.cardAdded is { } __trNew)")
+							&& trUpSrc.Contains("CardCmd.Upgrade(__trNew);"), "对 new 卡升级");
+						Check("V0.3.161：变化 + 勾「免费打出」→ 也是套在新卡上（SetToFreeThisCombat）",
+							trUpSrc.Contains("__trNew.SetToFreeThisCombat();"), "套在新卡上");
+						var trPlainCard = new CardSpec { Name = "自检变化无附加", ClassName = "UiCheckTransformPlain161", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+						trPlainCard.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, SpawnCardId = "Strike", CardPick = "Random", TargetSide = "Self" });
+						Profile.Cards.Add(trPlainCard);
+						string trPlainSrc = CSharpCodeGen.CardSource(Profile, trPlainCard, Profile.Cards.Count - 1);
+						Profile.Cards.Remove(trPlainCard);
+						Check("V0.3.161：（红线）没勾任何附加处理 → 还是原来那一句、没有 __tr / __trNew",
+							trPlainSrc.Contains("await CardCmd.Transform(") && !trPlainSrc.Contains("__trNew") && !trPlainSrc.Contains("var __tr ="),
+							"老文本没动");
+					}
 					// V0.3.137（用户报「锻造卡：变化卡牌数值 0 时生成的 cs 少一个 }」）：
 					// 数值 0 = 变化自己；「按范围随机」那一档以前 w.Open 了 `if (__newSelf is not null)` 却没 Close
 					// → 整份 cs 少一个右括号（CS1513「应输入 }」）编译不过。
@@ -30477,8 +30505,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& CSharpCodeGen.UsesGivenCustomKeyword(skProbe), "同一套");
 			Check("变化出来的卡也能加上关键词（「本体随机变化」与「填了目标卡」两支都接住本体返回的新卡；两边的返回值类型不同，取值写法也不同）",
 				skSrc.Contains("var __tr = await CardCmd.TransformToRandom(") && skSrc.Contains("var __tr = await CardCmd.Transform(")
-				&& skSrc.Contains("__tr.cardAdded?.AddKeyword(CardKeyword.Ethereal);")
-				&& skSrc.Contains("__tr?.cardAdded?.AddKeyword(CardKeyword.Retain);"), "变化也带");
+				&& skSrc.Contains("if (__tr.cardAdded is { } __trNew)")
+				&& skSrc.Contains("if (__tr?.cardAdded is { } __trNew)")
+				&& skSrc.Contains("__trNew.AddKeyword(CardKeyword.Ethereal);")
+				&& skSrc.Contains("__trNew.AddKeyword(CardKeyword.Retain);"), "变化也带");
 			Check("标记行写了 CET:SpawnKeyword=（回读靠它）",
 				skSrc.Contains("CET:SpawnKeyword=Exhaust") && skSrc.Contains("CET:SpawnKeyword=FATE"), "标记在");
 			Check("卡面描述写出「生成出来的卡会带上『X』」（本体关键词与自定义关键词各一份）",

@@ -2610,8 +2610,19 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         w.Line($"if ({selfExpr}.Pile is null || {selfExpr}.Pile.Type != PileType.Discard)");
         w.Line($"    await CardPileCmd.Add({selfExpr}, PileType.Discard);   // 先落进弃牌堆（本体 Transform 要求旧牌有 pile；带动画，节点才收走）");
-        w.Line($"await CardCmd.Transform({selfExpr}, {madeVar}, MegaCrit.Sts2.Core.Nodes.CommonUi.CardPreviewStyle.None);   // 原地变成新牌（同一张牌，不是新增一张）");
-        EmitSpawnKeyword(w, e, madeVar, p);
+        // V0.3.161（用户报「变化卡牌的『直接升级』选项无效」）：和普通那条一样 —— 本体 Transform 会
+        // **新建一张再把原卡移掉**，附加处理（升级 / 免费 / 关键词）必须套在返回值里的 cardAdded 上，
+        // 套在传进去的模板上不算数（以前关键词也是套模板，所以「变出来带关键词」偶尔也丢）。
+        bool anyMods = e.SpawnUpgraded || e.SpawnUpgradedThisTurn || e.SpawnFree || e.SpawnFreeThisTurn || e.HasSpawnKeyword;
+        if (!anyMods)
+        {
+            w.Line($"await CardCmd.Transform({selfExpr}, {madeVar}, MegaCrit.Sts2.Core.Nodes.CommonUi.CardPreviewStyle.None);   // 原地变成新牌（同一张牌，不是新增一张）");
+            return;
+        }
+        w.Line($"var __selfTr = await CardCmd.Transform({selfExpr}, {madeVar}, MegaCrit.Sts2.Core.Nodes.CommonUi.CardPreviewStyle.None);");
+        w.Open("if (__selfTr?.cardAdded is { } __selfNew)");
+        EmitSpawnModifiers(w, e, "__selfNew", null, p);
+        w.Close();
     }
 
     /// <summary>这个效果是不是「会把状态施加到自己身上」的那些目标档。</summary>
@@ -9178,11 +9189,30 @@ public static class ExtraResourceEnergyCounterDiagPatch
         CharacterProfile? p = null, string playerExpr = "base.Owner", string creatureExpr = "base.Owner.Creature",
         string combatStateExpr = "base.CombatState", string? pickedModelVar = null, string? countInto = null)
     {
+        // V0.3.161（用户报「变化卡牌的『直接升级』选项无效」）：
+        // 本体 `CardCmd.Transform` / `TransformToRandom` 都是**新建一张、再把原卡移掉** ——
+        // 我们传进去的那个 `__made` 只是「模板」，最终变出来的那张只有**返回值里的 cardAdded**。
+        // 以前「附加处理」（直接升级 / 免费 / 本回合升级 / 加关键词）要么挂在 `__made` 上（挂错对象），
+        // 要么在默认那一支**整段没写**（所以「直接升级」勾了也没用，注释里只有 CET:SpawnUp=1）。
+        // 现在：只要这条效果动过附加处理，就接住返回值、把处理套在**新卡**上；没动过时生成文本逐字不变（红线）。
+        bool anyMods = e.SpawnUpgraded || e.SpawnUpgradedThisTurn || e.SpawnFree || e.SpawnFreeThisTurn || e.HasSpawnKeyword;
+        // 「接住返回值 + 把附加处理套在新卡上」这两行（Transform / TransformToRandom 的返回值类型不同，取值写法分开）
+        void CaptureAndModify(string call, bool nullable)
+        {
+            w.Line($"var __tr = await {call};");
+            if (countInto is not null) w.Line($"{countInto} += 1m;");
+            w.Line(nullable
+                ? "// 本体是把原卡移掉、另建一张新卡：只有返回值里的 cardAdded 才是变出来的那张"
+                : "// 本体是把原卡移掉、另建一张新卡：只有返回值里的 cardAdded 才是变出来的那张");
+            w.Open(nullable ? "if (__tr?.cardAdded is { } __trNew)" : "if (__tr.cardAdded is { } __trNew)");
+            EmitSpawnModifiers(w, e, "__trNew", tempUpVar, p, playerExpr, creatureExpr);
+            w.Close();
+        }
         if (pickedModelVar is not null)
         {
             w.Line($"CardModel __made = {combatStateExpr}.CreateCard({pickedModelVar}, {playerExpr});");
-            EmitCounted(w, $"await CardCmd.Transform({cardVar}, __made);", countInto);
-            EmitSpawnModifiers(w, e, "__made", tempUpVar, p, playerExpr, creatureExpr);
+            if (anyMods) CaptureAndModify($"CardCmd.Transform({cardVar}, __made)", nullable: true);
+            else EmitCounted(w, $"await CardCmd.Transform({cardVar}, __made);", countInto);
             return;
         }
         if (randomSpawn)
@@ -9192,27 +9222,18 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line($"if (__newCard is not null)");
             w.Open("");
             w.Line($"CardModel __made = {combatStateExpr}.CreateCard(__newCard, {playerExpr});");
-            EmitCounted(w, $"await CardCmd.Transform({cardVar}, __made);", countInto);
-            EmitSpawnModifiers(w, e, "__made", tempUpVar, p, playerExpr, creatureExpr);
+            if (anyMods) CaptureAndModify($"CardCmd.Transform({cardVar}, __made)", nullable: true);
+            else EmitCounted(w, $"await CardCmd.Transform({cardVar}, __made);", countInto);
             w.Close();
             return;
         }
-        // 需求 ⑦：要往「变化出来的卡」上加关键词时，必须接住本体返回的那张新卡 ——
-        // 本体 CardCmd.Transform / TransformToRandom 都是**新建一张再把原卡移掉**，
-        // 只有返回值里的 cardAdded 才是变出来的那张（原来的写法把返回值丢掉了，拿不到它）。
-        // 这一段只在**选了关键词**时才生成，所以默认档的代码与旧版逐字一致。
-        if (e.HasSpawnKeyword)
+        if (anyMods)
         {
             bool randomVanilla = target is null;
-            w.Line("// 变化出来的卡要带关键词：先接住本体返回的 cardAdded（新卡是它新建的）");
-            w.Line($"var __tr = await {(randomVanilla
+            CaptureAndModify(randomVanilla
                 ? $"CardCmd.TransformToRandom({cardVar}, {playerExpr}.RunState.Rng.CombatCardSelection)"
-                : $"CardCmd.Transform({cardVar}, {combatStateExpr}.CreateCard<{CardTypeExpr(p, target)}>({playerExpr}))")};");
-            // V0.2.241：「本张牌这一次打出变化的卡牌数」—— 这一支把返回值接住了，计数补在这里
-            if (countInto is not null) w.Line($"{countInto} += 1m;");
-            // 两边的返回值类型不一样：TransformToRandom 是 CardPileAddResult（不可空结构体，用 `?.` 会 CS0023），
-            // Transform 是 CardPileAddResult?（可空）—— 所以取值写法必须分开写。
-            EmitSpawnKeyword(w, e, randomVanilla ? "__tr.cardAdded?" : "__tr?.cardAdded?", p, playerExpr, creatureExpr);
+                : $"CardCmd.Transform({cardVar}, {combatStateExpr}.CreateCard<{CardTypeExpr(p, target)}>({playerExpr}))",
+                nullable: !randomVanilla);
             return;
         }
         // 目标卡可能是**本体卡**（用户选得到）：CardTypeExpr 对本体卡写全名，
