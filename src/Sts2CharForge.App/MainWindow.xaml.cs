@@ -45662,6 +45662,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					bPlain.Cards.Add(bPlainCard);
 					Check("V0.3.151：（红线）没有这种触发时机的存档 → 消耗全部那段一个字都不多（没有 BeginBatch）",
 						!CSharpCodeGen.CardSource(bPlain, bPlainCard, 0).Contains("BeginBatch"), "老文本没动");
+					// ===== V0.3.158（用户报「生成卡牌时填 0 没用，生成几张抽几张」）=====
+					// 我们自己的生成效果是**一张一张**调 AddGeneratedCardToCombat（单数）——
+					// 补丁只打在复数入口上，单数那张从来没被记成「这一批的第一张」→ 每张都算第一次。
+					{
+						var g158 = ProfileFactory.Sample();
+						g158.Relics.Clear();
+						var g158Relic = new RelicSpec { Name = "自检生成0", ClassName = "UiCheckGenZero158", Rarity = "Common", Trigger = "CardGenerated", TriggerAmount = 0m };
+						g158Relic.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Self" });
+						g158.Relics.Add(g158Relic);
+						var g158Card = new CardSpec { Name = "自检生成3张", ClassName = "UiCheckGenThree158", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+						g158Card.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 3m, SpawnCardId = "Shiv", SpawnTo = "Discard", TargetSide = "Self" });
+						g158.Cards.Add(g158Card);
+						var g158Card2 = new CardSpec { Name = "自检生成3张手牌", ClassName = "UiCheckGenThreeHand158", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+						g158Card2.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 3m, SpawnCardId = "Shiv", SpawnTo = "Hand", TargetSide = "Self" });
+						g158.Cards.Add(g158Card2);
+						string g158Src = CSharpCodeGen.CardSource(g158, g158Card, g158.Cards.Count - 2);
+						string g158Src2 = CSharpCodeGen.CardSource(g158, g158Card2, g158.Cards.Count - 1);
+						Check("V0.3.158：有「生成卡牌时 数值 0」时，逐张生成那段被 BeginBatch/EndBatch 包住（否则每张都算一次）",
+							g158Src.Contains("BeginBatch();") && g158Src.Contains("EndBatch();")
+							&& g158Src.IndexOf("BeginBatch();", StringComparison.Ordinal) < g158Src.IndexOf("AddGeneratedCardToCombat(__gen", StringComparison.Ordinal),
+							g158Src.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("BeginBatch"))?.Trim() ?? "(没生成)");
+						Check("V0.3.158：整批生成（AddToCombatAndPreview 一次 N 张）也包在同一段批里",
+							g158Src2.Contains("BeginBatch();") && g158Src2.Contains("AddToCombatAndPreview<"),
+							g158Src2.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddToCombatAndPreview"))?.Trim() ?? "(没生成)");
+						var g158Plain = new CardSpec { Name = "自检生成3张无批", ClassName = "UiCheckGenThreePlain158", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+						g158Plain.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 3m, SpawnCardId = "Shiv", SpawnTo = "Discard", TargetSide = "Self" });
+						bPlain.Cards.Add(g158Plain);
+						string g158PlainSrc = CSharpCodeGen.CardSource(bPlain, g158Plain, bPlain.Cards.Count - 1);
+						Check("V0.3.158：（红线）没有「生成卡牌时 数值 0」的存档，生成卡牌那段没有 BeginBatch",
+							!g158PlainSrc.Contains("BeginBatch") && g158PlainSrc.Contains("AddGeneratedCardToCombat"), "老文本没动");
+					}
 					Check("V0.3.151：界面说明也改了（打出 / 消耗 的 0 = 一次行为只触发一次）",
 						new PowerTriggerSpec { Kind = "CardPlayed", TriggerAmount = 0m }.TriggerSpendHint.Contains("一次打出只触发一次")
 						&& new PowerTriggerSpec { Kind = "CardExhausted", TriggerAmount = 0m }.TriggerSpendHint.Contains("一次消耗行为只触发一次")

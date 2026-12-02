@@ -7279,6 +7279,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string? creatureExpr = null, bool withComment = true, string playerArg = "base.Owner",
         string choiceExpr = "choiceContext", string? countInto = null)
     {
+        // V0.3.158（用户报「生成卡牌时填 0 没用，生成几张抽几张」）：
+        // 「一次生成行为只触发一次」以前只靠补丁记「这一批的第一张」—— 补丁打在**复数**入口
+        // `AddGeneratedCardsToCombat` 上，可我们自己这条链为了「明确落堆」是**一张一张**调
+        // `AddGeneratedCardToCombat`（单数，见下面两个 for 循环）。单数入口不进补丁 → 表里一张都没记下 →
+        // `IsFirstOfBatch(card)` 对每张都返回 true → 每张都触发。
+        // 现在把「这一下要生成几张」这一段用 BeginBatch/EndBatch 包起来：批内的第一张触发一次、
+        // 其余被 `FirstInBatch()` 挡掉。只在存档里真的有「生成卡牌时 数值 0」时才包（老存档文本不变）。
+        bool genBatch = GenBatchGen.NeedsGenBatch(p);
+        void GenBatchBegin() { if (genBatch) w.Line(GenBatchGen.BatchBeginLine(p)); }
+        void GenBatchEnd() { if (genBatch) w.Line(GenBatchGen.BatchEndLine(p)); }
         // 玩家那个 Creature 的表达式：卡牌 / 遗物 / 药水那三条链里 base.Owner 就是 Player，所以是 owner.Creature。
         // 自定义状态那条链的默认档传的 playerExpr 直接就是 Creature（base.Owner），这时调用方会显式给 creatureExpr。
         creatureExpr ??= playerExpr + ".Creature";
@@ -7305,24 +7315,30 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     // 改成本体另一条**明确落堆**的路：CombatState.CreateCard + AddGeneratedCardToCombat
                     //（和上面「附加处理」那条分支、复制 / 变化那些效果用的是同一个 API；落哪一摞由 PileType 决定）。
                     w.Line($"// 非手牌：先建实例、再直接放进{PileZh(pile)}（不走带预览的 AddToCombatAndPreview —— 那会让牌留在手牌里）");
+                    GenBatchBegin();
                     w.Open($"for (int __genIdx = 0; __genIdx < {n}; __genIdx++)");
                     w.Line($"CardModel __gen = {creatureExpr}.CombatState.CreateCard(ModelDb.Card<{CardTypeExpr(p, card)}>(), {playerArg});");
                     EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerArg});", countInto);
                     w.Close();
+                    GenBatchEnd();
                     return;
                 }
+                GenBatchBegin();
                 w.Line($"await CardPileCmd.AddToCombatAndPreview<{CardTypeExpr(p, card)}>({creatureExpr}, PileType.{pile}, {n}, {playerArg});");
+                GenBatchEnd();
                 // V0.2.241：「本张牌这一次打出生成的卡牌数」—— 这一支是整批生成，张数就是那个表达式
                 if (countInto is not null) w.Line($"{countInto} += {n};");
                 return;
             }
             // 要改「生成出来的卡」就得自己 CreateCard：AddToCombatAndPreview 内部拿不到那些实例
             EmitTempUpgradePowerApply(w, tempUp, tempUpSource, creatureExpr);
+            GenBatchBegin();
             w.Open($"for (int __genIdx = 0; __genIdx < {n}; __genIdx++)");
             w.Line($"CardModel __gen = {creatureExpr}.CombatState.CreateCard(ModelDb.Card<{CardTypeExpr(p, card)}>(), {playerExpr});");
             EmitSpawnModifiers(w, e, "__gen", tempUp, p, playerExpr, creatureExpr);
             EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerExpr});", countInto);
             w.Close();
+            GenBatchEnd();
             return;
         }
 
