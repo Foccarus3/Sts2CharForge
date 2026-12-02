@@ -21298,6 +21298,97 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						$"len={andSrc.Length} 1={andSrc.Contains("< (1))")} 2={andSrc.Contains("< (2))")} 3={andSrc.Contains("< (3))")} &&={andSrc.Contains("&&")} hasPlay={andSrc.Contains("ForgeGraphOnPlay")}");
 					Profile.Cards.Remove(andCard);
 
+					// ===== V0.3.164（用户报「循环里的概率一直 95%、关系符像没生效」）=====
+					// 根因：【状态】/【数值】/数字栏公式以前都在循环**外面**被提成局部变量，只算一次；
+					// 现在条件里有这类东西时，条件搬进循环体、每轮现算（参数也跟着每轮重读）。
+					{
+						// ① 条件里是【状态】→ 实时档
+						var lwCard = new CardSpec { Name = "自检实时循环", ClassName = "UiCheckLiveWhile", CardType = "Skill", Cost = 0, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+						var lwTrig = new ForgeNodeSpec { Kind = "Trigger" };
+						lwTrig.SetField("Timing", ForgeTimings.CardPlayed);
+						var lwUnit = new ForgeNodeSpec { Kind = "Unit" };
+						lwUnit.SetField("Pick", "Self");
+						var lwPow = new ForgeNodeSpec { Kind = "Power" };
+						lwPow.SetField("PowerId", "VulnerablePower");
+						var lwRel = new ForgeNodeSpec { Kind = "Relate" };
+						lwRel.SetField("Op", "Lt");
+						lwRel.SetField("Amount", "8");
+						var lwWhile = new ForgeNodeSpec { Kind = "While" };
+						var lwEff = new ForgeNodeSpec { Kind = "Effect" };
+						lwEff.SetField("Effect", "Block");
+						lwEff.SetField("Amount", "1");
+						lwCard.ForgeGraph.Nodes.AddRange(new[] { lwTrig, lwUnit, lwPow, lwRel, lwWhile, lwEff });
+						lwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lwTrig.Id, To = lwWhile.Id, FromPort = 0, ToPort = 0 });
+						lwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lwUnit.Id, To = lwPow.Id, FromPort = 0, ToPort = 0 });
+						lwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lwUnit.Id, To = lwRel.Id, FromPort = 0, ToPort = 1 });
+						lwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lwPow.Id, To = lwRel.Id, FromPort = 0, ToPort = 2 });
+						lwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lwRel.Id, To = lwWhile.Id, FromPort = 0, ToPort = 1 });
+						lwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lwWhile.Id, To = lwEff.Id, FromPort = 0, ToPort = 0 });
+						Profile.Cards.Add(lwCard);
+						string lwSrc = CSharpCodeGen.CardSource(Profile, lwCard, Profile.Cards.Count - 1);
+						Profile.Cards.Remove(lwCard);
+						int lwWhileAt = lwSrc.IndexOf("while (true)", StringComparison.Ordinal);
+						int lwPowAt = lwSrc.IndexOf("PowerAmount", StringComparison.Ordinal);
+						Check("V0.3.164：条件里有【状态】→ 条件搬进循环体（while (true) + if(!(条件)) break），状态每轮重读",
+							lwWhileAt >= 0 && lwPowAt > lwWhileAt && lwSrc.Contains("if (!(", StringComparison.Ordinal)
+							&& !lwSrc.Contains("while (((", StringComparison.Ordinal),
+							lwSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("while (true)"))?.Trim() ?? "(没生成)");
+
+						// ② 纯内置条件（没有【状态】/【数值】/公式）→ 老文本不变（红线）
+						var cwCard = new CardSpec { Name = "自检常量循环", ClassName = "UiCheckConstWhile", CardType = "Skill", Cost = 0, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+						var cwTrig = new ForgeNodeSpec { Kind = "Trigger" };
+						cwTrig.SetField("Timing", ForgeTimings.CardPlayed);
+						var cwWhile = new ForgeNodeSpec { Kind = "While" };
+						var cwCond = new ForgeNodeSpec { Kind = "Condition" };
+						cwCond.SetField("Cond", "HpBelowPercent");
+						cwCond.SetField("Amount", "50");
+						var cwEff = new ForgeNodeSpec { Kind = "Effect" };
+						cwEff.SetField("Effect", "Block");
+						cwEff.SetField("Amount", "1");
+						cwCard.ForgeGraph.Nodes.AddRange(new[] { cwTrig, cwWhile, cwCond, cwEff });
+						cwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = cwTrig.Id, To = cwWhile.Id, FromPort = 0, ToPort = 0 });
+						cwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = cwCond.Id, To = cwWhile.Id, FromPort = 0, ToPort = 1 });
+						cwCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = cwWhile.Id, To = cwEff.Id, FromPort = 0, ToPort = 0 });
+						Profile.Cards.Add(cwCard);
+						string cwSrc = CSharpCodeGen.CardSource(Profile, cwCard, Profile.Cards.Count - 1);
+						Profile.Cards.Remove(cwCard);
+						Check("V0.3.164：（红线）纯内置条件的循环还是老的 while (条件)（没有 while (true)、也没有实时注释）",
+							cwSrc.Contains("while (base.Owner", StringComparison.Ordinal)
+							&& !cwSrc.Contains("while (true)", StringComparison.Ordinal)
+							&& !cwSrc.Contains("每轮**重新算一遍**", StringComparison.Ordinal),
+							cwSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("while ("))?.Trim() ?? "(没生成)");
+
+						// ③ 条件里的数字栏写了公式（用到自定义参数）→ 公式声明在循环体内 + 参数每轮重读
+						var lfProf = ProfileFactory.Sample();
+						lfProf.CustomParams.Add(new ParamSpec { Name = "U", Source = ParamSources.MaxHp, Target = ParamTargets.Self });
+						var lfCard = new CardSpec { Name = "自检实时公式", ClassName = "UiCheckLiveFormula", CardType = "Skill", Cost = 0, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+						var lfTrig = new ForgeNodeSpec { Kind = "Trigger" };
+						lfTrig.SetField("Timing", ForgeTimings.CardPlayed);
+						var lfWhile = new ForgeNodeSpec { Kind = "While" };
+						var lfCond = new ForgeNodeSpec { Kind = "Condition" };
+						lfCond.SetField("Cond", "HpBelowPercent");
+						lfCond.SetField("Amount", "U*2");
+						var lfEff = new ForgeNodeSpec { Kind = "Effect" };
+						lfEff.SetField("Effect", "Block");
+						lfEff.SetField("Amount", "1");
+						lfCard.ForgeGraph.Nodes.AddRange(new[] { lfTrig, lfWhile, lfCond, lfEff });
+						lfCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lfTrig.Id, To = lfWhile.Id, FromPort = 0, ToPort = 0 });
+						lfCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lfCond.Id, To = lfWhile.Id, FromPort = 0, ToPort = 1 });
+						lfCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = lfWhile.Id, To = lfEff.Id, FromPort = 0, ToPort = 0 });
+						lfProf.Cards.Add(lfCard);
+						string lfSrc = CSharpCodeGen.CardSource(lfProf, lfCard, lfProf.Cards.Count - 1);
+						int lfLoopAt = lfSrc.IndexOf("while (true)", StringComparison.Ordinal);
+						int lfFormulaAt = lfSrc.IndexOf("数值 N（公式：U*2）", StringComparison.Ordinal);
+						int lfRefreshAt = lfSrc.IndexOf("__pU = ", StringComparison.Ordinal);
+						// 第一处 __pU 是方法开头那次声明（打出时），要找的是循环体里那行「每轮重读」
+						int lfRefreshLine = lfSrc.IndexOf("每轮重读（U=", StringComparison.Ordinal);
+						Check("V0.3.164：条件里的公式声明落在循环体内（以前在循环外，只算一次）",
+							lfLoopAt >= 0 && lfFormulaAt > lfLoopAt, lfSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("数值 N（公式"))?.Trim() ?? "(没找到公式声明)");
+						Check("V0.3.164：循环每轮重新读公式用到的自定义参数（__pU = …）",
+							lfRefreshLine > lfLoopAt && lfRefreshAt >= 0 && lfSrc.Contains("每轮重读（U=", StringComparison.Ordinal),
+							lfSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("每轮重读（U="))?.Trim() ?? "(没找到参数重读)");
+					}
+
 					// ② 没接上的模块：生成代码里要有可见警告 + 校验器给一条警告
 					var orphanCard = new CardSpec { Name = "自检漏接线", ClassName = "UiCheckOrphan", CardType = "Skill", Cost = 0, IsForged = true };
 					orphanCard.ForgeGraph = new ForgeGraphSpec();

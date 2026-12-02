@@ -126,6 +126,24 @@ public static class ForgeGraphGen
         /// </summary>
         public readonly Dictionary<string, (string Scope, string Name)> ValueScope = new(StringComparer.Ordinal);
         public readonly HashSet<string> NumEmitted = new(StringComparer.Ordinal);     // 已经声明过的「数字栏公式」局部变量
+
+        /// <summary>
+        /// V0.3.164（用户报「循环里的概率一直 95%、关系符像没生效」）：**实时求值**模式。
+        ///
+        /// 以前【数值】/【状态】/数字栏公式都只在**第一次用到的地方**声明一个局部变量，
+        /// 而 `while` 的条件是在循环**外面**求值的 —— 于是「95+U*2-V*2」「U+V&lt;8」这种
+        /// 在循环里只算了一次，循环体里改了层数，条件也不会变。
+        ///
+        /// 打开这个开关后：
+        ///   · 同一个模块在**同一个作用域**里仍然只声明一次（循环体里多条效果共用一次读数）；
+        ///   · 但**不会复用循环外面**声明的那一份（每进新的一层块就重新声明，自然每轮重算）。
+        /// 只有「条件里有会变的东西」的【while】才会打开它（见 ConditionNeedsLive），
+        /// 纯常量条件的循环生成文本照旧，一个字符都不变。
+        /// </summary>
+        public bool Live;
+
+        /// <summary>实时模式下「数字栏公式」在**每个作用域**里各自的变量名（键 = 节点#字段@作用域）。</summary>
+        public readonly Dictionary<string, string> NumScope = new(StringComparer.Ordinal);
         public readonly HashSet<string> Busy = new(StringComparer.Ordinal);           // 正在算的（防环）
         public readonly HashSet<string> Chained = new(StringComparer.Ordinal);        // 已经作为执行链走过的模块
         public int Depth;
@@ -166,6 +184,36 @@ public static class ForgeGraphGen
         }
         /// <summary>当前作用域（空串 = 方法体顶层）。</summary>
         public string ScopeKey => ScopeStack.Count == 0 ? "" : string.Join("\u001f", ScopeStack);
+
+        /// <summary>
+        /// V0.3.164：实时模式下的声明命名。和 <see cref="UniqueDeclName" /> 的区别：
+        /// 这里除了「先内后外」，还要避开**外层已经声明过的同名变量** —— C# 不允许内层块再声明
+        /// 一个外层已有的局部变量（CS0136「名称在封闭局部作用域里已使用」）。实时模式就是靠
+        /// 「外层那份不复用、在循环里重新声明」工作的，所以必然撞上这种情况，必须换名。
+        /// </summary>
+        public string UniqueDeclNameNested(string baseName)
+        {
+            if (!DeclaredScopes.TryGetValue(baseName, out var where))
+            {
+                DeclaredScopes[baseName] = new List<string> { ScopeKey };
+                return baseName;
+            }
+            bool conflict = false;
+            foreach (string s in where)
+                if (ScopeCovers(s, ScopeKey) || ScopeCovers(ScopeKey, s)) { conflict = true; break; }
+            if (!conflict)
+            {
+                where.Add(ScopeKey);
+                return baseName;
+            }
+            for (int i = 2; ; i++)
+            {
+                string cand = baseName + "_" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (DeclaredScopes.ContainsKey(cand)) continue;
+                DeclaredScopes[cand] = new List<string> { ScopeKey };
+                return cand;
+            }
+        }
 
         /// <summary>作用域 <paramref name="outer"/> 是不是 <paramref name="inner"/> 的祖先（含相同）。</summary>
         public static bool ScopeCovers(string outer, string inner) =>
@@ -1997,23 +2045,67 @@ public static class ForgeGraphGen
 
             // V0.2.285（用户要求）：【While】= 条件成立就一直重复「循环」那条子链；条件每轮重新求值。
             // 上限 50 轮（玩家条件很容易永远成立 → 必须防卡死）。「结束」出口接循环之后的流程。
+            //
+            // V0.3.164（用户报「循环里概率一直 95%、关系符像没生效」）：条件里只要引用了
+            // 【状态】/【数值】/数字栏公式，以前都是在循环**外面**被提成局部变量、只算一次 ——
+            // 循环体改了层数，条件也不会变。这一档改成「条件搬进循环体、每轮现算」（见 ConditionNeedsLive）；
+            // 纯常量条件的循环保持原来的生成文本，一个字符都不变。
             case "While":
             {
-                string cond = BoolExpr(p, g, node, "Cond", st, sb, indent, "false", ctx.Scope);
-                if (!HasOut(g, node, "Loop"))
+                if (!HasOut(g, node, "Loop") || !ConditionNeedsLive(p, g, node))
                 {
-                    sb.AppendLine($"{indent}// 【while】「循环」出口没接线：这一块什么都不做");
-                    EmitInScope(sb, p, g, node, "Done", ctx, st, indent);
+                    string cond0 = BoolExpr(p, g, node, "Cond", st, sb, indent, "false", ctx.Scope);
+                    if (!HasOut(g, node, "Loop"))
+                    {
+                        sb.AppendLine($"{indent}// 【while】「循环」出口没接线：这一块什么都不做");
+                        EmitInScope(sb, p, g, node, "Done", ctx, st, indent);
+                        return;
+                    }
+                    sb.AppendLine(indent + "// 【while】条件成立就一直跑「循环」那条子链（最多 50 轮，防卡死）");
+                    sb.AppendLine(indent + "int __fgLoopGuard = 0;");
+                    sb.AppendLine(indent + $"while ({cond0})");
+                    sb.AppendLine(indent + "{");
+                    sb.AppendLine(indent + "    if (++__fgLoopGuard > 50) { MegaCrit.Sts2.Core.Logging.Log.Warn(\"[模组调试] 【while】跑了 50 轮还没结束，强制跳出（检查你的条件）\"); break; }");
+                    EmitInScope(sb, p, g, node, "Loop", ctx, st, indent + "    ");
+                    sb.AppendLine(indent + "}");
+                    // 循环之后：「结束」出口那条链继续（没接就到此为止）
+                    if (HasOut(g, node, "Done")) EmitInScope(sb, p, g, node, "Done", ctx, st, indent);
                     return;
                 }
+
+                // ===== 实时档：条件里的东西每轮重新求值 =====
                 sb.AppendLine(indent + "// 【while】条件成立就一直跑「循环」那条子链（最多 50 轮，防卡死）");
-                sb.AppendLine(indent + "int __fgLoopGuard = 0;");
-                sb.AppendLine(indent + $"while ({cond})");
+                sb.AppendLine(indent + "// V0.3.164：条件里有状态层数 / 数值公式 / 参数 → 每轮**重新算一遍**（以前只在打出时算一次）");
+                string guard = st.UniqueDeclName("__fgLoopGuard");
+                sb.AppendLine(indent + $"int {guard} = 0;");
+                sb.AppendLine(indent + "while (true)");
                 sb.AppendLine(indent + "{");
-                sb.AppendLine(indent + "    if (++__fgLoopGuard > 50) { MegaCrit.Sts2.Core.Logging.Log.Warn(\"[模组调试] 【while】跑了 50 轮还没结束，强制跳出（检查你的条件）\"); break; }");
-                EmitInScope(sb, p, g, node, "Loop", ctx, st, indent + "    ");
+                // ① 每轮把「公式里用到的自定义参数」重新读一遍（U/V 这类参数以前在打出时只读一次）
+                foreach (var param in UsedParams(p, g))
+                {
+                    string pname = ParamNames.Normalize(param.Name);
+                    sb.AppendLine(indent + "    " + ForgeFormula.ParamVar(pname) + " = " + ForgeFormula.ParamExpr(param, p)
+                        + ";   // 每轮重读（" + pname + "= " + param.Summary + "）");
+                }
+                // ② 条件在循环体里现算；③ 循环体里用到的状态 / 数值同样每轮重新读
+                bool prevLive = st.Live;
+                // 整个 while 的 `{ }` 也算一层作用域：条件里声明的变量**不能**被循环之后的代码复用
+                //（它们出了大括号就没了 → CS0103），也不能复用循环之前声明的那一份（那份是旧的）。
+                st.ScopeStack.Add(node.Id + ":WhileLive");
+                try
+                {
+                    st.Live = true;
+                    string cond = BoolExpr(p, g, node, "Cond", st, sb, indent + "    ", "false", ctx.Scope);
+                    sb.AppendLine(indent + $"    if (!({cond})) break;");
+                    sb.AppendLine(indent + $"    if (++{guard} > 50) {{ MegaCrit.Sts2.Core.Logging.Log.Warn(\"[模组调试] 【while】跑了 50 轮还没结束，强制跳出（检查你的条件）\"); break; }}");
+                    EmitInScope(sb, p, g, node, "Loop", ctx, st, indent + "    ");
+                }
+                finally
+                {
+                    st.ScopeStack.RemoveAt(st.ScopeStack.Count - 1);
+                    st.Live = prevLive;
+                }
                 sb.AppendLine(indent + "}");
-                // 循环之后：「结束」出口那条链继续（没接就到此为止）
                 if (HasOut(g, node, "Done")) EmitInScope(sb, p, g, node, "Done", ctx, st, indent);
                 return;
             }
@@ -2386,6 +2478,52 @@ public static class ForgeGraphGen
         node is not null && node.Kind is "Condition" or "And" or "Or" or "If" or "Relate";
 
     /// <summary>
+    /// V0.3.164：这个【while】的条件里有没有「会随循环变化」的东西（→ 需要每轮重算）。
+    ///
+    /// 判据只看**会被提成局部变量**的那几种（它们才是「循环外只算一次」的来源）：
+    ///   · 【状态】/【数值】模块 —— <see cref="ValueVar"/> 会声明成 <c>decimal __fgXXXX = …;</c>；
+    ///   · 【条件】的数字栏写了公式 —— <see cref="DeclareNumberLocal"/> 同样会提成局部变量。
+    /// 纯常量的条件（关系符两边都是填死的数字、内置判据）本来每次求值就现算，保持老文本不变。
+    /// 「且 / 或 / 关系符 / if」按连线递归往里看。
+    /// </summary>
+    private static bool ConditionNeedsLive(CharacterProfile p, ForgeGraphSpec g, ForgeNodeSpec whileNode)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        bool Walk(ForgeNodeSpec n, int depth)
+        {
+            if (depth > 16 || !seen.Add(n.Id)) return false;
+            switch (n.Kind)
+            {
+                case "Power":
+                case "Value":
+                    return true;
+                case "Condition":
+                    return ForgeNumbers.Resolve(p, n, "Amount", 1).Runtime
+                        || ForgeNumbers.Resolve(p, n, "Amount2", 0).Runtime;
+                case "Relate":
+                case "And":
+                case "Or":
+                case "If":
+                    foreach (var l in g.Links)
+                    {
+                        if (l is null || !string.Equals(l.To, n.Id, StringComparison.Ordinal)) continue;
+                        if (g.Node(l.From) is { } up && Walk(up, depth + 1)) return true;
+                    }
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        int port = PortIndexOf(whileNode, "Cond");
+        if (port < 0) return false;
+        var link = g.Links.FirstOrDefault(l => l is not null
+            && string.Equals(l.To, whileNode.Id, StringComparison.Ordinal) && l.ToPort == port);
+        return link is not null && g.Node(link.From) is { } start && Walk(start, 0);
+    }
+
+    /// <summary>
     /// 【关系符】：把左值 / 右值按运算符比一下，产出一句 C# 布尔表达式。
     ///
     ///   大于 / 小于 / 等于 / 大于等于 / 小于等于 → 两边都是**数值**（【状态】/【数值】/【能量】）；
@@ -2530,6 +2668,16 @@ public static class ForgeGraphGen
         string key, ForgeNumbers.Resolved r, string label)
     {
         string varName = UniqueVar(node, "__fgN" + key);
+        if (st.Live)
+        {
+            // V0.3.164：实时模式按**作用域**缓存（循环体里的那一份每轮重新声明、同一条语句里共用一次读数）
+            string liveKey = node.Id + "#" + key + "@" + st.ScopeKey;
+            if (st.NumScope.TryGetValue(liveKey, out var liveName)) return liveName;
+            liveName = st.UniqueDeclNameNested(varName);
+            st.NumScope[liveKey] = liveName;
+            sb.AppendLine(indent + $"decimal {liveName} = {r.Expr};   // fg:{node.Id}{label}（公式：{r.Text}）");
+            return liveName;
+        }
         if (!st.NumEmitted.Add(node.Id + "#" + key)) return varName;     // 已经声明过了
         sb.AppendLine(indent + $"decimal {varName} = {r.Expr};   // fg:{node.Id}{label}（公式：{r.Text}）");
         return varName;
@@ -2936,7 +3084,15 @@ public static class ForgeGraphGen
         // 已经算过、而且声明处**罩得住**当前作用域 → 直接引用（这条路上生成文本一个字符都不变）。
         // 罩不住（声明落在另一个平级分支里）→ 不能引用，下面在**这一段**里重新声明一次，
         // 否则就是 CS0103「当前上下文中不存在名称 __fgXXXXXX」（用户实测报的 MimikyuCard52）。
-        if (st.ValueScope.TryGetValue(key, out var cached) && GenState.ScopeCovers(cached.Scope, st.ScopeKey))
+        if (st.Live)
+        {
+            // V0.3.164：实时模式只认同一个作用域里的那次声明（= 同一轮循环里共用）。
+            // 循环外面那一份**不复用** —— 它就是「只在打出时算一次」的元凶。
+            if (st.ValueScope.TryGetValue(key, out var liveCached)
+                && string.Equals(liveCached.Scope, st.ScopeKey, StringComparison.Ordinal))
+                return liveCached.Name;
+        }
+        else if (st.ValueScope.TryGetValue(key, out var cached) && GenState.ScopeCovers(cached.Scope, st.ScopeKey))
             return cached.Name;
         // ⚠ 以前这里返回 node.VarName：缓存键带了口序号，回收时却没带 →
         // 出口 1 复用时拿到的名字少了 pN 后缀（CS0103），现在统一按上面的 varName 返回。
@@ -2944,7 +3100,8 @@ public static class ForgeGraphGen
         //   这一支是「缓存里那次声明**罩不住**当前作用域」。分两种：兄弟分支（真 / 假支）同名重新声明是**合法**的，
         //   老文本不能变；但如果缓存那次落在**更深**的块里、现在回到外层，C# 的 CS0136 不允许外层再出现同名局部变量
         //   （哪怕先内后外）→ 必须换名（_2 / _3 …）。两种都在 UniqueDeclName 里判。
-        varName = st.UniqueDeclName(varName);
+        // V0.3.164：实时模式下再避开「外层同名」（CS0136 内层不能遮蔽外层局部变量）。
+        varName = st.Live ? st.UniqueDeclNameNested(varName) : st.UniqueDeclName(varName);
         st.ValueScope[key] = (st.ScopeKey, varName);
         switch (node.Kind)
         {
@@ -5710,4 +5867,5 @@ public static class ForgeFormulaRuntime
         w.Close();
     }
 }
+
 
