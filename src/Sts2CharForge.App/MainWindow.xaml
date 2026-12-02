@@ -2948,6 +2948,25 @@
                                     </DockPanel>
                                 </Grid>
                             </GroupBox>
+
+                            <!-- V0.3.163（用户要求）：给这位先古之民**额外**加遗物（下拉只列稀有度「先古」的自定义遗物） -->
+                            <GroupBox Header="额外给他的遗物（稀有度「先古」的自定义遗物）" Margin="0,14,0,0">
+                                <StackPanel Margin="6">
+                                    <TextBlock TextWrapping="Wrap" Foreground="#666" FontSize="11"
+                                               Text="点「增加遗物」会弹一个下拉菜单，里面只列你自己做的、稀有度选「先古」的遗物。加进来的会作为额外选项出现在他的遗物清单里 —— 本体那 3 个选项照旧，不顶替它们。"/>
+                                    <WrapPanel Margin="0,6,0,6">
+                                        <Button Content="增加遗物 ▾" Padding="8,4" Margin="0,0,6,0"
+                                                Click="OnAddAncientExtraRelic"
+                                                ToolTip="下拉菜单里选一只「稀有度 = 先古」的自定义遗物，加进下面这个清单。"/>
+                                        <Button Content="删掉选中的" Padding="8,4"
+                                                Click="OnRemoveAncientExtraRelic"/>
+                                    </WrapPanel>
+                                    <ListBox x:Name="AncientExtraRelicList" MinHeight="90" MaxHeight="200"
+                                             ItemsSource="{Binding AncientExtraRelics, RelativeSource={RelativeSource AncestorType=Window}}"
+                                             DisplayMemberPath="Display"
+                                             ToolTip="生成后这些遗物会固定出现在他的遗物选项里（多出来的选项，不替换本体那 3 个）。"/>
+                                </StackPanel>
+                            </GroupBox>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>

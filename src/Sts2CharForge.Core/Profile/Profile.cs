@@ -5004,11 +5004,23 @@ public sealed class AncientTalkSpec : SpecBase
     /// <summary>他给的 3 个遗物选项里，哪几个位置要换成指定的遗物（本体的遗物 + 你自己做的遗物都行）。</summary>
     public ObservableCollection<AncientRelicReplaceSpec> RelicReplacements { get; set; } = new();
 
+    /// <summary>
+    /// V0.3.163（用户要求「先古之民页加个增加遗物的列表和按钮，点按钮弹下拉选稀有度为先古的自定义遗物」）：
+    /// **额外**给他的遗物（存的是生成出来的遗物类名，例 <c>TenshiRelic4</c>）。
+    /// 和 <see cref="RelicReplacements" /> 不是一回事：替换是「把本体那个换掉」，
+    /// 这里是「在他的遗物清单里**多加一个选项**」—— 本体那 3 个照旧，多出来的排在后面。
+    /// </summary>
+    public ObservableCollection<string> ExtraRelicIds { get; set; } = new();
+
     [JsonIgnore]
     public bool HasAnyText => Dialogues.Any(d => d.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Text)));
 
     [JsonIgnore]
     public bool HasAnyRelicReplacement => RelicReplacements.Any(r => !string.IsNullOrWhiteSpace(r.RelicId));
+
+    /// <summary>配了「额外给的遗物」没有（生成端要据此决定写不写补丁）。</summary>
+    [JsonIgnore]
+    public bool HasAnyExtraRelic => ExtraRelicIds.Any(id => !string.IsNullOrWhiteSpace(id));
 }
 
 /// <summary>一段对话（对应 <c>&lt;X&gt;</c> 这个下标；本体一次只挑一段来放）。</summary>

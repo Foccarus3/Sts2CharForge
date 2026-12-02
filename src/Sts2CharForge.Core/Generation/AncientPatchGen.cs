@@ -132,11 +132,12 @@ public static class AncientDialoguePatch
 
     // ==================== 先古之民的遗物选项替换 ====================
 
-    /// <summary>有没有配「替换某位先古之民的某个遗物选项」。</summary>
+    /// <summary>有没有配「替换某位先古之民的某个遗物选项」或「额外给他的遗物」。</summary>
     public static bool HasRelicReplacements(CharacterProfile p) =>
         p.Ancients.Any(a => !string.IsNullOrWhiteSpace(a.AncientId)
                             && EffectCatalog.FindAncient(a.AncientId) is not null
-                            && a.RelicReplacements.Any(r => !string.IsNullOrWhiteSpace(r.RelicId)));
+                            && (a.RelicReplacements.Any(r => !string.IsNullOrWhiteSpace(r.RelicId))
+                                || a.HasAnyExtraRelic));
 
     /// <summary>
     /// 遗物「类名 ↔ 本体本地化表键」的归一化比较：SNECKO_EYE == SneckoEye、BLACK_STAR == BlackStar。
@@ -196,6 +197,23 @@ public static class AncientDialoguePatch
                     : AncientCatalog.VanillaRelicName(from) ?? from;
                 calls.Add($"                ForgeAncientRelicReplace.Replace<{r.RelicId}>(options, __instance, {Lit.Str(from)}, {Math.Max(0, r.Slot)});   // 「{note}」：这次选项里有它才换，没抽到就不动");
             }
+
+            // V0.3.163（用户要求）：额外给的遗物 —— 在他的遗物清单里**多加一个选项**（本体那 3 个照旧）。
+            // 值存的是生成出来的遗物类名（界面下拉只让他选「稀有度 = 先古」的自定义遗物）。
+            var seenExtra = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string rawId in talk.ExtraRelicIds)
+            {
+                string id = (rawId ?? "").Trim();
+                if (id.Length == 0 || !seenExtra.Add(id)) continue;
+                var extra = p.Relics.FirstOrDefault(r => r is not null && Naming.From(p).RelicClassName(r, p.Relics.IndexOf(r)) == id);
+                if (extra is null)
+                {
+                    calls.Add($"                // 额外给的遗物「{id}」在这份存档里找不到（可能改名 / 删掉了），这一项已忽略");
+                    continue;
+                }
+                string note = string.IsNullOrWhiteSpace(extra.Name) ? id : extra.Name;
+                calls.Add($"                ForgeAncientRelicReplace.Append<{id}>(options, __instance);   // 额外给「{note}」（多一个选项，本体那 3 个不动）");
+            }
             if (calls.Count == 0) continue;
 
             patches.Add($$"""
@@ -242,12 +260,17 @@ internal static class ForgeAncientRelicReplace
 
     /// <summary>用本体自己的 RelicOption(RelicModel, string, string) 造一个遗物选项。</summary>
     internal static MegaCrit.Sts2.Core.Events.EventOption MakeOption(
-        MegaCrit.Sts2.Core.Models.AncientEventModel ancient, MegaCrit.Sts2.Core.Models.RelicModel relic)
+        MegaCrit.Sts2.Core.Models.EventModel ancient, MegaCrit.Sts2.Core.Models.RelicModel relic)
     {
+        // V0.3.163：参数类型放宽到 EventModel（建筑师 TheArchitect 是 EventModel、不是 AncientEventModel，
+        // 写死 AncientEventModel 时生成的补丁根本编译不过 —— CS1503）。真不是先古之民就没有 RelicOption，
+        // 这里直接抛，外层 catch 记日志、不动本体选项。
+        if (ancient is not MegaCrit.Sts2.Core.Models.AncientEventModel a)
+            throw new InvalidOperationException(ancient.GetType().Name + " 不是先古之民事件，没有 RelicOption");
         _relicOption ??= HarmonyLib.AccessTools.Method(typeof(MegaCrit.Sts2.Core.Models.AncientEventModel), "RelicOption",
             [typeof(MegaCrit.Sts2.Core.Models.RelicModel), typeof(string), typeof(string)]);
         if (_relicOption is null) throw new InvalidOperationException("找不到本体的 RelicOption 方法");
-        return (MegaCrit.Sts2.Core.Events.EventOption)_relicOption.Invoke(ancient, [relic, "INITIAL", null])!;
+        return (MegaCrit.Sts2.Core.Events.EventOption)_relicOption.Invoke(a, [relic, "INITIAL", null])!;
     }
 
     /// <summary>把某个「原本的遗物」选项换成这个遗物。
@@ -258,7 +281,7 @@ internal static class ForgeAncientRelicReplace
     /// 留空 = 没配（这时如果 slot 也没配，本次跳过）。</param>
     /// <param name="slot">旧版字段：按第几个选项替换（1 起，0 = 没配）。</param>
     internal static void Replace<T>(List<MegaCrit.Sts2.Core.Events.EventOption> options,
-        MegaCrit.Sts2.Core.Models.AncientEventModel ancient, string fromRelicId, int slot = 0) where T : MegaCrit.Sts2.Core.Models.RelicModel
+        MegaCrit.Sts2.Core.Models.EventModel ancient, string fromRelicId, int slot = 0) where T : MegaCrit.Sts2.Core.Models.RelicModel
     {
         if (options.Count == 0) return;
         // V0.3.42（用户报 CanonicalModelException：先古之民只出台词、没有遗物选项）：
@@ -318,6 +341,35 @@ internal static class ForgeAncientRelicReplace
         string after = string.Join(" / ", options.Select(o => o.Relic is null ? "(非遗物选项)" : o.Relic.Id.Entry));
         Log.Info("{{n.ModId}} - " + ancient.Id.Entry + " 的遗物选项：" + before + "  →  " + after
             + "（" + why + "，换成 " + relic.Id.Entry + "）");
+    }
+
+    /// <summary>
+    /// V0.3.163（用户要求「先古之民页加个增加遗物的列表和按钮」）：把这只遗物**追加**成他的一个选项。
+    ///
+    /// 和 <see cref="Replace{T}" /> 的区别：Replace 是「把本体那个换掉」，这里是「本体那 3 个不动，再多给一个」，
+    /// 所以只 append、不顶替。同一次生成里配了两只也不重复追加（先查一遍选项里有没有它）。
+    /// 造选项同样走本体的 <c>RelicOption(...)</c>，选中 / 获得 / 结束事件的行为和本体一致。
+    /// </summary>
+    internal static void Append<T>(List<MegaCrit.Sts2.Core.Events.EventOption> options,
+        MegaCrit.Sts2.Core.Models.EventModel ancient) where T : MegaCrit.Sts2.Core.Models.RelicModel
+    {
+        try
+        {
+            var relic = ModelDb.Relic<T>();
+            if (options.Any(o => o.Relic is not null && o.Relic.Id == relic.Id))
+            {
+                Log.Info("{{n.ModId}} - " + ancient.Id.Entry + " 的遗物选项里本来就有 " + relic.Id.Entry + "，不重复追加");
+                return;
+            }
+            options.Add(MakeOption(ancient, relic));
+            string after = string.Join(" / ", options.Select(o => o.Relic is null ? "(非遗物选项)" : o.Relic.Id.Entry));
+            Log.Info("{{n.ModId}} - " + ancient.Id.Entry + " 的遗物选项额外加上 " + relic.Id.Entry + "（现在：" + after + "）");
+        }
+        catch (Exception e)
+        {
+            // 追加失败绝不能把事件搞崩：本体那 3 个选项原样保留
+            Log.Error("{{n.ModId}} - " + ancient.Id.Entry + " 额外追加遗物选项失败（已忽略）：" + e.Message);
+        }
     }
 
     /// <summary>遗物类名 / 本地化表键的归一化比较（SNECKO_EYE == SneckoEye）。</summary>

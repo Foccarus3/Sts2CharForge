@@ -3639,7 +3639,64 @@ public sealed record TriggerScopeOption(string Id, string Display);
 
 
 
+	/// <summary>
+	/// V0.3.163（用户要求「先古之民页加个增加遗物的列表和按钮，点按钮弹下拉选稀有度为先古的自定义遗物」）：
+	/// 下拉候选 = **你自己做的、稀有度选「先古」的遗物**（先古之民本来就该给先古遗物）。
+	/// 已经加过的也会列出来（界面上会用「（已加）」标一下，点了不会重复加）。
+	/// </summary>
+	public IReadOnlyList<PowerEntry> AncientExtraRelicChoices
+	{
+		get
+		{
+			var list = new List<PowerEntry>();
+			var n = Naming.From(_profile);
+			for (int i = 0; i < _profile.Relics.Count; i++)
+			{
+				var r = _profile.Relics[i];
+				if (r is null || !string.Equals(r.Rarity, "Ancient", StringComparison.Ordinal)) continue;
+				string cls = n.RelicClassName(r, i);
+				string name = string.IsNullOrWhiteSpace(r.Name) ? cls : r.Name;
+				list.Add(new PowerEntry(cls, cls, "Relic", "", $"{name}（{cls}）", cls));
+			}
+			return list;
+		}
+	}
+
+	/// <summary>「额外给他的遗物」列表（存的是遗物类名，这里换成「名字（类名）」给界面显示）。</summary>
+	public IReadOnlyList<PowerEntry> AncientExtraRelics
+	{
+		get
+		{
+			var list = new List<PowerEntry>();
+			if (!(AncientList?.SelectedItem is AncientRow row)) return list;
+			var n = Naming.From(_profile);
+			foreach (string id in row.Talk.ExtraRelicIds)
+			{
+				if (string.IsNullOrWhiteSpace(id)) continue;
+				int idx = IndexOfCustomRelic(id);
+				string name = idx >= 0 && !string.IsNullOrWhiteSpace(_profile.Relics[idx].Name)
+					? _profile.Relics[idx].Name!
+					: (n.RelicClassName(_profile.Relics[idx], idx) is { } cls && cls.Length > 0 ? cls : id);
+				list.Add(new PowerEntry(id, id, "Relic", "", $"{name}（{id}）" + (idx < 0 ? " ⚠ 找不到这只遗物" : ""), id));
+			}
+			return list;
+		}
+	}
+
+	/// <summary>按生成出来的类名找自己的遗物（找不到 = -1）。</summary>
+	private int IndexOfCustomRelic(string className)
+	{
+		var n = Naming.From(_profile);
+		for (int i = 0; i < _profile.Relics.Count; i++)
+		{
+			if (_profile.Relics[i] is null) continue;
+			if (string.Equals(n.RelicClassName(_profile.Relics[i], i), className, StringComparison.Ordinal)) return i;
+		}
+		return -1;
+	}
+
 	public string LastBuildTestReport { get; private set; } = "";
+
 
 	public bool SuppressConfirmations { get; set; }
 
@@ -6157,6 +6214,69 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			: $"「{picked.Display}」已经配过替换了，直接选中了那条记录。");
 	}
 
+	/// <summary>
+	/// V0.3.163（用户要求）：点「增加遗物」→ 弹一个下拉菜单，里面是**稀有度为「先古」的自定义遗物**。
+	/// 点其中一只就加进这位先古之民的额外遗物清单（生成时他的遗物选项里会多这一个）。
+	/// </summary>
+	private void OnAddAncientExtraRelic(object sender, RoutedEventArgs e)
+	{
+		if (!(AncientList.SelectedItem is AncientRow row))
+		{
+			SetStatus("请先在左边选一位先古之民。");
+			return;
+		}
+		var choices = AncientExtraRelicChoices;
+		var menu = new ContextMenu();
+		if (choices.Count == 0)
+		{
+			menu.Items.Add(new MenuItem
+			{
+				Header = "（还没有稀有度为「先古」的自定义遗物：先去「遗物」页做一只，稀有度选「先古」）",
+				IsEnabled = false,
+			});
+		}
+		foreach (PowerEntry choice in choices)
+		{
+			bool already = row.Talk.ExtraRelicIds.Any(x => string.Equals(x, choice.Id, StringComparison.Ordinal));
+			var item = new MenuItem
+			{
+				Header = already ? choice.Display + "（已加）" : choice.Display,
+				IsEnabled = !already,
+				Tag = choice.Id,
+			};
+			PowerEntry captured = choice;
+			item.Click += (_, _) =>
+			{
+				if (row.Talk.ExtraRelicIds.Any(x => string.Equals(x, captured.Id, StringComparison.Ordinal))) return;
+				row.Talk.ExtraRelicIds.Add(captured.Id);
+				RaiseAncientRelicLists();
+				SetStatus($"已给「{row.Talk.AncientId}」额外加上遗物：{captured.Display}（他的遗物选项会多这一个，本体那 3 个不动）");
+			};
+			menu.Items.Add(item);
+		}
+		menu.PlacementTarget = sender as UIElement ?? AncientList;
+		menu.Placement = PlacementMode.Bottom;
+		menu.IsOpen = true;
+	}
+
+	/// <summary>「删掉选中的」：把额外遗物清单里选中的那条删掉。</summary>
+	private void OnRemoveAncientExtraRelic(object sender, RoutedEventArgs e)
+	{
+		if (!(AncientList.SelectedItem is AncientRow row))
+		{
+			SetStatus("请先在左边选一位先古之民。");
+			return;
+		}
+		if (!(AncientExtraRelicList.SelectedItem is PowerEntry picked))
+		{
+			SetStatus("请先在上面「额外给他的遗物」里点一个要删掉的。");
+			return;
+		}
+		row.Talk.ExtraRelicIds.Remove(picked.Id);
+		RaiseAncientRelicLists();
+		SetStatus($"已删掉额外遗物：{picked.Display}");
+	}
+
 	/// <summary>换了先古之民：遗物相关的清单（他原本会给的遗物 / 可选遗物）都要跟着重算。</summary>
 	private void OnAncientSelectionChanged(object sender, SelectionChangedEventArgs e) => RaiseAncientRelicLists();
 
@@ -6166,6 +6286,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Raise("AncientOriginalRelics");
 		Raise("AncientOriginalRelicSummary");
 		Raise("AncientRelicChoices");
+		Raise("AncientExtraRelics");
+		Raise("AncientExtraRelicChoices");
 	}
 
 	private void OnRemoveAncientRelicReplace(object sender, RoutedEventArgs e)
@@ -13611,6 +13733,67 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("已经在选项里时跳过替换", text6.Contains("本来就有"), "有兜底");
 		Check("整个补丁包在 try/catch 里（改选项失败不能把事件搞崩）", text6.Contains("catch (Exception e)") && text6.Contains("__result = options;"), "有兜底");
 		Check("生成的类名带 Forge 前缀（避免和用户自己的类名撞车 —— 实测踩过）", text6.Contains("ForgeAncientRelicReplace") && text6.Contains("ForgeDarvRelicReplacePatch"), "有前缀");
+		// ===== V0.3.163（用户要求「先古之民页加个增加遗物的列表和按钮，点按钮弹下拉选稀有度为先古的自定义遗物」）=====
+		{
+			var ep = ProfileFactory.Sample();
+			ep.Ancients.Clear();
+			var eTalk = new AncientTalkSpec { AncientId = "DARV" };
+			ep.Ancients.Add(eTalk);
+			Check("V0.3.163：（对照）额外遗物没配时不生成补丁、也没有 Append",
+				!AncientPatchGen.HasRelicReplacements(ep) && AncientPatchGen.RelicReplacementSource(ep).Length == 0, "没配就不生成");
+			var eRelic = new RelicSpec { Name = "自检先古遗物", Rarity = "Ancient" };
+			ep.Relics.Add(eRelic);
+			string eCls = Naming.From(ep).RelicClassName(eRelic, ep.Relics.Count - 1);
+			eTalk.ExtraRelicIds.Add(eCls);
+			Check("V0.3.163：只配「额外给的遗物」也算配了（ModGenerator 要知道该写这个文件）", AncientPatchGen.HasRelicReplacements(ep), "算配了");
+			string eSrc = AncientPatchGen.RelicReplacementSource(ep);
+			Check("V0.3.163：生成 Append<遗物类名>(options, __instance) —— 多给一个选项，本体那 3 个不动",
+				eSrc.Contains($"ForgeAncientRelicReplace.Append<{eCls}>(options, __instance);") && eSrc.Contains("internal static void Append<T>("),
+				eSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("Append<"))?.Trim() ?? "(没生成)");
+			Check("V0.3.163：只配额外遗物时不会画蛇添足生成 Replace", !eSrc.Contains("ForgeAncientRelicReplace.Replace<"), "没有 Replace");
+			Check("V0.3.163：追加选项也走本体的 RelicOption（和替换同一条路，行为一致）",
+				eSrc.Contains("options.Add(MakeOption(ancient, relic));"), "Append 用 MakeOption");
+			Check("V0.3.163：补丁参数类型放宽到 EventModel（建筑师是 EventModel，写死 AncientEventModel 会 CS1503 编不过）",
+				eSrc.Contains("MegaCrit.Sts2.Core.Models.EventModel ancient"), "EventModel");
+			// 界面那一侧：按钮 + 列表真的在 XAML 里、列表绑的是新属性。
+			// ⚠ 用**逻辑树**找按钮：这个自检点在窗口还没完全布局时跑，视觉树里只有工具栏那几个按钮
+			//   （实测 CollectButtons(this) 只数到 8 个、全在顶部），逻辑树里才是整份 XAML。
+			bool hasAddBtn = false;
+			void Scan(DependencyObject root)
+			{
+				if (hasAddBtn) return;
+				foreach (object child in LogicalTreeHelper.GetChildren(root))
+				{
+					if (child is Button b && (b.Content as string ?? "").StartsWith("增加遗物", StringComparison.Ordinal)) { hasAddBtn = true; return; }
+					if (child is DependencyObject d) Scan(d);
+				}
+			}
+			Scan(AncientTab);
+			string extraPath = BindingOperations.GetBinding(AncientExtraRelicList, ItemsControl.ItemsSourceProperty)?.Path?.Path ?? "";
+			Check("V0.3.163：先古之民页上真的有「增加遗物」按钮 + 额外遗物列表（列表绑的是 AncientExtraRelics）",
+				hasAddBtn && extraPath == "AncientExtraRelics",
+				$"按钮={(hasAddBtn ? "在" : "没找到")} 绑定={extraPath}");
+			// 下拉那侧：只列「稀有度 = 先古」的自定义遗物
+			var commonRelic = new RelicSpec { Name = "自检常见遗物", Rarity = "Common" };
+			var ancientRelic2 = new RelicSpec { Name = "自检先古遗物二", Rarity = "Ancient" };
+			Profile.Relics.Add(commonRelic);
+			Profile.Relics.Add(ancientRelic2);
+			try
+			{
+				var n2 = Naming.From(Profile);
+				string aId = n2.RelicClassName(ancientRelic2, Profile.Relics.Count - 1);
+				string cId = n2.RelicClassName(commonRelic, Profile.Relics.Count - 2);
+				var choices = AncientExtraRelicChoices;
+				Check("V0.3.163：「增加遗物」下拉只列稀有度为「先古」的自定义遗物（常见的、本体的都不进）",
+					choices.Any((PowerEntry c) => c.Id == aId) && !choices.Any((PowerEntry c) => c.Id == cId)
+					&& !choices.Any((PowerEntry c) => c.Id == "Astrolabe"), $"{choices.Count} 个候选");
+			}
+			finally
+			{
+				Profile.Relics.Remove(commonRelic);
+				Profile.Relics.Remove(ancientRelic2);
+			}
+		}
 		CharacterProfile characterProfile4 = ProfileFactory.Sample();
 		characterProfile4.Ancients.Clear();
 		AncientTalkSpec ancientTalkSpec2 = new AncientTalkSpec
