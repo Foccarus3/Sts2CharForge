@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using Sts2CharForge.Core.Profile;
 
@@ -366,7 +366,12 @@ public static class ProfileFactory
         foreach (var e in CSharpCodeGen.AllEffects(p))
         {
             if (e is null) continue;
-            if (EffectSpec.FormulaSupports(e.Kind)) continue;   // 那 5 种：公式栏是正牌编辑器，一个字都别动
+            // V0.3.170：**纯常数公式一律折**，不只「不支持公式的种类」——
+            // 「生成卡牌 / 抽走就减费」这些也开始支持公式了，但用户在公式框里顺手填的
+            // 「1 / 2+3 / =1」本来就该折回固定数值（否则卡面会按 0 占位、界面还会以为这是运行时公式）。
+            // 只有「那 5 种」例外：它们的固定数值打开存档时会被 MigrateAmountsToFormulas 转成公式，
+            // 这里再折回去就成了来回打架（见 MigrateAmountsToFormulas 的说明）。
+            if (e.Kind is "Damage" or "Block" or "HpLoss" or "Heal" or "ApplyPower") continue;
             if (e.AmountIsXEffective) continue;                 // 「数值 = X」：另一套语义
             if (string.IsNullOrWhiteSpace(e.AmountFormula)) continue;
             if (!ForgeNumbers.TryFormulaConst(p, e.AmountFormula, out decimal value)) continue;

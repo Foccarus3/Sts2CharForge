@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 
 using Sts2CharForge.Core.Effects;
@@ -7305,7 +7305,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static void EmitGenerateCard(CodeWriter w, CharacterProfile p, EffectSpec e, bool useX = false, string? countExpr = null,
         string tempUpSource = "this", string playerExpr = "base.Owner", bool withMarker = true,
         string? creatureExpr = null, bool withComment = true, string playerArg = "base.Owner",
-        string choiceExpr = "choiceContext", string? countInto = null)
+        string choiceExpr = "choiceContext", string? countInto = null,
+        // V0.3.170（用户问「生成卡牌的数量不支持 ThisCardExhaust 公式吗」）：
+        // 写了「数值公式」时，张数在**打出那一刻**现算：调用方把现成的表达式传进来，这里包一层
+        // 「钳到 ≥ 0 并取整」。null = 没写公式（走原来的固定数值 / X / 层数，老文本一个字不变）。
+        string? liveCountExpr = null)
     {
         // V0.3.158（用户报「生成卡牌时填 0 没用，生成几张抽几张」）：
         // 「一次生成行为只触发一次」以前只靠补丁记「这一批的第一张」—— 补丁打在**复数**入口
@@ -7321,10 +7325,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 自定义状态那条链的默认档传的 playerExpr 直接就是 Creature（base.Owner），这时调用方会显式给 creatureExpr。
         creatureExpr ??= playerExpr + ".Creature";
         string n = countExpr ?? (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
+        // V0.3.170：写了数值公式 → 张数现算（钳到 ≥ 0、取整）。公式是纯读表达式，循环里重复求值也安全。
+        if (liveCountExpr is not null)
+            n = $"(int)System.Math.Max(0m, ({liveCountExpr}))";
         // V0.2.286（用户报「猩红创痕：变化效果数值给 0 会卡死」）：张数是**字面 0** 时整条跳过。
         // 本体 CardSelectorPrefs(提示, 0) 的选择界面会一直等一个不可能成立的确认 → 表现为卡死。
         if (IsZeroCount(n)) { w.Line("// 张数 = 0：这条效果什么都不做（选 0 张会让本体的选择框一直等待 → 卡死）"); return; }
-        string nC = CountComment(e, n);   // 注释里写人类可读的张数（升级后带上「升级后 N 张」）
+        // V0.3.170：公式档的张数是运行时算的，注释里写公式原文（别把 `(int)Math.Max(...)` 塞进注释）
+        string nC = liveCountExpr is not null
+            ? "（按公式 " + (string.IsNullOrWhiteSpace(e.AmountFormulaText) ? "?" : e.AmountFormulaText) + "）"
+            : CountComment(e, n);   // 注释里写人类可读的张数（升级后带上「升级后 N 张」）
         string pile = e.SpawnToPile;
         string? tempUp = e.SpawnUpgradedThisTurn ? "__tempUp" : null;
         if (withMarker) w.Line(SpawnMarker(e));
@@ -10440,7 +10450,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             case "GenerateCard":
                 EmitGenerateCard(w, p, e, useX, CountExprAt(e, varMap, useX),
-                    countInto: capture.HasFlag(CardReadings.Generate) ? ThisCardGenerateField : null);
+                    countInto: capture.HasFlag(CardReadings.Generate) ? ThisCardGenerateField : null,
+                    // V0.3.170：写了「数值公式」→ 张数在打出这一刻现算（amt 就是公式表达式）
+                    liveCountExpr: e.UsesAmountFormula ? amt : null);
                 break;
 
             // 本回合这张牌自己费用变 0（用户要求）。用本体的 CardModel.SetToFreeThisTurn()：
@@ -12900,7 +12912,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     // withMarker: false —— 标记行要写在**用它的那张牌**上（回读按那张牌认），写在这里会被当成状态的语句。
                     EmitGenerateCard(w, p, e, useX: false, countExpr: amt, tempUpSource: "null",
                         playerExpr: "base.Owner.Player", withMarker: false, creatureExpr: "base.Owner",
-                        playerArg: "base.Owner.Player");
+                        playerArg: "base.Owner.Player",
+                        // V0.3.170：状态触发链上的「生成卡牌」也支持数值公式（在触发那一刻现算）
+                        liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner.Player", "base.Owner") : null);
                 }
                 else if (e.Kind == "CopyCard")
                 {
@@ -14753,7 +14767,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             case "GenerateCard":
                 if (!hasContext) { Warn(w, e, "（该触发时机没有 choiceContext，生成卡牌无法实现）"); break; }
-                EmitGenerateCard(w, p, e, tempUpSource: "null");
+                EmitGenerateCard(w, p, e, tempUpSource: "null",
+                    // V0.3.170：遗物 / 药水链上的「生成卡牌」也支持数值公式（base.Owner 是 Player）
+                    liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner", "base.Owner.Creature") : null);
                 break;
 
             // 获得药水（需求 ⑨）：本体 TryToProcure 不收 choiceContext，所以没有 choiceContext 的
@@ -16467,7 +16483,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 break;
 
             case "GenerateCard":
-                EmitGenerateCard(w, p, e, tempUpSource: "null");
+                EmitGenerateCard(w, p, e, tempUpSource: "null",
+                    // V0.3.170：遗物 / 药水链上的「生成卡牌」也支持数值公式（base.Owner 是 Player）
+                    liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner", "base.Owner.Creature") : null);
                 break;
 
             // 获得药水（需求 ⑨）：药水的 base.Owner 就是 Player
@@ -16748,6 +16766,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
     }
 }
+
+
+
 
 
 

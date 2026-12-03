@@ -14152,13 +14152,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			list15.Any((TextBox b) => BindingOperations.GetBinding(b, TextBox.TextProperty)?.Path?.Path == "AmountFormula"),
 			string.Join(" / ", list15.Select((TextBox b) => BindingOperations.GetBinding(b, TextBox.TextProperty)?.Path?.Path)));
 		EffectSpec formulaSpec = new EffectSpec { Kind = "Damage", Amount = 6m, AmountFormula = "M*3" };
-		Check("「数值公式」只有那 5 种效果支持（抽牌 / 生成这类收起来，免得填了不生效）",
+		Check("「数值公式」只有那 5 种效果（+ 金币 / 变量写 / 抽到减费 / 生成卡牌）支持；抽牌 / 消耗这类收起来，免得填了不生效",
 			formulaSpec.ShowAmountFormula && EffectSpec.FormulaSupports("Block") && EffectSpec.FormulaSupports("HpLoss")
 			&& EffectSpec.FormulaSupports("Heal") && EffectSpec.FormulaSupports("ApplyPower")
+			&& EffectSpec.FormulaSupports("GenerateCard")   // V0.3.170：生成张数也能现算
 			&& !new EffectSpec { Kind = "Draw" }.ShowAmountFormula
-			&& !new EffectSpec { Kind = "GenerateCard" }.ShowAmountFormula
+			&& !new EffectSpec { Kind = "CopyCard" }.ShowAmountFormula
 			&& !new EffectSpec { Kind = "ExhaustCard" }.ShowAmountFormula,
-			"伤害 / 格挡 / 失去生命 / 回复 / 施加状态");
+			"伤害 / 格挡 / 失去生命 / 回复 / 施加状态；生成卡牌也支持");
 		Check("「数值公式」留空 = 还是用上面那个固定数值（不会被当成写了公式）",
 			!new EffectSpec { Kind = "Damage", AmountFormula = "   " }.UsesAmountFormula
 			&& formulaSpec.UsesAmountFormula,
@@ -14201,6 +14202,40 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				dcPlainSrc.Contains("if (card == this) base.EnergyCost.AddThisCombat(-1);", StringComparison.Ordinal)
 				&& !dcPlainSrc.Contains("__fgCostDown", StringComparison.Ordinal),
 				dcPlainSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddThisCombat"))?.Trim() ?? "(没生成)");
+		}
+		// ===== V0.3.170（用户问「生成卡牌的数量不支持 ThisCardExhaust 公式吗」）=====
+		// 「生成卡牌」的张数也支持数值公式：张数是运行时 count，打出那一刻现算。
+		{
+			var gfp = ProfileFactory.Sample();
+			var gfx = new EffectSpec { Kind = "GenerateCard", Amount = 1m, AmountFormula = "ThisCardExhaust", SpawnCardId = "Shiv", SpawnTo = "Hand", TargetSide = "Self" };
+			Check("V0.3.170：「生成卡牌」支持「数值公式」（张数不是生成期定死的）",
+				EffectSpec.FormulaSupports("GenerateCard") && gfx.UsesAmountFormula, "支持");
+			var gfCard = new CardSpec { Name = "自检生成公式", ClassName = "UiCheckGenFormula", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			gfCard.Effects.Add(gfx);
+			gfp.Cards.Add(gfCard);
+			string gfSrc = CSharpCodeGen.CardSource(gfp, gfCard, gfp.Cards.Count - 1);
+			Check("V0.3.170：生成张数按公式现算（钳到 ≥ 0），不再写死张数",
+				gfSrc.Contains("AddToCombatAndPreview<", StringComparison.Ordinal)
+				&& gfSrc.Contains("(int)System.Math.Max(0m,", StringComparison.Ordinal)
+				&& gfSrc.Contains("ForgeThisCardExhaust", StringComparison.Ordinal),
+				gfSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddToCombatAndPreview"))?.Trim() ?? "(没生成)");
+			var gfPlain = new CardSpec { Name = "自检生成固定", ClassName = "UiCheckGenPlain", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			gfPlain.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 2m, SpawnCardId = "Shiv", SpawnTo = "Hand", TargetSide = "Self" });
+			gfp.Cards.Add(gfPlain);
+			string gfPlainSrc = CSharpCodeGen.CardSource(gfp, gfPlain, gfp.Cards.Count - 1);
+			Check("V0.3.170：（红线）没写公式的「生成卡牌」还是写死张数（2 张）",
+				gfPlainSrc.Contains("AddToCombatAndPreview<", StringComparison.Ordinal)
+				&& gfPlainSrc.Contains(", 2, base.Owner)", StringComparison.Ordinal)
+				&& !gfPlainSrc.Contains("Math.Max(0m,", StringComparison.Ordinal),
+				gfPlainSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddToCombatAndPreview"))?.Trim() ?? "(没生成)");
+			// 「这张牌这一次打出」的读数只能在卡牌上用 —— 遗物上填 ThisCardExhaust 必须还是**错误**
+			var gfr = ProfileFactory.Sample();
+			var gfrRelic = new RelicSpec { Name = "自检遗物生成公式", ClassName = "UiCheckRelicGenFormula", Rarity = "Common", Trigger = "PlayerTurnStart" };
+			gfrRelic.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, AmountFormula = "ThisCardExhaust", SpawnCardId = "Shiv", SpawnTo = "Hand", TargetSide = "Self" });
+			gfr.Relics.Add(gfrRelic);
+			Check("V0.3.170：遗物上的「生成卡牌」用卡牌专属读数 → 校验器仍然报错（不会生成编不过的类）",
+				ProfileValidator.Validate(gfr).Any((ValidationIssue i) => i.IsError && i.Message.Contains("只能用在卡牌上")),
+				"仍然拦住");
 		}
 		Check("「数值公式」的说明文字按效果种类给（非那 5 种说清只认「纯数字 / 折成常数」和光秃秃 X）",
 			formulaSpec.AmountFormulaHint.Contains("留空")

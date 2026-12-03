@@ -672,7 +672,11 @@ public sealed class EffectSpec : SpecBase
         // V0.3.167（用户问「数值公式他不支持这场战斗消耗的卡牌吗」）：
         // 「抽到这张牌时它本场战斗的费用 -N」也能写公式 —— 减多少在**抽到那一刻**现算
         //（生成的是 AfterCardDrawn 里一句 AddThisCombat，本来就是运行时才执行的，没有「生成期就要定死」的限制）。
-        or "CheapenSelfOnDraw";
+        or "CheapenSelfOnDraw"
+        // V0.3.170（用户问「生成卡牌的数量不支持 ThisCardExhaust 公式吗」）：
+        // 「生成卡牌」的张数也能写公式 —— 在**打出那一刻**现算（例：这张牌这次打出消耗了几张就生成几张）。
+        // 张数是运行时 count，本来就不需要「生成期定死」；以前拦住它是历史原因（卡面变量 + 选牌上限）。
+        or "GenerateCard";
 
     /// <summary>
     /// 公式的「显示 / 解析」统一写法：去掉首尾空格、去掉用户习惯写在最前面的那个 <c>=</c>。
@@ -724,7 +728,7 @@ public sealed class EffectSpec : SpecBase
     //（老存档里那一栏填的是数字、没有公式；把框收起来会让人改不了那个数）。
     // 其余种类保持原样：那 5 种打开存档时会把固定值自动折成公式，框照旧收起。
     public bool ShowAmountBox => !(FormulaSupports(Kind) && IsCardChain
-        && (Kind != "CheapenSelfOnDraw" || !string.IsNullOrWhiteSpace(_amountFormula))) && !AmountIsStack;
+        && !(Kind is "CheapenSelfOnDraw" or "GenerateCard" && string.IsNullOrWhiteSpace(_amountFormula))) && !AmountIsStack;
 
 
     private bool _isCardChain;
@@ -7146,3 +7150,4 @@ public sealed class PathsSpec
     /// <summary>安装目录（本体的 mods 目录）。默认留空，启动时自动探测。</summary>
     public string InstallDir { get; set; } = "";
 }
+

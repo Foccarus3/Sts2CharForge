@@ -2297,7 +2297,11 @@ public static class CustomPowerGen
                         withMarker: !plainSpawn,
                         creatureExpr: "base.Owner",
                         withComment: !plainSpawn,
-                        playerArg: "base.Owner.Player");
+                        playerArg: "base.Owner.Player",
+                        // V0.3.170：状态触发链上的「生成卡牌」也支持数值公式（公式里的玩家取 base.Owner.Player）
+                        liveCountExpr: e.UsesAmountFormula
+                            ? CSharpCodeGen.InlineAmountFormula(p, e, "base.Owner.Player", "base.Owner")
+                            : null);
                 }
                 break;
 
