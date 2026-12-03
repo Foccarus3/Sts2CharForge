@@ -19878,6 +19878,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				scpLib.Contains("StarterCopyIds") && scpLib.Contains("SCP_STRIKE_COPY2") && scpLib.Contains("SCP_STRIKE_COPY3")
 				&& scpLib.Contains("ShouldShowInCardLibrary") && scpLib.Contains("ProgressState.DiscoveredCards"),
 				"副本 ID 兜底");
+			// V0.3.166（用户报「基础打防又变成多张了」）：除了生成期清单，再按类名规则兜一层
+			//（…Copy<数字>），清单和实际 DLL 对不上时也能隐藏；并且隐藏时打一条日志便于确认补丁生效。
+			Check("V0.3.166：副本隐藏按「清单 + 类名规则」两条判据（工程是旧版本生成 / 清单对不上时也能隐藏）",
+				scpLib.Contains("IsStarterCopyId") && scpLib.Contains("ShouldHide") && scpLib.Contains("LastIndexOf(\"COPY\"")
+				&& scpLib.Contains("StarterCopyIds.Contains(entry) || IsStarterCopyId(entry)")
+				&& scpLib.Contains("已隐藏初始卡副本"), "规则兜底");
+			Check("V0.3.166：（红线）没有初始份数副本的存档 → 补丁里一个字都不多",
+				!CardLibraryGen.Source(ProfileFactory.Sample()).Contains("StarterCopyIds"), "没副本就不生成");
 			string scpDeck = CSharpCodeGen.CharacterSource(scpExpanded);
 			Check("V0.3.83：StartingDeck 用上原卡 + 两个副本类（不再重复同一个 ModelDb.Card<T>()）",
 				scpDeck.Contains("ModelDb.Card<ScpStrike>()")
