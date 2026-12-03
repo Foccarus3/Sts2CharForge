@@ -14139,6 +14139,45 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			!new EffectSpec { Kind = "Damage", AmountFormula = "   " }.UsesAmountFormula
 			&& formulaSpec.UsesAmountFormula,
 			"空白不算写了公式");
+		// ===== V0.3.167（用户问「数值公式他不支持这场战斗消耗的卡牌吗」）=====
+		// 「抽到这张牌时它本场战斗的费用 -N」也支持公式（抽到那一刻现算），
+		// 例：ExhaustedThisCombat = 本场战斗已消耗的张数。
+		{
+			var dcFx = new EffectSpec { Kind = "CheapenSelfOnDraw", Amount = 0m, AmountFormula = "ExhaustedThisCombat" };
+			Check("V0.3.167：「抽到就减费」支持「数值公式」（数值 0 + 公式不算空效果）",
+				EffectSpec.FormulaSupports("CheapenSelfOnDraw") && dcFx.UsesAmountFormula && !CSharpCodeGen.IsInertZero(dcFx),
+				$"supports={EffectSpec.FormulaSupports("CheapenSelfOnDraw")} uses={dcFx.UsesAmountFormula} inert={CSharpCodeGen.IsInertZero(dcFx)}");
+			Check("V0.3.167：公式留空时「数值」固定框还在（老存档里填的数字还能改）；写了公式才收起",
+				new EffectSpec { Kind = "CheapenSelfOnDraw", Amount = 2m, IsCardChain = true }.ShowAmountBox
+				&& !new EffectSpec { Kind = "CheapenSelfOnDraw", Amount = 0m, AmountFormula = "ExhaustedThisCombat", IsCardChain = true }.ShowAmountBox,
+				"留空显示 / 有公式收起");
+			var dcProf = ProfileFactory.Sample();
+			var dcCard = new CardSpec { Name = "自检抽到减费公式", ClassName = "UiCheckDrawCostFormula", CardType = "Attack", Rarity = "Common", Cost = 2, InCardPool = true };
+			dcCard.Effects.Add(dcFx);
+			dcCard.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 12m, TargetSide = "Enemy" });
+			dcProf.Cards.Add(dcCard);
+			string dcSrc = CSharpCodeGen.CardSource(dcProf, dcCard, dcProf.Cards.Count - 1);
+			Check("V0.3.167：生成的 AfterCardDrawn 里按公式现算再 AddThisCombat（不是写死的数字）",
+				dcSrc.Contains("decimal __fgCostDown =", StringComparison.Ordinal)
+				&& dcSrc.Contains("if (__fgCostDown > 0m) base.EnergyCost.AddThisCombat(-(int)__fgCostDown);", StringComparison.Ordinal)
+				&& dcSrc.Contains("CardExhaustedEntry", StringComparison.Ordinal),
+				dcSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgCostDown ="))?.Trim() ?? "(没生成)");
+			Check("V0.3.167：标记行带上公式原文（URL 编码）—— 从工程恢复时不会退回成固定 0",
+				dcSrc.Contains("CET:Formula=" + Uri.EscapeDataString("ExhaustedThisCombat"), StringComparison.Ordinal),
+				dcSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CET:Formula="))?.Trim() ?? "(没带)");
+			Check("V0.3.167：卡面描述印公式原文，不再印死数字 1",
+				LocalizationGen.CardsJson(dcProf).Contains("抽到时：这张牌本场战斗的费用 -（ExhaustedThisCombat）", StringComparison.Ordinal),
+				LocalizationGen.CardsJson(dcProf).Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("UI_CHECK_DRAW_COST_FORMULA.description"))?.Trim() ?? "(没描述)");
+			// 红线：没写公式时还是原来那一句
+			var dcPlain = new CardSpec { Name = "自检抽到减费固定", ClassName = "UiCheckDrawCostPlain", CardType = "Attack", Rarity = "Common", Cost = 2, InCardPool = true };
+			dcPlain.Effects.Add(new EffectSpec { Kind = "CheapenSelfOnDraw", Amount = 1m });
+			dcProf.Cards.Add(dcPlain);
+			string dcPlainSrc = CSharpCodeGen.CardSource(dcProf, dcPlain, dcProf.Cards.Count - 1);
+			Check("V0.3.167：（红线）没写公式的「抽到就减费」还是原来那一句（写死 -1）",
+				dcPlainSrc.Contains("if (card == this) base.EnergyCost.AddThisCombat(-1);", StringComparison.Ordinal)
+				&& !dcPlainSrc.Contains("__fgCostDown", StringComparison.Ordinal),
+				dcPlainSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddThisCombat"))?.Trim() ?? "(没生成)");
+		}
 		Check("「数值公式」的说明文字按效果种类给（非那 5 种说清只认「纯数字 / 折成常数」和光秃秃 X）",
 			formulaSpec.AmountFormulaHint.Contains("留空")
 			&& new EffectSpec { Kind = "Draw" }.AmountFormulaHint.Contains("只认两种写法")

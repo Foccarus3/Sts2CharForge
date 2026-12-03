@@ -668,7 +668,11 @@ public sealed class EffectSpec : SpecBase
         Sts2CharForge.Core.Plugins.PluginRegistry.EffectOf(kind) is not null
         || kind is "Damage" or "Block" or "HpLoss" or "Heal" or "ApplyPower"
         or "Gold"   // V0.2.281（用户问「金币怎么不能填公式」）：获得金币也支持「数值公式」
-        or "VarWrite";   // V0.3.16：变量写操作的值就是公式（+ - = 的右边）
+        or "VarWrite"   // V0.3.16：变量写操作的值就是公式（+ - = 的右边）
+        // V0.3.167（用户问「数值公式他不支持这场战斗消耗的卡牌吗」）：
+        // 「抽到这张牌时它本场战斗的费用 -N」也能写公式 —— 减多少在**抽到那一刻**现算
+        //（生成的是 AfterCardDrawn 里一句 AddThisCombat，本来就是运行时才执行的，没有「生成期就要定死」的限制）。
+        or "CheapenSelfOnDraw";
 
     /// <summary>
     /// 公式的「显示 / 解析」统一写法：去掉首尾空格、去掉用户习惯写在最前面的那个 <c>=</c>。
@@ -716,7 +720,12 @@ public sealed class EffectSpec : SpecBase
     /// 老存档里卡牌上那 5 种的固定数值会在**打开存档时自动转成公式**（见 <c>ProfileFactory.Load</c>）。
     /// </summary>
     [JsonIgnore]
-    public bool ShowAmountBox => !(FormulaSupports(Kind) && IsCardChain) && !AmountIsStack;
+    // V0.3.167：「抽到就减费」这类**新**支持公式的种类，公式留空时要保留固定数值框
+    //（老存档里那一栏填的是数字、没有公式；把框收起来会让人改不了那个数）。
+    // 其余种类保持原样：那 5 种打开存档时会把固定值自动折成公式，框照旧收起。
+    public bool ShowAmountBox => !(FormulaSupports(Kind) && IsCardChain
+        && (Kind != "CheapenSelfOnDraw" || !string.IsNullOrWhiteSpace(_amountFormula))) && !AmountIsStack;
+
 
     private bool _isCardChain;
 

@@ -1439,6 +1439,9 @@ public static class ProjectRecovery
                         PlaceTo = Match(line, @"CET:PlaceTo=(\w+)") ?? "Hand",
                     };
                     if (sc.Kind == "Outbreak") sc.TargetSide = "AllEnemies";
+                    // V0.3.167：「抽到就减费」的运行时公式（标记行上 URL 编码过，见 SelfContainedMarker）
+                    if (sc.Kind == "CheapenSelfOnDraw" && Match(line, @"CET:Formula=(\S+)") is { } drawCostFormula)
+                        sc.AmountFormula = Uri.UnescapeDataString(drawCostFormula);
                     if (sc.Kind == "TimesUp") sc.TargetSide = "Enemy";
                     // 标记行里顺手带上的「哪一个状态 / 打谁」（「翻倍状态层数」要用）
                     string? scPower = Match(line, @"CET:Power=""?(\w+)");   // Lit.Str 会带引号

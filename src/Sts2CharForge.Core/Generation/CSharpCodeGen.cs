@@ -7046,9 +7046,26 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string comment = EffectGuardComment(e);
             if (comment.Length > 0) w.Line("// " + comment);
             w.Line(SelfContainedMarker(e));
+            // V0.3.167（用户问「数值公式他不支持这场战斗消耗的卡牌吗」）：减多少允许写**运行时公式**，
+            // 在「抽到这一刻」现算（例：ExhaustedThisCombat = 本场战斗已消耗的张数）。
+            // 公式走和遗物 / 状态同一条内联展开（<see cref="InlineAmountFormula"/>）——
+            // 卡牌类里 this.Owner 就是玩家、this.Owner.Creature 是自己。
+            string? live = e.UsesAmountFormula
+                ? InlineAmountFormula(p, e, "this.Owner", "this.Owner?.Creature", null)
+                : null;
+            string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true);
+            if (live is not null)
+            {
+                w.Open(guard is null ? "if (card == this)" : guard);
+                if (guard is not null) w.Open("if (card == this)");
+                w.Line($"decimal __fgCostDown = {live};");
+                w.Line("if (__fgCostDown > 0m) base.EnergyCost.AddThisCombat(-(int)__fgCostDown);   // 每抽到一次叠一次（本场战斗内一直有效）");
+                if (guard is not null) w.Close();
+                w.Close();
+                continue;
+            }
             int n = Math.Max(1, (int)Math.Round(e.Amount, MidpointRounding.AwayFromZero));
             string body = $"if (card == this) base.EnergyCost.AddThisCombat(-{n});";
-            string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true);
             if (guard is not null)
             {
                 w.Open(guard);
@@ -8456,6 +8473,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
         //（老存档的生成文本不能变，用户要求）；回读时缺项就按默认值补（见 ProjectRecovery）。
         + (e.Kind == "ScrapeDraw" && !EffectCatalog.IsDefaultScrape(e.ScrapeCond, e.ScrapeOp)
             ? $" CET:ScrapeCond={(e.ScrapeCond ?? "").Trim()} CET:ScrapeOp={(e.ScrapeOp ?? "").Trim()}"
+            : "")
+        // V0.3.167：「抽到就减费」写了运行时公式时，把公式原文也带上（URL 编码，公式里可以有空格 / 运算符）
+        // —— 回读时要靠它还原，否则从工程恢复会退回成固定 0（= 这条效果直接消失）。
+        + (e.Kind == "CheapenSelfOnDraw" && e.UsesAmountFormula
+            ? " CET:Formula=" + System.Uri.EscapeDataString(e.AmountFormulaText)
             : "");
 
     /// <summary>
@@ -9467,7 +9489,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // V0.3.156（用户问「自定义状态里没有重放卡牌吗」）：重放卡牌「取几张 = 全部」那一档根本不用张数，
         // 数值 0 照样要生成（以前这里把它当「0 = 没力度」整条丢掉，用户填 0 + 全部就什么都不发生）。
         && !(e.Kind == "ReplayCard" && e.Amount == 0m && e.CountIsAll)
-        && ((IsToggleKind(e) && e.Amount == 0m)
+        && ((IsToggleKind(e) && e.Amount == 0m && !e.UsesAmountFormula)
             // 「纯开关型」的效果（放回手牌 / 抽到就减费自己）：值 0 = 关，而且升级增量对它没有任何意义
             //（它们没有可升级的数值，校验器会提醒）—— 所以这里不看 UpgradeAmount，一律当「不生效」。
             || (e.Amount == 0m && e.UpgradeAmount == 0m && AmountIsStrength(e)));

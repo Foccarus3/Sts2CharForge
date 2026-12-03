@@ -1733,7 +1733,11 @@ public static class LocalizationGen
             // 将此牌放回手牌（值 = 1 时才生效；值 0 的那条会被 IsInertZero 整条丢掉，卡面上一个字都不写）
             "ReturnSelfToHand" => "打出后，将此牌放回手牌。",
             // 抽到这张牌时它自己本场战斗的费用 -N（值 0 = 不生效，由 IsInertZero 丢掉）
-            "CheapenSelfOnDraw" => $"抽到时：这张牌本场战斗的费用 -{Math.Max(1, (int)Math.Round(e.Amount, MidpointRounding.AwayFromZero))}。",            "ExtraTurn" => "本回合结束后，额外获得一个回合。",
+            // V0.3.167：数值写成公式时不能印死数字（N 是抽到那一刻现算的），改成印公式原文。
+            "CheapenSelfOnDraw" => e.UsesAmountFormula
+                ? $"抽到时：这张牌本场战斗的费用 -（{(string.IsNullOrWhiteSpace(e.AmountFormulaText) ? "公式" : e.AmountFormulaText)}）。"
+                : $"抽到时：这张牌本场战斗的费用 -{Math.Max(1, (int)Math.Round(e.Amount, MidpointRounding.AwayFromZero))}。",
+            "ExtraTurn" => "本回合结束后，额外获得一个回合。",
             // 生成卡牌：三种取卡方式（指定卡 / 按范围随机 N 张 / 多选1）分别有各自的说法。
             // 多选1 的「数值」是**候选张数**，生成出来永远只有 1 张，所以这里不能写「生成 3 张」。
             "GenerateCard" => e.IsSpawnRandom && e.SpawnChosen
