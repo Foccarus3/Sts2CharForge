@@ -13783,20 +13783,30 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string cls = n.RelicClassName(r, index);
         // V0.2.316：插件触发时机（别名）在这里换成宿主钩子的**副本**，额外守卫单独记下来
         // （不改进档里的原对象 —— 那份 id 是插件的身份，改了就存不回去了）。
+        // V0.3.169（用户报「遗物好像不认插件的触发时机」+ 插件 readme 里那句「遗物会被生成成
+        // BeforeCombatStart 并报 cardPlay 不存在」）：**有 signature 的插件时机不能换成宿主 id** ——
+        // 换了之后 RelicTriggerSignature 认不出插件签名，只能退回 BeforeCombatStart，
+        // 而插件守卫里的 cardPlay 在那个钩子里根本不存在（CS0103）。现在这类保留插件 id。
         var plugGuards = new Dictionary<RelicTriggerSpec, string?>();
+        var plugHasContext = new Dictionary<RelicTriggerSpec, bool>();
         var triggers = new List<RelicTriggerSpec>();
         foreach (var rawTrig in r.Triggers.Where(t => t is not null))
         {
             if (Plugins.PluginRegistry.TriggerOf(rawTrig.Kind) is { } plugTr)
             {
+                bool hasSignature = !string.IsNullOrWhiteSpace(plugTr.Signature);
                 var copy = new RelicTriggerSpec
                 {
-                    Kind = plugTr.Hook.Trim(), PowerId = rawTrig.PowerId, PowerDirection = rawTrig.PowerDirection,
+                    Kind = hasSignature ? plugTr.Id.Trim() : plugTr.Hook.Trim(),
+                    PowerId = rawTrig.PowerId, PowerDirection = rawTrig.PowerDirection,
                     Amount = rawTrig.Amount, Scope = rawTrig.Scope, CardFilter = rawTrig.CardFilter,
                     RequireAllTriggers = rawTrig.RequireAllTriggers, OwnerRelic = rawTrig.OwnerRelic,
                 };
                 foreach (var fx in rawTrig.Effects) copy.Effects.Add(fx);
                 plugGuards[copy] = string.IsNullOrWhiteSpace(plugTr.Guard) ? null : plugTr.Guard.Trim();
+                plugHasContext[copy] = hasSignature
+                    ? plugTr.Signature!.Contains("PlayerChoiceContext", StringComparison.Ordinal)
+                    : HasContext(plugTr.Hook.Trim());
                 triggers.Add(copy);
             }
             else triggers.Add(rawTrig);
@@ -13815,15 +13825,36 @@ public static class ExtraResourceEnergyCounterDiagPatch
         var plans = new List<RelicTriggerPlan>();
         foreach (var t in triggers)
         {
+            // V0.3.169：插件触发时机（带 signature 的）走自己的钩子 —— 显示 / 上下文 / 守卫都取自插件，
+            // 不再套用内置时机那套 prelude（那套会按内置 id 写守卫，插件 id 一个都不匹配）。
+            var plug = Plugins.PluginRegistry.TriggerOf(t.Kind);
+            bool pluginTrigger = plug is not null && !string.IsNullOrWhiteSpace(plug.Signature);
             var plan = new RelicTriggerPlan
             {
                 Relic = r,
                 Trigger = t,
                 Id = t.Kind,
-                Display = EffectCatalog.RelicTriggers.FirstOrDefault(x => x.Id == t.Kind)?.Display ?? t.Kind,
-                RoomVar = t.Kind is "CombatVictory" or "CombatEnd" ? "room" : null,
-                HasContext = HasContext(t.Kind),
+                Display = pluginTrigger
+                    ? (string.IsNullOrWhiteSpace(plug!.Display) ? t.Kind : plug.Display.Trim())
+                    : EffectCatalog.RelicTriggers.FirstOrDefault(x => x.Id == t.Kind)?.Display ?? t.Kind,
+                RoomVar = !pluginTrigger && t.Kind is "CombatVictory" or "CombatEnd" ? "room" : null,
+                HasContext = pluginTrigger
+                    ? (plugHasContext.TryGetValue(t, out bool ctx) && ctx)
+                    : HasContext(t.Kind),
             };
+            if (pluginTrigger)
+            {
+                // 守卫照插件原样交给「合并条件」那一步（会被 NegateRelicGuard 取反成 if (条件)），
+                // 不能直接 return —— 同一个方法里还有别的触发时机。
+                if (plugGuards.TryGetValue(t, out string? plugGuard) && !string.IsNullOrWhiteSpace(plugGuard))
+                    plan.Guards.Add(plugGuard!);
+                plan.Comments.Add($"// 插件触发时机：{plan.Display}（钩子 {RelicTriggerSignature(t.Kind)}）");
+                plan.Comments.Add("// CET:PluginTrigger=" + t.Kind);
+                plan.NeedsCtx = false;   // 有没有 choiceContext 由插件签名决定，生成端不另造
+                plan.SharedEffects = true;
+                plans.Add(plan);
+                continue;
+            }
             var prelude = RelicTriggerPreludeLines(t.Kind, t.PowerId, t.Amount, t.Scope, t.CardFilter, p);
             // 哨兵前 = 注释 / 声明 / 守卫；哨兵后 = 「触发时机上的数值」那几行（见 RelicTriggerPreludeLines）
             int amountStart = prelude.IndexOf(RelicAmountSentinel);
@@ -14067,7 +14098,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
                         // 用「打出一张牌时」+ 多时机时，施加增益/减益那一半效果一次都不会发生。
                         // V0.2.312：同上 —— 「突破格挡时」的「指定敌人」用钩子里的 target
                         // V0.2.316：挂的是插件触发时机（别名）时，先把额外守卫交出去
-                        _pendingPluginGuard = plugGuards.TryGetValue(plan.Trigger, out string? plugGuardMulti) ? plugGuardMulti : null;
+                        // V0.3.169：**带 signature 的插件时机**已经在上面的 plan.Guards 里落过一句
+                        //（会被合并成 `if (条件)`），这里不能再交给效果块 —— 否则方法体里多一句
+                        // `if (!(…)) return;`（虽然在外层 if 里不会真的返回，但读起来像两套判断）。
+                        _pendingPluginGuard = Plugins.PluginRegistry.TriggerOf(plan.Trigger.Kind) is { Signature.Length: > 0 }
+                            ? null
+                            : (plugGuards.TryGetValue(plan.Trigger, out string? plugGuardMulti) ? plugGuardMulti : null);
                         // （上面那句做的事：这条时机要是插件时机，就把它的额外守卫交给效果块去落一行）
                         WithHookFoe(plan.Trigger.Kind == "BlockBroken" ? "target" : null,
                             () => EmitRelicEffectBlock(w, p, plan.Trigger, allEffects, plan.HasContext || plan.NeedsCtx,

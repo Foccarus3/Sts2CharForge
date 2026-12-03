@@ -49157,7 +49157,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				  "apiVersion": "1",
 				  "triggers": [
 				    { "id": "UiCheckPlugTrg", "display": "自检插件时机", "hook": "EnemyDamaged",
-				      "guard": "if (target is null || target.IsPlayer) return;   // 自检守卫" }
+				      "guard": "if (target is null || target.IsPlayer) return;   // 自检守卫" },
+				    { "id": "UiCheckPlugSig", "display": "自检插件签名时机", "hook": "AfterCardPlayed",
+				      "signature": "async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)",
+				      "hasChoiceContext": true,
+				      "guard": "if (cardPlay.Card is null) return;   // 自检签名守卫" }
 				  ],
 				  "conditions": [
 				    { "id": "UiCheckPlugCond", "display": "自检插件条件", "expr": "{self}.Block > 0" }
@@ -49196,6 +49200,41 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string pgRelicSrc = CSharpCodeGen.RelicSource(pgProf, pgRelic, pgProf.Relics.Count - 1);
 				Check("V0.2.316：遗物用插件时机 → 也是宿主钩子 + 插件守卫",
 					pgRelicSrc.Contains("AfterDamageReceived(") && pgRelicSrc.Contains("// 自检守卫"), "生成对了");
+
+				// ===== V0.3.169（用户报「遗物好像不认插件的触发时机」）=====
+				// 插件给了完整签名（signature）时，遗物**必须**用那个签名；
+				// 尤其是「多触发时机」那条路 —— 以前会把插件 id 换成宿主钩子 id，
+				// RelicTriggerSignature 认不出插件签名 → 退回 BeforeCombatStart，
+				// 守卫里的 cardPlay 在那个钩子里不存在（CS0103，插件 readme 里那句）。
+				{
+					var sgProf = ProfileFactory.Sample();
+					// ① 单条插件签名时机
+					var sgRelic = new RelicSpec { Name = "自检签名时机遗物", ClassName = "UiCheckPlugSigRelic" };
+					sgRelic.Triggers.Add(new RelicTriggerSpec { Kind = "UiCheckPlugSig" });
+					sgRelic.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m, TargetSide = "Self" });
+					sgProf.Relics.Add(sgRelic);
+					string sgSrc = CSharpCodeGen.RelicSource(sgProf, sgRelic, sgProf.Relics.Count - 1);
+					Check("V0.3.169：单条时机的遗物用插件签名 → 生成插件给的 AfterCardPlayed override（不是 BeforeCombatStart）",
+						sgSrc.Contains("public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)", StringComparison.Ordinal)
+						&& !sgSrc.Contains("BeforeCombatStart()", StringComparison.Ordinal),
+						sgSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains(" override "))?.Trim() ?? "(没生成)");
+					// ② 多触发时机：插件签名时机 + 内置「每回合开始时」
+					var sgMulti = new RelicSpec { Name = "自检签名时机多条", ClassName = "UiCheckPlugSigMulti" };
+					sgMulti.Triggers.Add(new RelicTriggerSpec { Kind = "UiCheckPlugSig" });
+					sgMulti.Triggers.Add(new RelicTriggerSpec { Kind = "PlayerTurnStart" });
+					sgMulti.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					sgProf.Relics.Add(sgMulti);
+					string sgMultiSrc = CSharpCodeGen.RelicSource(sgProf, sgMulti, sgProf.Relics.Count - 1);
+					Check("V0.3.169：多时机里的插件签名时机也用插件签名（以前会退回 BeforeCombatStart → CS0103 cardPlay）",
+						sgMultiSrc.Contains("public override async Task AfterCardPlayed(PlayerChoiceContext choiceContext, CardPlay cardPlay)", StringComparison.Ordinal)
+						&& !sgMultiSrc.Contains("BeforeCombatStart()", StringComparison.Ordinal)
+						&& sgMultiSrc.Contains("AfterPlayerTurnStart(", StringComparison.Ordinal),
+						sgMultiSrc.Replace("\r\n", "\n").Split('\n').Where((string l) => l.Contains(" override ")).Select((string l) => l.Trim()).Aggregate("", (string a, string b) => a + " / " + b));
+					Check("V0.3.169：多时机里的插件守卫变成「合并条件」而不是直接 return（否则会把别的时机一起跳过）",
+						sgMultiSrc.Contains("CET:PluginTrigger=UiCheckPlugSig", StringComparison.Ordinal)
+						&& sgMultiSrc.Contains("if (cardPlay.Card is not null)", StringComparison.Ordinal),
+						sgMultiSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("cardPlay.Card"))?.Trim() ?? "(没找到守卫)");
+				}
 
 				var pcCard = new CardSpec { Name = "自检插件条件卡", ClassName = "UiCheckPlugCondCard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
 				pcCard.Effects.Add(new EffectSpec
