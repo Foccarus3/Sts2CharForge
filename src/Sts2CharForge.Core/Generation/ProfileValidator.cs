@@ -3638,9 +3638,18 @@ public static class ProfileValidator
             // 「范围」就是「哪一类牌」——没选的话生成的判据是空名单，一类牌都不会减
             if (e.Kind == "CostDown")
             {
-                if (!e.HasCardScope || string.IsNullOrWhiteSpace(e.SpawnFilter))
-                    issues.Add(new("警告", $"{owner} 的「减少卡牌费用」**没选范围** —— 上面那一行「范围界定」就是「哪一类牌」，"
-                        + "留空 = 一张牌都不会减（这条效果等于没写）。"));
+                // V0.3.171（用户报「勾了只针对某张卡，结果所有牌都减费」）：
+                // 「只对这张卡」现在是**生效**的（优先于范围界定），所以它算一条合法范围。
+                if (e.HasScopeCardId)
+                {
+                    if (e.HasCardScope && !string.IsNullOrWhiteSpace(e.SpawnFilter))
+                        issues.Add(new("提示", $"{owner} 的「减少卡牌费用」同时勾了「只对这张卡」（{e.ScopeCardId}）和「范围界定」"
+                            + $"（{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}）—— 生成时以「只对这张卡」为准，范围界定会被忽略。"));
+                }
+                else if (!e.HasCardScope || string.IsNullOrWhiteSpace(e.SpawnFilter))
+                    // 运行时「范围 / 名单都空 = 所有牌」—— 和「一张都不减」正好相反，说清楚（以前那句温馨提示是错的）
+                    issues.Add(new("提示", $"{owner} 的「减少卡牌费用」没选范围也没勾「只对这张卡」→ 等于**所有牌**都减费"
+                        + "（腐化那样）。只想减某一类牌请选「范围界定」，只减某一张请勾「只对这张卡」。"));
                 else if (EffectCatalog.IsCardGroupFilter(e.SpawnFilter)
                     && EffectCatalog.CardGroupCards(p, e.SpawnFilter).Count == 0)
                     issues.Add(new("警告", $"{owner} 的「减少卡牌费用」选了一个**空组**（组里一张牌都没有）—— "

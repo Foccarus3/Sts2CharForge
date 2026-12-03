@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 
 
 using Sts2CharForge.Core.Effects;
@@ -12285,8 +12285,40 @@ public static class ExtraResourceEnergyCounterDiagPatch
             "Quest" => "Quest",
             _ => "",
         };
+        // V0.3.171（用户报「勾了只针对某张卡，结果所有牌都减费」）：
+        // 「只对这张卡（指定）」以前**完全没读** —— 生成的是「范围界定」那一档（组 / 类别），
+        // 于是组里的每张牌都减费。现在只对这张卡优先：Id 名单只放这一张（含它的初始副本），
+        // 并按「指定卡」那一档生成的卡类名解析（本体卡写全名）。
+        string onlyCard = (e.ScopeCardId ?? "").Trim();
         var ids = new List<string>();
-        if (scopeKind.Length == 0 && scope.Length > 0)
+        if (onlyCard.Length > 0)
+        {
+            scopeKind = "";
+            string bare = onlyCard;
+            int dot = bare.LastIndexOf('.');
+            if (dot >= 0) bare = bare[(dot + 1)..];
+            var names = new List<string> { onlyCard };
+            if (p is not null)
+            {
+                var baseCard = p.Cards.FirstOrDefault(c => c is not null && string.IsNullOrWhiteSpace(c.StarterCopyOf)
+                    && (string.Equals(n.CardClassName(p, c), bare, StringComparison.Ordinal)
+                        || string.Equals((c.ClassName ?? "").Trim(), bare, StringComparison.OrdinalIgnoreCase)));
+                if (baseCard is not null)
+                {
+                    string baseName = n.CardClassName(p, baseCard);
+                    foreach (var c in p.Cards)
+                    {
+                        if (c is null || string.IsNullOrWhiteSpace(c.StarterCopyOf)) continue;
+                        if (!string.Equals(c.StarterCopyOf, baseName, StringComparison.Ordinal)) continue;
+                        string cn = n.CardClassName(p, c);
+                        if (!names.Contains(cn, StringComparer.Ordinal)) names.Add(cn);
+                    }
+                }
+            }
+            foreach (string cls in names.Distinct(StringComparer.Ordinal))
+                ids.Add($"ModelDb.Card<{CardTypeExpr(p, cls)}>().Id");
+        }
+        else if (scopeKind.Length == 0 && scope.Length > 0)
         {
             var cards = EffectCatalog.IsCardGroupFilter(scope)
                 ? EffectCatalog.CardGroupCards(p, scope)
@@ -12300,6 +12332,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 对应的计算变量，取出来是 KeyNotFound / 永远是 0）。
         string reduceExpr = e.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "m";
         w.Line(SelfContainedMarker(e));
+        if (onlyCard.Length > 0)
+            w.Line($"// 只对这张卡：{onlyCard}（勾了「只对这张卡」时「范围界定」不生效）");
         w.Line($"await PowerCmd.Apply({choiceExpr}, {n.CostDownPowerClass}.Create({reduceExpr}, {Lit.Str(scopeKind)}, {idsLit}, {(e.CostDownThisTurn ? "true" : "false")}), "
             + $"{playerExpr}.Creature, 1m, {playerExpr}.Creature, {sourceExpr});   // 减少卡牌费用（{(e.CostDownThisTurn ? "只持续本回合" : "本场战斗有效")}）");
     }

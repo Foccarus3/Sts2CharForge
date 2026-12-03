@@ -28091,10 +28091,33 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.59：范围选「不限」→ Matches 空范围返回 true（减所有牌，不再是一张不减）",
 					cdPower.Contains("if (ScopeKind.Length == 0 && Ids.Length == 0) return true;"), "不限 = 所有牌");
 
-				// 没选范围 → 校验器警告（不然用户以为整条效果生效了却什么都没减）
+				// 没选范围 → 校验器提示（运行时「范围 / 名单都空 = 所有牌」）
 				cdFx.SpawnFilter = "";
-				Check("V0.2.249：「减少卡牌费用」没选范围 → 校验器警告「一张牌都不会减」",
-					ProfileValidator.Validate(cdProf).Any((ValidationIssue i) => i.Message.Contains("减少卡牌费用") && i.Message.Contains("没选范围")), "警告了");
+				Check("V0.2.249：「减少卡牌费用」没选范围 → 校验器提示「没选范围」，并说清等于所有牌都减费",
+					ProfileValidator.Validate(cdProf).Any((ValidationIssue i) => i.Message.Contains("减少卡牌费用") && i.Message.Contains("没选范围")),
+					"提示了");
+
+				// ===== V0.3.171（用户报「勾了只针对某张卡，结果所有牌都减了」）=====
+				// 「只对这张卡（指定）」以前**完全没读** —— 生成的是「范围界定」那一档（组 / 类别），
+				// 于是组里的每张牌都减费。现在只对这张卡优先：Id 名单只放这一张。
+				{
+					var ocFx = new EffectSpec { Kind = "CostDown", Amount = 2m, SpawnFilter = "Skill", ScopeCardId = "UiCheckCdA" };
+					cdCard.Effects.Clear();
+					cdCard.Effects.Add(ocFx);
+					string ocSrc = CSharpCodeGen.CardSource(cdProf, cdCard, 0);
+					Check("V0.3.171：勾了「只对这张卡」→ Id 名单只放这一张（范围界定不生效）",
+						ocSrc.Contains("ForgeCostDownPower.Create(2m, \"\", new ModelId[] { ModelDb.Card<UiCheckCdA>().Id }", StringComparison.Ordinal)
+						&& ocSrc.Contains("只对这张卡", StringComparison.Ordinal), ocSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CostDownPower.Create"))?.Trim() ?? "(没生成)");
+					Check("V0.3.171：范围界定 + 只对这张卡同时填 → 校验器提示「范围界定会被忽略」（不再误以为两条都在生效）",
+						ProfileValidator.Validate(cdProf).Any((ValidationIssue i) => i.Message.Contains("减少卡牌费用") && i.Message.Contains("范围界定会被忽略")), "提示了");
+					// 红线：只填范围（老写法）→ 还是原来的范围档
+					ocFx.ScopeCardId = "";
+					string ocPlain = CSharpCodeGen.CardSource(cdProf, cdCard, 0);
+					Check("V0.3.171：（红线）只填范围界定 → 还是原来的范围档（没多出 Id 名单）",
+						ocPlain.Contains("ForgeCostDownPower.Create(2m, \"Skill\", System.Array.Empty<ModelId>()", StringComparison.Ordinal)
+						&& !ocPlain.Contains("只对这张卡", StringComparison.Ordinal), ocPlain.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CostDownPower.Create"))?.Trim() ?? "(没生成)");
+					cdCard.Effects.Clear();
+				}
 
 				// ===== V0.2.250（用户问「这个范围怎么不能选组或者特定关键词」）=====
 				// 根因：锻造页【效果】模块**压根没有「范围」这一栏**（卡牌页有），所以锻造卡上做不出「只对某一类牌 / 某个组」。
