@@ -2419,6 +2419,65 @@
                                     <CheckBox Content="永恒（无法从牌组移除或变化）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding Eternal}"
                                               ToolTip="本体诅咒「厄运 BadLuck」= 永恒 + 不能被打出：商店 / 事件都删不掉它。"/>
                                 </WrapPanel>
+                                <!-- V0.3.168（用户问「诅咒卡怎么没有能自定义关键词」）：诅咒页以前**没有**自定义关键词这一段，
+                                     但模型 / 生成端一直是支持的（CurseSource 会写悬停说明 + 卡面 [gold] 前缀）—— 这里补上，
+                                     和卡牌页 / 先古卡页同一套控件。 -->
+                                <TextBlock Text="自定义关键词（勾选这张牌用到的）" Style="{StaticResource Label}" FontWeight="Bold" Margin="6,10,6,0"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="6,0,6,2"
+                                           Text="到「自定义关键词」页里增删。勾上以后：诅咒描述的最前面会出现这个词，鼠标悬停在卡上能弹出它的说明（和本体「消耗 / 虚无」一样的观感）。"/>
+                                <TextBlock Text="还没定义任何关键词：先到「自定义关键词」页添加。" Style="{StaticResource Label}" Foreground="#999" Margin="6,2,0,0"
+                                           Visibility="{Binding NoCustomKeywords, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
+                                <ItemsControl Margin="6,0,0,0"
+                                              ItemsSource="{Binding CustomKeywordRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Style="{StaticResource Check}" Margin="0,2,14,2" Content="{Binding Name}"
+                                                      ToolTip="{Binding KeyHint}" IsChecked="{Binding IsChecked, Mode=TwoWay}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="升级后的关键字（诅咒要先勾「可被升级」才会生效）" Style="{StaticResource Label}" FontWeight="Bold" Margin="6,10,6,0"/>
+                                <ItemsControl Margin="6,0,0,0" ItemsSource="{Binding UpgradeKeywordRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                                                <TextBlock Text="{Binding Zh}" Width="120" VerticalAlignment="Center"/>
+                                                <ComboBox Width="140" Style="{StaticResource Pick}"
+                                                          ItemsSource="{Binding KeywordUpgradeStates, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                          SelectedValue="{Binding State, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="自定义关键词：升级后获得 ／ 升级后失去（只影响显示）" Style="{StaticResource Label}" FontWeight="Bold" Margin="6,10,6,0" TextWrapping="Wrap"/>
+                                <ItemsControl Margin="6,0,0,0"
+                                              ItemsSource="{Binding UpgradeAddedKeywordRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Style="{StaticResource Check}" Margin="0,2,14,2" Content="{Binding Name}"
+                                                      ToolTip="{Binding KeyHint}" IsChecked="{Binding IsChecked, Mode=TwoWay}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <ItemsControl Margin="6,0,0,0"
+                                              ItemsSource="{Binding UpgradeRemovedKeywordRows, RelativeSource={RelativeSource AncestorType=Window}}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <CheckBox Style="{StaticResource Check}" Margin="0,2,14,2" Content="{Binding Name}"
+                                                      ToolTip="{Binding KeyHint}" IsChecked="{Binding IsChecked, Mode=TwoWay}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                                 <CheckBox Margin="6,6,0,0" Style="{StaticResource Check}"
                                           Content="战斗结束时，如果它还在牌组里就消失（本体「罪恶 Guilty」那套）"
                                           IsChecked="{Binding CurseRemoveAfterCombat}"
@@ -2445,10 +2504,14 @@
                                      Text="{Binding CardPortraitResolutionNote, RelativeSource={RelativeSource AncestorType=Window}}"
                                      Visibility="{Binding CardPortraitResolutionNote, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource NotEmptyToVisibility}}"/>
                                 <TextBlock Margin="6,10,0,0" Text="自定义描述（留空 = 只用自动生成的那段）" FontWeight="Bold" TextWrapping="Wrap"/>
-                                <TextBox Style="{StaticResource Field}" Margin="6,2,0,0" MinHeight="70" AcceptsReturn="True" TextWrapping="Wrap"
+                                <TextBox x:Name="CurseCustomDescBox" Style="{StaticResource Field}" Margin="6,2,0,0" MinHeight="70" AcceptsReturn="True" TextWrapping="Wrap"
                                          VerticalScrollBarVisibility="Auto"
                                          Text="{Binding CustomDescription, UpdateSourceTrigger=PropertyChanged}"
                                          ToolTip="{}{Damage:diff()} 这类本体占位符照旧能用。"/>
+                                <!-- V0.3.168（用户要求）：这一页的自定义描述也加「填入参数…」，和卡牌页那个行为一致 -->
+                                <Button Content="填入参数…" Padding="8,4" Margin="6,2,0,0" HorizontalAlignment="Left"
+                                        Click="OnInsertParam" Tag="{Binding ElementName=CurseCustomDescBox}"
+                                        ToolTip="列出这张诅咒真的声明过的变量（{Damage:diff()}、{Block:diff()}…），点一下插到光标处。"/>
                                 <CheckBox Margin="6,2,0,0" Style="{StaticResource Check}"
                                           Content="替换掉自动生成的描述（不勾 = 追加在后面）"
                                           IsChecked="{Binding CustomDescriptionReplaces}"/>
@@ -2458,6 +2521,10 @@
                                          Text="{Binding UpgradedCustomDescription, UpdateSourceTrigger=PropertyChanged}"
                                          ToolTip="诅咒升级后的卡面文字。留空 = 和上面那段一样；填了就生成 {IfUpgraded:show:升级后|没升级}。"/>
                                 <Button Content="自动填入（升级后）" Padding="8,4" Margin="6,2,0,0" HorizontalAlignment="Left" Click="OnAutoFillCardUpgradedDesc" Tag="{Binding ElementName=CurseUpgradedCustomDescBox}"/>
+                                <!-- V0.3.168：升级后的自定义描述也给「填入参数…」 -->
+                                <Button Content="填入参数…" Padding="8,4" Margin="6,2,0,0" HorizontalAlignment="Left"
+                                        Click="OnInsertParam" Tag="{Binding ElementName=CurseUpgradedCustomDescBox}"
+                                        ToolTip="列出这张诅咒真的声明过的变量，点一下插到光标处（写 {Damage:diff()} 就是本体那种升级前后差异高亮）。"/>
                             </StackPanel>
                         </ScrollViewer>
                         <DockPanel Grid.Column="2">
@@ -2669,6 +2736,13 @@
                                 <WrapPanel Margin="6,2,0,0">
                                     <Button Content="自动填入" Padding="8,4" Margin="0,0,6,0" Click="OnAutoFillCardDesc" Tag="{Binding ElementName=AncientCustomDescBox}"/>
                                     <Button Content="自动填入（升级后）" Padding="8,4" Click="OnAutoFillCardUpgradedDesc" Tag="{Binding ElementName=AncientUpgradedCustomDescBox}"/>
+                                    <!-- V0.3.168（用户要求）：和卡牌页那个「填入参数…」一致 -->
+                                    <Button Content="填入参数…" Padding="8,4" Margin="6,0,0,0"
+                                            Click="OnInsertParam" Tag="{Binding ElementName=AncientCustomDescBox}"
+                                            ToolTip="列出这张先古卡 / 状态卡真的声明过的变量（{Damage:diff()}、{Block:diff()}…），点一下插到光标处。"/>
+                                    <Button Content="填入参数（升级后）…" Padding="8,4" Margin="6,0,0,0"
+                                            Click="OnInsertParam" Tag="{Binding ElementName=AncientUpgradedCustomDescBox}"
+                                            ToolTip="同上，插到「升级后的自定义描述」里（写 {Damage:diff()} 就是本体那种升级前后差异高亮）。"/>
                                 </WrapPanel>
                                 <CheckBox Margin="6,2,0,0" Style="{StaticResource Check}"
                                           Content="替换掉自动生成的描述（不勾 = 追加在后面）"

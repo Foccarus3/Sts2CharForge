@@ -189,7 +189,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		{
 			// 三个列表（卡牌 / 诅咒 / 先古卡）共用这一套预览属性 —— 选中是互斥的，所以拿到的一定是当前那张。
 			// ⚠ V0.2.140：卡牌页列表里有空槽行了，所以用 CardUiSelection（点空槽时保持上一张、不会变成 null）。
-			var cardSpec = CardUiSelection ?? SpecialCardOf();
+			var cardSpec = ActiveCardForUi();
 			if (cardSpec is null) return null;
 			string key = Naming.From(_profile).CardClassName(_profile, cardSpec);
 			if (!_profile.Art.CardPortraits.TryGetValue(key, out string value))
@@ -215,7 +215,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		get
 		{
 			// ⚠ V0.2.140：卡牌页列表里有空槽行了，所以用 CardUiSelection（点空槽时保持上一张、不会变成 null）。
-			var cardSpec = CardUiSelection ?? SpecialCardOf();
+			var cardSpec = ActiveCardForUi();
 			if (cardSpec is null) return "";
 			string key = Naming.From(_profile).CardClassName(_profile, cardSpec);
 			_profile.Art.CardPortraits.TryGetValue(key, out string? value);
@@ -267,7 +267,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	}
 
 	/// <summary>当前正在编辑的那张卡（卡牌列表 / 诅咒 / 先古卡三处互斥）。</summary>
-	private CardSpec? ActivePortraitCard() => CardUiSelection ?? SpecialCardOf();
+	private CardSpec? ActivePortraitCard() => ActiveCardForUi();
 
 	/// <summary>
 	/// 上传图和「游戏里的显示区域」的比例说明（预览旁边那行小字）。
@@ -368,7 +368,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	{
 		get
 		{
-			var cardSpec = CardUiSelection ?? SpecialCardOf();
+			var cardSpec = ActiveCardForUi();
 			if (cardSpec is null) return "";
 			string key = Naming.From(_profile).CardClassName(_profile, cardSpec);
 			_profile.Art.CardPortraits.TryGetValue(key, out string? value);
@@ -1280,8 +1280,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// 以前写死了 <c>CardList.SelectedItem</c>，新开的两栏（诅咒 / 先古卡）共用同一套面板时就会拿到 null。
 	/// ⚠ V0.2.140：卡牌页列表里有空槽行了，所以用 <c>CardUiSelection</c>（点空槽时保持上一张）。
 	/// </summary>
-	internal CardSpec? ActiveCardForDetail() =>
-		CardUiSelection ?? SpecialCardOf();
+	internal CardSpec? ActiveCardForDetail() => ActiveCardForUi();
+
+	/// <summary>
+	/// V0.3.168（用户报「诅咒 / 先古卡 / 状态卡勾自定义关键词时每一张卡都勾上了」）：
+	/// 「当前正在编辑的那张卡」要按**当前显示的是哪一页**来取。
+	/// 以前永远先看卡牌页的 CardUiSelection —— 在「诅咒 / 先古 / 状态」页勾关键词、看卡面预览时，
+	/// 拿到的是卡牌页那张，于是勾选状态显示成「每张卡都勾了」，点下去改的也是那张卡。
+	/// </summary>
+	internal CardSpec? ActiveCardForUi()
+	{
+		bool specialPage = ReferenceEquals(MainTabs?.SelectedItem, CurseTab);
+		return specialPage ? (SpecialCardOf() ?? CardUiSelection) : (CardUiSelection ?? SpecialCardOf());
+	}
 
 
 	/// <summary>
@@ -9682,6 +9693,19 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Raise("CurseGroupRows");
 		Raise("SpecialCardGroupRows");
 		RaiseCardPortrait();
+		// V0.3.168（用户报「诅咒 / 先古卡 / 状态卡勾自定义关键词时每一张卡都勾上了」）：
+		// 这三栏共用一套**窗口级**属性（自定义关键词勾选 / 升级后关键字 / 升级后费用 / 卡面提示），
+		// 切换选中时必须重算。以前这里只 Raise 了组勾选，关键词那几行还停在上一次那张卡上 ——
+		// 于是不管切到哪张，看到的都是同一份勾选状态（看起来「每张卡都勾了」）。
+		Raise("CustomKeywordRows");
+		Raise("UpgradeKeywordRows");
+		Raise("UpgradeAddedKeywordRows");
+		Raise("UpgradeRemovedKeywordRows");
+		Raise("UpgradeCustomKeywordHint");
+		Raise("KeywordChoices");
+		Raise("SelectedCardUpgradeCost");
+		Raise("UpgradeCostHint");
+		Raise("CardCostHint");
 	}
 
 	private void OnAddCurse(object sender, RoutedEventArgs e)
@@ -18499,6 +18523,104 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					foreach (CardSpec c in spKeptCurse) Profile.Curses.Add(c);
 					Profile.AncientCards.Clear();
 					foreach (CardSpec c in spKeptAncient) Profile.AncientCards.Add(c);
+					RefreshCardOrdinals();
+					SyncDetail();
+					UpdateLayout();
+				}
+			}
+
+			// ===== V0.3.168（用户报「诅咒 / 先古卡 / 状态卡勾自定义关键词时每一张卡都勾上了」+
+			//        「诅咒卡怎么没有能自定义关键词」+「这页的自定义描述要加『填入参数…』」）=====
+			{
+				List<CardSpec> vkKeptCurse = Profile.Curses.ToList();
+				List<CustomKeywordSpec> vkKeptKw = Profile.CustomKeywords.ToList();
+				try
+				{
+					SelectTabRoot("诅咒 / 先古 / 状态");
+					Profile.CustomKeywords.Clear();
+					Profile.CustomKeywords.Add(new CustomKeywordSpec { Name = "自检词", Key = "UI_CHECK_WORD" });
+					Profile.Curses.Clear();
+					var vkA = new CardSpec { Name = "自检咒甲", ClassName = "", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true };
+					var vkB = new CardSpec { Name = "自检咒乙", ClassName = "", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true };
+					Profile.Curses.Add(vkA);
+					Profile.Curses.Add(vkB);
+					// 卡牌页先选中一张普通卡（复现真实现场：卡牌页的选中不会因为切页而清空）
+					SelectTabRoot("卡牌");
+					CardList.SelectedIndex = 0;
+					UpdateLayout();
+					SelectTabRoot("诅咒 / 先古 / 状态");
+					RefreshCardOrdinals();
+					SyncDetail();
+					CurseList.SelectedItem = vkA;
+					UpdateLayout();
+					Check("V0.3.168：「当前编辑的卡」按**当前页**取（在诅咒页选中咒甲时，不会拿到卡牌页那张）",
+						ReferenceEquals(ActiveCardForDetail(), vkA) && !ReferenceEquals(ActiveCardForDetail(), CardUiSelection),
+						$"ActiveCardForDetail={ActiveCardForDetail()?.Name ?? "(null)"} / 卡牌页={CardUiSelection?.Name ?? "(null)"}");
+					// 咒甲勾上「自检词」→ 勾选状态是**这张卡**的；切到咒乙时勾选要跟着清掉
+					vkA.KeywordIds = new List<string> { "UI_CHECK_WORD" };
+					SyncDetail();
+					UpdateLayout();
+					ItemsControl? vkItems = null;
+					ItemsControl? FindKeywordItems(DependencyObject root)
+					{
+						foreach (object child in LogicalTreeHelper.GetChildren(root))
+						{
+							if (child is ItemsControl ic
+								&& BindingOperations.GetBinding(ic, ItemsControl.ItemsSourceProperty)?.Path?.Path == "CustomKeywordRows")
+								return ic;
+							if (child is DependencyObject d && FindKeywordItems(d) is { } hit) return hit;
+						}
+						return null;
+					}
+					void CollectChecks(DependencyObject root, List<CheckBox> into)
+					{
+						int n = VisualTreeHelper.GetChildrenCount(root);
+						for (int i = 0; i < n; i++)
+						{
+							DependencyObject ch = VisualTreeHelper.GetChild(root, i);
+							if (ch is CheckBox cb) into.Add(cb);
+							CollectChecks(ch, into);
+						}
+					}
+					vkItems = FindKeywordItems(CurseDetail);
+					var vkBoxesA = new List<CheckBox>();
+					if (vkItems is not null) CollectChecks(vkItems, vkBoxesA);
+					bool aChecked = vkBoxesA.Any(cb => cb.IsChecked == true);
+					Check("V0.3.168：诅咒页有「自定义关键词」勾选（咒甲勾了 → 界面上是勾上的）",
+						vkItems is not null && aChecked, $"控件={(vkItems is null ? "没找到" : "在")} 勾选={aChecked}");
+					CurseList.SelectedItem = vkB;
+					UpdateLayout();
+					var vkBoxesB = new List<CheckBox>();
+					if (vkItems is not null) CollectChecks(vkItems, vkBoxesB);
+					Check("V0.3.168：切到咒乙时勾选状态跟着刷新（不再停在上一条 —— 以前就是「每张卡都勾了」）",
+						vkBoxesB.Count > 0 && vkBoxesB.All(cb => cb.IsChecked != true), $"{vkBoxesB.Count} 个勾选框");
+					// 诅咒页 / 先古卡页的自定义描述都有「填入参数…」按钮（Tag 指向对应的 TextBox）
+					Button? FindInsertButton(DependencyObject root, string boxName)
+					{
+						foreach (object child in LogicalTreeHelper.GetChildren(root))
+						{
+							if (child is Button b && b.Tag is TextBox tb && tb.Name == boxName
+								&& (b.Content as string ?? "").StartsWith("填入参数", StringComparison.Ordinal))
+								return b;
+							if (child is DependencyObject d && FindInsertButton(d, boxName) is { } hit) return hit;
+						}
+						return null;
+					}
+					bool curseBtn = FindInsertButton(CurseDetail, "CurseCustomDescBox") is not null
+						|| FindInsertButton(CurseDetail, "CurseUpgradedCustomDescBox") is not null;
+					Check("V0.3.168：诅咒页的「自定义描述」有「填入参数…」按钮", curseBtn, curseBtn ? "在" : "没找到");
+					// ⚠ 不能用上面那个 root9（它是**卡牌页**的 root）—— 这里重新取当前页的 root
+					DependencyObject vkSpecialRoot = SelectTabRoot("诅咒 / 先古 / 状态");
+					bool ancientBtn = FindInsertButton(vkSpecialRoot, "AncientCustomDescBox") is not null
+						|| FindInsertButton(vkSpecialRoot, "AncientUpgradedCustomDescBox") is not null;
+					Check("V0.3.168：先古卡 / 状态卡页的「自定义描述」也有「填入参数…」按钮", ancientBtn, ancientBtn ? "在" : "没找到");
+				}
+				finally
+				{
+					Profile.Curses.Clear();
+					foreach (CardSpec c in vkKeptCurse) Profile.Curses.Add(c);
+					Profile.CustomKeywords.Clear();
+					foreach (CustomKeywordSpec k in vkKeptKw) Profile.CustomKeywords.Add(k);
 					RefreshCardOrdinals();
 					SyncDetail();
 					UpdateLayout();
@@ -50814,6 +50936,7 @@ public sealed class AncientCardItem : INotifyPropertyChanged
 }
 
 }
+
 
 
 
