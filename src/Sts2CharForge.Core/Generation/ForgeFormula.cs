@@ -1112,13 +1112,17 @@ public static class ForgeFormula
     {
         string src = ParamSources.Normalize(p.Source);
         string target = TargetExpr(p.Target);
+        // V0.3.165（用户报「暗星：应该按所有敌人的消亡层数给格挡，实际只按一个敌人算」）：
+        // 「全部敌人」这几个来源要取**合计**，不能折成「第一个敌人」。
+        // 只改 AllEnemies 这一档 —— 其余目标（自己 / 指定敌人 / 随机敌人 / 召唤物）生成文本一个字符都不变。
+        bool allEnemies = ParamTargets.Normalize(p.Target) == ParamTargets.AllEnemies;
         // ⚠ 顺序要紧：**先认参数页那 7 个固定来源**（它们能指定「从谁身上取」），
         // 认不出来再看是不是一条实时读数。反过来的话，内置量里同名的（例：MyMaxHp 不算，但
         // 早先 `MaxHp` 就撞过）会把「指定敌人的最大生命」悄悄变成「自己的最大生命」。
         switch (src)
         {
-            case ParamSources.CurrentHp: return $"{target}?.CurrentHp ?? 0";
-            case ParamSources.MaxHp: return $"{target}?.MaxHp ?? 0";
+            case ParamSources.CurrentHp: return allEnemies ? "ForgeFormulaRuntime.CurrentHpAll(__fgPlayer)" : $"{target}?.CurrentHp ?? 0";
+            case ParamSources.MaxHp: return allEnemies ? "ForgeFormulaRuntime.MaxHpAll(__fgPlayer)" : $"{target}?.MaxHp ?? 0";
             case ParamSources.Gold: return "(decimal)(__fgPlayer?.Gold ?? 0)";
             // ⚠ 当前能量在 PlayerCombatState 上（**Player 上没有 Energy**；本体只有 Player.MaxEnergy）——
             // 以前这里生成的是 `__fgPlayer?.Energy`，那是个编译不过的表达式（CS1061），
@@ -1126,11 +1130,15 @@ public static class ForgeFormula
             // 顺便加了战斗外兜底（战斗外 PlayerCombatState 是 null → 0）。
             case ParamSources.Energy: return "((decimal)(__fgPlayer?.PlayerCombatState?.Energy ?? 0))";
             case ParamSources.MaxEnergy: return "((decimal)(__fgPlayer?.MaxEnergy ?? 0))";
-            case ParamSources.Power: return $"ForgeFormulaRuntime.PowerAmount({target}, \"{p.PowerId ?? ""}\")";
+            case ParamSources.Power: return allEnemies
+                ? $"ForgeFormulaRuntime.PowerAmountAll(__fgPlayer, \"{p.PowerId ?? ""}\")"
+                : $"ForgeFormulaRuntime.PowerAmount({target}, \"{p.PowerId ?? ""}\")";
             // V0.2.250：目标身上减益的**个数**（几种负面效果，和层数无关）——
             // 本体「撕碎 Rend」的倍率就是这个数（`target.Powers.Count(TypeForCurrentAmount == Debuff)`），
             // 直接复用锻造页【状态列表】用的那个运行时帮手（同一个判据，不用写第二份）。
-            case ParamSources.DebuffCount: return $"ForgeFormulaRuntime.PowerCount({target}, \"Debuff\", null)";
+            case ParamSources.DebuffCount: return allEnemies
+                ? "ForgeFormulaRuntime.DebuffCountAll(__fgPlayer)"
+                : $"ForgeFormulaRuntime.PowerCount({target}, \"Debuff\", null)";
         // V0.2.271（用户要求）：牌组里某种牌的数量（范围可含自定义关键词 / 组）
         case ParamSources.DeckCountOf: return DeckCountExpr(p, profile);
         }
@@ -1183,6 +1191,11 @@ public static class ForgeFormula
     {
         ParamTargets.ChosenEnemy => "__fgTarget",
         ParamTargets.RandomEnemy => "ForgeFormulaRuntime.RandomEnemy(__fgPlayer)",
+        // V0.3.165：「全部敌人」在**取单个值**时不能折成 FirstEnemy —— 那等于只算第一个敌人
+        // （用户报「暗星：应该按所有敌人消亡层数给格挡，实际只按一个敌人」）。
+        // 取值的几个来源（当前生命 / 最大生命 / 状态层数 / 减益个数）在 ParamExpr 里各自换成「全员合计」；
+        // 这里保留 FirstEnemy 只给那些没有合计版本的来源兜底（如「指定召唤物」不存在），
+        // 真的走到它时至少不会编译不过。
         ParamTargets.AllEnemies => "ForgeFormulaRuntime.FirstEnemy(__fgPlayer)",
         ParamTargets.AllAllies => "__fgSelf",
         ParamTargets.Summon => "ForgeFormulaRuntime.FirstSummon(__fgPlayer)",

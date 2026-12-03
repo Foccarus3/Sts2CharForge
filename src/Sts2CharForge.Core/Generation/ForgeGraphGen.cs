@@ -3140,7 +3140,11 @@ public static class ForgeGraphGen
                 if (string.IsNullOrWhiteSpace(powerId)) return null;
                 var inNode = IncomingNode(g, node, 0);
                 string who = (inNode is null ? null : UnitExpr(g, inNode)) ?? ValueDefaultUnit;
-                string amountCall = $"ForgeFormulaRuntime.PowerAmount({who}, \"{powerId}\")";
+                // V0.3.165（用户报「暗星：应该按全部敌人的消亡层数，实际只按一个」）：
+                // 「归属 = 全体敌人」时取值要**合计**，不能折成 FirstEnemy（那只等于第一个敌人）。
+                string amountCall = IsAllEnemiesUnit(g, inNode)
+                    ? $"ForgeFormulaRuntime.PowerAmountAll(__fgPlayer, \"{powerId}\")"
+                    : $"ForgeFormulaRuntime.PowerAmount({who}, \"{powerId}\")";
                 // V0.3.9（用户要求，取代 V0.2.246 的夹取）：【状态】节点读**真实层数**。
                 // 以前对「只叠一层（Single）」的自定义状态夹成 0/1，好处是「等于 1 层」不会被内部层数 2 搞坏，
                 // 代价是「层数 > 1 / < 2」这类判据永远不成立（用户实测：按层数写条件，第一次仍然命中）。
@@ -3162,10 +3166,15 @@ public static class ForgeGraphGen
                     ForgeGraphCatalog.PowerListWhatLayers, StringComparison.Ordinal);
                 var inNode = IncomingNode(g, node, 0);
                 string who = (inNode is null ? null : UnitExpr(g, inNode)) ?? ValueDefaultUnit;
-                sb.AppendLine(indent + $"decimal {varName} = ForgeFormulaRuntime.{(layers ? "PowerLayers" : "PowerCount")}"
-                    + $"({who}, \"{filter}\", \"{powerId}\");   // fg:{node.Id}【状态列表】"
+                // V0.3.165：「全体敌人」→ 各敌人的个数 / 层数合计（同【状态】节点那条口径）
+                bool allFoes = IsAllEnemiesUnit(g, inNode);
+                string listCall = allFoes
+                    ? $"ForgeFormulaRuntime.{(layers ? "PowerLayersAll" : "PowerCountAll")}(__fgPlayer, \"{filter}\", \"{powerId}\")"
+                    : $"ForgeFormulaRuntime.{(layers ? "PowerLayers" : "PowerCount")}({who}, \"{filter}\", \"{powerId}\")";
+                sb.AppendLine(indent + $"decimal {varName} = {listCall};   // fg:{node.Id}【状态列表】"
                     + $"{ForgeGraphCatalog.PowerListFilterZh(filter)}{(powerId.Length > 0 ? "（" + powerId + "）" : "")}"
-                    + $"·{ForgeGraphCatalog.PowerListWhatZh(ForgeGraphCatalog.PowerListWhatOf(node))}");
+                    + $"·{ForgeGraphCatalog.PowerListWhatZh(ForgeGraphCatalog.PowerListWhatOf(node))}"
+                    + (allFoes ? "（全部敌人合计）" : ""));
                 return varName;
             }
             default:
@@ -3281,6 +3290,21 @@ public static class ForgeGraphGen
     /// <summary>[旧签名] 兼容内层调用：只要单个表达式。</summary>
     private static string? UnitExpr(ForgeGraphSpec g, ForgeNodeSpec node, int depth = 0) =>
         ResolveUnit(g, node, null, depth).Single;
+
+    /// <summary>
+    /// V0.3.165：【状态】/【状态列表】的「归属」那一栏是不是「全体敌人」。
+    /// 是的话取值要走**合计**（<c>PowerAmountAll</c> 等），否则就只是第一个敌人的层数
+    ///（用户报「暗星：应该按所有敌人的消亡层数给格挡，实际只按一个敌人算」）。
+    /// 中间可能还夹着别的模块，所以顺着入口往上找。
+    /// </summary>
+    private static bool IsAllEnemiesUnit(ForgeGraphSpec g, ForgeNodeSpec? node, int depth = 0)
+    {
+        if (node is null || depth > 8) return false;
+        if (node.Kind is "Unit" or "Target")
+            return string.Equals(node.Get("Pick", "Self"), "AllEnemies", StringComparison.Ordinal);
+        var up = IncomingNode(g, node, 0);
+        return up is not null && IsAllEnemiesUnit(g, up, depth + 1);
+    }
 
     /// <summary>
     /// 【效果】模块「打谁」的解析（V0.2.129 起多了一档，优先级从高到低）：
@@ -5668,6 +5692,54 @@ public static class ForgeFormulaRuntime
             if (power is not null && MatchesPower(power, filter, powerId)) sum += power.Amount;
         return sum;
     }
+
+    // ===== V0.3.165（用户报「暗星：应该是全部敌人的消亡层数，实际只按一个敌人算」）=====
+    // 「全员合计」的那几个读数。以前「全部敌人」这一档在**取值**时被悄悄折成了 FirstEnemy(...)，
+    // 于是「全部敌人的某状态层数」永远只等于第一个敌人的层数。
+    // 注意：这一组只给**取值**用；「对全体敌人造成伤害」那种走的是伤害命令自己的群体版本，不经过这里。
+
+    /// <summary>某个状态在**全部活着的敌人**身上的层数合计。</summary>
+    public static decimal PowerAmountAll(Player? player, string powerId)
+    {
+        decimal sum = 0m;
+        foreach (var c in EnemyList(player)) sum += PowerAmount(c, powerId);
+        return sum;
+    }
+
+    /// <summary>【状态列表】的「个数」在全部敌人身上的合计。</summary>
+    public static decimal PowerCountAll(Player? player, string filter, string? powerId)
+    {
+        decimal sum = 0m;
+        foreach (var c in EnemyList(player)) sum += PowerCount(c, filter, powerId);
+        return sum;
+    }
+
+    /// <summary>【状态列表】的「层数合计」在全部敌人身上的合计。</summary>
+    public static decimal PowerLayersAll(Player? player, string filter, string? powerId)
+    {
+        decimal sum = 0m;
+        foreach (var c in EnemyList(player)) sum += PowerLayers(c, filter, powerId);
+        return sum;
+    }
+
+    /// <summary>全部敌人当前生命的合计。</summary>
+    public static decimal CurrentHpAll(Player? player)
+    {
+        decimal sum = 0m;
+        foreach (var c in EnemyList(player)) sum += c.CurrentHp;
+        return sum;
+    }
+
+    /// <summary>全部敌人最大生命的合计。</summary>
+    public static decimal MaxHpAll(Player? player)
+    {
+        decimal sum = 0m;
+        foreach (var c in EnemyList(player)) sum += c.MaxHp;
+        return sum;
+    }
+
+    /// <summary>全部敌人身上减益个数的合计。</summary>
+    public static decimal DebuffCountAll(Player? player) => PowerCountAll(player, "Debuff", null);
 
     /// <summary>【状态列表】的筛选：Any = 全部 / Buff = 只看增益 / Debuff = 只看减益 / One = 只看指定状态（按类名）。</summary>
     private static bool MatchesPower(PowerModel power, string filter, string? powerId)

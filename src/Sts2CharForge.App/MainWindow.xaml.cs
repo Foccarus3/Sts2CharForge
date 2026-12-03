@@ -21387,6 +21387,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						Check("V0.3.164：循环每轮重新读公式用到的自定义参数（__pU = …）",
 							lfRefreshLine > lfLoopAt && lfRefreshAt >= 0 && lfSrc.Contains("每轮重读（U=", StringComparison.Ordinal),
 							lfSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("每轮重读（U="))?.Trim() ?? "(没找到参数重读)");
+
+						// ④ V0.3.165（用户报「暗星：应该按全部敌人的消亡层数，实际只按一个敌人」）：
+						// 锻造图里【状态】的「归属」选「全体敌人」→ 取值要合计，不能只取第一个敌人。
+						var afCard = new CardSpec { Name = "自检全员状态", ClassName = "UiCheckAllFoesPower", CardType = "Skill", Cost = 0, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+						var afTrig = new ForgeNodeSpec { Kind = "Trigger" };
+						afTrig.SetField("Timing", ForgeTimings.CardPlayed);
+						var afUnit = new ForgeNodeSpec { Kind = "Unit" };
+						afUnit.SetField("Pick", "AllEnemies");
+						var afPow = new ForgeNodeSpec { Kind = "Power" };
+						afPow.SetField("PowerId", "DemisePower");
+						var afRel = new ForgeNodeSpec { Kind = "Relate" };
+						afRel.SetField("Op", "Gt");
+						afRel.SetField("Amount", "0");
+						var afIf = new ForgeNodeSpec { Kind = "If" };
+						var afEff = new ForgeNodeSpec { Kind = "Effect" };
+						afEff.SetField("Effect", "Block");
+						afEff.SetField("Amount", "3");
+						afCard.ForgeGraph.Nodes.AddRange(new[] { afTrig, afUnit, afPow, afRel, afIf, afEff });
+						afCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = afTrig.Id, To = afIf.Id, FromPort = 0, ToPort = 0 });
+						afCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = afUnit.Id, To = afPow.Id, FromPort = 0, ToPort = 0 });
+						afCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = afUnit.Id, To = afRel.Id, FromPort = 0, ToPort = 1 });
+						afCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = afPow.Id, To = afRel.Id, FromPort = 0, ToPort = 2 });
+						afCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = afRel.Id, To = afIf.Id, FromPort = 0, ToPort = 1 });
+						afCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = afIf.Id, To = afEff.Id, FromPort = 0, ToPort = 0 });
+						Profile.Cards.Add(afCard);
+						string afSrc = CSharpCodeGen.CardSource(Profile, afCard, Profile.Cards.Count - 1);
+						Profile.Cards.Remove(afCard);
+						Check("V0.3.165：锻造图【状态】选「全体敌人」→ PowerAmountAll（合计），不再只取第一个敌人",
+							afSrc.Contains("PowerAmountAll(__fgPlayer, \"DemisePower\")", StringComparison.Ordinal)
+							&& !afSrc.Contains("FirstEnemy(__fgPlayer)", StringComparison.Ordinal),
+							afSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("PowerAmount"))?.Trim() ?? "(没生成)");
 					}
 
 					// ② 没接上的模块：生成代码里要有可见警告 + 校验器给一条警告
@@ -38897,6 +38928,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("「自己」的也认（换成 __fgSelf）",
 					ForgeFormula.ParamExpr(new ParamSpec { Name = "M", Source = ParamSources.DebuffCount, Target = ParamTargets.Self })
 						== "ForgeFormulaRuntime.PowerCount(__fgSelf, \"Debuff\", null)", "对");
+				// V0.3.165（用户报「暗星：应该按所有敌人的消亡层数给格挡，实际只按一个敌人」）：
+				// 「全部敌人」这一档以前折成 FirstEnemy(...)，于是永远只等于第一个敌人的层数。
+				Check("V0.3.165：参数「从全部敌人取状态层数」→ PowerAmountAll（不是 FirstEnemy，只算一个敌人）",
+					ForgeFormula.ParamExpr(new ParamSpec { Name = "Z", Source = ParamSources.Power, Target = ParamTargets.AllEnemies, PowerId = "DemisePower" })
+						== "ForgeFormulaRuntime.PowerAmountAll(__fgPlayer, \"DemisePower\")",
+					ForgeFormula.ParamExpr(new ParamSpec { Name = "Z", Source = ParamSources.Power, Target = ParamTargets.AllEnemies, PowerId = "DemisePower" }));
+				Check("V0.3.165：全部敌人的「当前生命 / 最大生命 / 减益个数」也都走合计",
+					ForgeFormula.ParamExpr(new ParamSpec { Name = "A", Source = ParamSources.CurrentHp, Target = ParamTargets.AllEnemies }) == "ForgeFormulaRuntime.CurrentHpAll(__fgPlayer)"
+					&& ForgeFormula.ParamExpr(new ParamSpec { Name = "B", Source = ParamSources.MaxHp, Target = ParamTargets.AllEnemies }) == "ForgeFormulaRuntime.MaxHpAll(__fgPlayer)"
+					&& ForgeFormula.ParamExpr(new ParamSpec { Name = "C", Source = ParamSources.DebuffCount, Target = ParamTargets.AllEnemies }) == "ForgeFormulaRuntime.DebuffCountAll(__fgPlayer)",
+					"三条都在");
+				Check("V0.3.165：（红线）「指定敌人 / 自己」那几档的取值写法一个字没变",
+					ForgeFormula.ParamExpr(new ParamSpec { Name = "P", Source = ParamSources.Power, Target = ParamTargets.ChosenEnemy, PowerId = "VulnerablePower" })
+						== "ForgeFormulaRuntime.PowerAmount(__fgTarget, \"VulnerablePower\")"
+					&& ForgeFormula.ParamExpr(new ParamSpec { Name = "P", Source = ParamSources.Power, Target = ParamTargets.Self, PowerId = "VulnerablePower" })
+						== "ForgeFormulaRuntime.PowerAmount(__fgSelf, \"VulnerablePower\")",
+					"老写法不变");
 				Check("这条来源算「要用到目标」（生成端会先把 __fgTarget 算出来）",
 					ForgeFormula.NeedsTarget(new[] { new ParamSpec { Name = "M", Source = ParamSources.DebuffCount, Target = ParamTargets.ChosenEnemy } }), "对");
 
