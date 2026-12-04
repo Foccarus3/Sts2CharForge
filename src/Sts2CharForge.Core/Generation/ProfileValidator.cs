@@ -410,11 +410,9 @@ public static class ProfileValidator
                 }
                 // 「只对哪类牌生效」（V0.2.118 增加选择范围）：关键词组 / 自定义组里一张牌都没有时，
                 // 生成出来的判据是 `if (false)` —— 这条时机永远不会触发，必须**拦住并说清**（不静默）。
-                if (t.Kind == "CardPlayed" && (EffectCatalog.IsKeywordFilter(t.CardFilter) || EffectCatalog.IsCardGroupFilter(t.CardFilter)))
+                if (t.Kind == "CardPlayed" && EffectCatalog.IsCardCollectionFilter(t.CardFilter))
                 {
-                    int groupCount = EffectCatalog.IsCardGroupFilter(t.CardFilter)
-                        ? EffectCatalog.CardGroupCards(p, t.CardFilter).Count
-                        : EffectCatalog.KeywordGroupCards(p, t.CardFilter).Count;
+                    int groupCount = EffectCatalog.CardCollectionCards(p, t.CardFilter).Count;
                     if (groupCount == 0)
                         issues.Add(new("错误", $"{who}「{when}」的「只对哪类牌生效」选的是"
                             + $"「{PowerTriggers.CardFilterZh(t.CardFilter)}」，但这一组里**一张牌都没有**"
@@ -1328,11 +1326,9 @@ public static class ProfileValidator
                 // 只有「打出一张牌后」用得到。关键词组 / 自定义组里**一张牌都没有**时，
                 // 生成出来的判据是 `if (false)` —— 这条时机永远不会触发，必须拦住并说清（不静默）。
                 if (trig.Kind == "CardPlayed"
-                    && (EffectCatalog.IsKeywordFilter(trig.CardFilter) || EffectCatalog.IsCardGroupFilter(trig.CardFilter)))
+                    && EffectCatalog.IsCardCollectionFilter(trig.CardFilter))
                 {
-                    int relicGroupCount = EffectCatalog.IsCardGroupFilter(trig.CardFilter)
-                        ? EffectCatalog.CardGroupCards(p, trig.CardFilter).Count
-                        : EffectCatalog.KeywordGroupCards(p, trig.CardFilter).Count;
+                    int relicGroupCount = EffectCatalog.CardCollectionCards(p, trig.CardFilter).Count;
                     if (relicGroupCount == 0)
                         issues.Add(new("错误", $"遗物「{r.Name}」的{tPrefix}「只对哪类牌生效」选的是"
                             + $"「{PowerTriggers.CardFilterZh(trig.CardFilter)}」，但这一组里**一张牌都没有**"
@@ -3650,10 +3646,10 @@ public static class ProfileValidator
                     // 运行时「范围 / 名单都空 = 所有牌」—— 和「一张都不减」正好相反，说清楚（以前那句温馨提示是错的）
                     issues.Add(new("提示", $"{owner} 的「减少卡牌费用」没选范围也没勾「只对这张卡」→ 等于**所有牌**都减费"
                         + "（腐化那样）。只想减某一类牌请选「范围界定」，只减某一张请勾「只对这张卡」。"));
-                else if (EffectCatalog.IsCardGroupFilter(e.SpawnFilter)
-                    && EffectCatalog.CardGroupCards(p, e.SpawnFilter).Count == 0)
-                    issues.Add(new("警告", $"{owner} 的「减少卡牌费用」选了一个**空组**（组里一张牌都没有）—— "
-                        + "这一类牌一张都匹配不到，减费不会生效。到「组」页给它勾几张牌。"));
+                else if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter)
+                    && EffectCatalog.CardCollectionCards(p, e.SpawnFilter).Count == 0)
+                    issues.Add(new("警告", $"{owner} 的「减少卡牌费用」选了一个**空组 / 没有牌的关键词或标签** —— "
+                        + "这一类牌一张都匹配不到，减费不会生效。到「组」页给它勾几张牌，或者给卡牌写上这个标签。"));
                 else if (e.Amount <= 0m)
                     issues.Add(new("提示", $"{owner} 的「减少卡牌费用」数值填的是 0 → 这一类牌的**费用变成 0**"
                         + "（腐化那种）。想「减 1 费」请填 1。"));
@@ -3773,16 +3769,21 @@ public static class ProfileValidator
             // 两套共用同一个 SpawnFilter 字段和同一份选项表，所以检查也只有一份（措辞按当前是哪一套换）。
             bool spawnScope = e.UsesSpawnOptions && e.IsSpawnRandom;
             bool cardScope = e.HasCardScope;
-            if ((spawnScope || cardScope) && (EffectCatalog.IsKeywordFilter(e.SpawnFilter) || EffectCatalog.IsCardGroupFilter(e.SpawnFilter)))
+            if ((spawnScope || cardScope) && EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
             {
                 bool byGroup = EffectCatalog.IsCardGroupFilter(e.SpawnFilter);
+                bool byTag = EffectCatalog.IsCustomTagFilter(e.SpawnFilter);   // V0.3.174
                 string scopeWord = cardScope ? "范围界定" : "范围限定";
-                string groupName = byGroup ? EffectCatalog.CardGroupFilterName(p, e.SpawnFilter) : EffectCatalog.KeywordFilterName(e.SpawnFilter);
-                var group = byGroup ? EffectCatalog.CardGroupCards(p, e.SpawnFilter) : EffectCatalog.KeywordGroupCards(p, e.SpawnFilter);
-                string what = byGroup ? $"组「{groupName}」" : $"自定义关键词「{groupName}」";
+                string groupName = byTag ? EffectCatalog.CustomTagFilterName(e.SpawnFilter)
+                    : byGroup ? EffectCatalog.CardGroupFilterName(p, e.SpawnFilter) : EffectCatalog.KeywordFilterName(e.SpawnFilter);
+                var group = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
+                string what = byTag ? $"标签「{groupName}」" : byGroup ? $"组「{groupName}」" : $"自定义关键词「{groupName}」";
                 if (group.Count == 0)
                     issues.Add(new("错误", $"{owner} 的「{kind.Display}」{scopeWord}选了{what}，"
-                        + (byGroup
+                        + (byTag
+                            ? "但**没有任何一张你自己的牌带这个标签** —— 这一组是空的，效果会什么都不做。"
+                              + "请到卡牌页给牌写上这个标签，或者换一个范围限定。"
+                            : byGroup
                             ? "但**这个组里一张牌都没有** —— 这一组是空的，效果会什么都不做。"
                               + "请到「卡牌」页（或「自定义参数 / 组」页）把牌勾进这个组，或者换一个范围限定。"
                             : "但**没有任何一张你自己的牌带这个关键词** —— 这一组是空的，效果会什么都不做。"
@@ -3791,10 +3792,7 @@ public static class ProfileValidator
                     issues.Add(new("提示", $"{owner} 的「{kind.Display}」{scopeWord} = {what}那一组，"
                         + $"共 {group.Count} 张牌（{string.Join("、", group.Take(6).Select(c => c.Name))}"
                         + (group.Count > 6 ? " …" : "") + "）。"
-                        + (byGroup
-                            ? "生成时会把这些牌直接列进候选表（组是我们自己的标注，游戏里没有对应枚举，只能在生成时按配置查出来）。"
-                            : "生成时会把这些牌直接列进候选表（关键词是我们自己的标注，游戏里没有对应枚举，"
-                              + "只能在生成时按配置查出来）。")
+                        + "生成时会把这些牌直接列进候选表（这一层分组是我们自己的标注，游戏里没有对应枚举，只能在生成时按配置查出来）。"
                         + "注意：本体的候选过滤会排除「基础 / 先古 / 事件」稀有度的牌，所以起始的打击 / 防御不会出现在这一组里。"));
             }
 
@@ -4018,19 +4016,24 @@ public static class ProfileValidator
                         + "只支持 丢弃 / 消耗 / 升级（请在界面上重新选一次）。"));
                 // 自定义关键词那一组：和「范围限定 / 范围界定」同一套检查（复用现成写法）——
                 // 空组必须报错，否则这条效果会什么都不做，用户还以为配好了。
-                if (EffectCatalog.IsKeywordFilter(e.ScrapeCond) || EffectCatalog.IsCardGroupFilter(e.ScrapeCond))
+                if (EffectCatalog.IsCardCollectionFilter(e.ScrapeCond))
                 {
                     bool byGroup = EffectCatalog.IsCardGroupFilter(e.ScrapeCond);
-                    string groupName = byGroup ? EffectCatalog.CardGroupFilterName(p, e.ScrapeCond) : EffectCatalog.KeywordFilterName(e.ScrapeCond);
-                    var group = byGroup ? EffectCatalog.CardGroupCards(p, e.ScrapeCond) : EffectCatalog.KeywordGroupCards(p, e.ScrapeCond);
+                    bool byTag = EffectCatalog.IsCustomTagFilter(e.ScrapeCond);   // V0.3.174
+                    string groupName = byTag ? EffectCatalog.CustomTagFilterName(e.ScrapeCond)
+                        : byGroup ? EffectCatalog.CardGroupFilterName(p, e.ScrapeCond) : EffectCatalog.KeywordFilterName(e.ScrapeCond);
+                    var group = EffectCatalog.CardCollectionCards(p, e.ScrapeCond);
+                    string what = byTag ? $"标签「{groupName}」" : byGroup ? $"组「{groupName}」" : $"自定义关键词「{groupName}」";
                     if (group.Count == 0)
-                        issues.Add(new("错误", $"{owner} 的「{kind.Display}」条件选了{(byGroup ? $"组「{groupName}」" : $"自定义关键词「{groupName}」")}，"
-                            + (byGroup
+                        issues.Add(new("错误", $"{owner} 的「{kind.Display}」条件选了{what}，"
+                            + (byTag
+                                ? "但**没有任何一张你自己的牌带这个标签** —— 抽完之后一张都不会动手。请到卡牌页给牌写上这个标签，或者换一个条件。"
+                                : byGroup
                                 ? "但**这个组里一张牌都没有** —— 抽完之后一张都不会动手。请把牌勾进这个组，或者换一个条件。"
                                 : "但**没有任何一张你自己的牌带这个关键词** —— 这一组是空的，抽完之后一张都不会动手。"
                                   + "请到卡牌页给这一组牌勾上这个关键词，或者换一个条件。")));
                     else
-                        issues.Add(new("提示", $"{owner} 的「{kind.Display}」条件 = {(byGroup ? "组" : "自定义关键词")}「{groupName}」那一组，"
+                        issues.Add(new("提示", $"{owner} 的「{kind.Display}」条件 = {what}那一组，"
                             + $"共 {group.Count} 张牌（{string.Join("、", group.Take(6).Select(c => c.Name))}"
                             + (group.Count > 6 ? " …" : "") + "）。生成时会把这些牌直接列进判据"
                             + "（这一层分组是我们自己的标注，游戏里没有对应枚举，只能在生成时按配置查出来）。"));

@@ -5136,9 +5136,9 @@ public static class ForgeGraphGen
             if (isScope && sc.Length == 0)
                 list.Add(("提示", "「上一张打出的牌是某种范围的牌」那块【条件】**范围留空** = 任意牌，"
                     + "这条条件等于没判（永远成立）。在模块上的「范围」栏选一类牌 / 一个组 / 一个自定义关键词。"));
-            else if (isScope && EffectCatalog.IsCardGroupFilter(sc) && EffectCatalog.CardGroupCards(p, sc).Count == 0)
-                list.Add(("警告", "「上一张打出的牌是某种范围的牌」那块【条件】选的**组是空的** —— "
-                    + "组里一张牌都没有，这条条件永远不成立。到「组」页给它勾几张牌。"));
+            else if (isScope && EffectCatalog.IsCardCollectionFilter(sc) && EffectCatalog.CardCollectionCards(p, sc).Count == 0)
+                list.Add(("警告", "「上一张打出的牌是某种范围的牌」那块【条件】选的**组 / 关键词 / 标签里一张牌都没有** —— "
+                    + "这条条件永远不成立。到「组」/「自定义关键词」页或卡牌的「自定义标签」里补几张牌。"));
         }
         var triggerOptions = new List<ForgeTimings.TimingOption?>();
         // V0.2.216（用户实测：「处于二形态时触发不了多效卡效果只能打24的基础效果」）：

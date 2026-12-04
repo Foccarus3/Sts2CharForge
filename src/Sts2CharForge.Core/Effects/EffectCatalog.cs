@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using Sts2CharForge.Core.Generation;
 using Sts2CharForge.Core.Profile;
@@ -1557,6 +1557,70 @@ public static class EffectCatalog
         return list;
     }
 
+    // ==================== V0.3.174：卡牌「自定义标签」（范围界定的一档） ====================
+    //
+    // 和「组」「自定义关键词」同一套：标签只是编辑器侧的元数据，生成时展开成**卡类名单**，
+    // 运行时不需要任何新 API（本体 CardTag 是封闭枚举，加不了新值 —— 见 CardSpec.CustomTags 的说明）。
+    /// <summary>范围限定里「自定义标签」那一类选项的 Id 前缀。</summary>
+    public const string TagFilterPrefix = "Tag:";
+
+    /// <summary>这个范围限定的值是不是「按自定义标签筛选」。</summary>
+    public static bool IsCustomTagFilter(string? v) =>
+        v is not null && v.StartsWith(TagFilterPrefix, StringComparison.Ordinal);
+
+    /// <summary>「Tag:XXX」里的标签文本（不是标签筛选就返回 null）。</summary>
+    public static string? CustomTagFilterKey(string? v) =>
+        IsCustomTagFilter(v) ? v![TagFilterPrefix.Length..].Trim() : null;
+
+    /// <summary>这个标签的显示名（标签本身就是显示名；空白就返回「标签」）。</summary>
+    public static string CustomTagFilterName(string? v) =>
+        string.IsNullOrWhiteSpace(CustomTagFilterKey(v)) ? "标签" : CustomTagFilterKey(v)!;
+
+    /// <summary>「按标签筛选」时这个标签下到底有哪些牌。</summary>
+    public static List<CardSpec> CustomTagCards(CharacterProfile? p, string? filterId)
+    {
+        var list = new List<CardSpec>();
+        string? key = CustomTagFilterKey(filterId);
+        if (p is null || string.IsNullOrWhiteSpace(key)) return list;
+        foreach (var c in p.AllCards)
+        {
+            if (c is null || c.IsVanillaCard) continue;
+            if (c.CustomTagList.Contains(key, StringComparer.OrdinalIgnoreCase)) list.Add(c);
+        }
+        return list;
+    }
+
+    /// <summary>这个存档里出现过的所有自定义标签（按名字排序、去重）。</summary>
+    public static List<string> CustomTagNames(CharacterProfile? p)
+    {
+        var names = new List<string>();
+        if (p is null) return names;
+        foreach (var c in p.AllCards)
+        {
+            if (c is null || c.IsVanillaCard) continue;
+            foreach (string t in c.CustomTagList)
+                if (!names.Contains(t, StringComparer.OrdinalIgnoreCase)) names.Add(t);
+        }
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return names;
+    }
+
+    /// <summary>
+    /// 这个范围限定是不是「按一堆牌筛」（组 / 自定义关键词 / 自定义标签）——
+    /// 这三档生成时都是**展开成卡类名单**，和内置牌型（攻击 / 技能…）走运行时判据不同。
+    /// </summary>
+    public static bool IsCardCollectionFilter(string? v) =>
+        IsCardGroupFilter(v) || IsKeywordFilter(v) || IsCustomTagFilter(v);
+
+    /// <summary>「按一堆牌筛」的三档统一取牌列表（生成端的展开都走它）。</summary>
+    public static List<CardSpec> CardCollectionCards(CharacterProfile? p, string? filterId)
+    {
+        if (IsCardGroupFilter(filterId)) return CardGroupCards(p, filterId);
+        if (IsKeywordFilter(filterId)) return KeywordGroupCards(p, filterId);
+        if (IsCustomTagFilter(filterId)) return CustomTagCards(p, filterId);
+        return new List<CardSpec>();
+    }
+
     /// <summary>
     /// V0.2.271（用户要求「自定义参数页增加牌组里某种牌数，某种可以选择范围包括自定义关键词和组」）：
     /// 按范围限定拿到**牌列表**（组 / 自定义关键词 / 内置牌型都能认）。
@@ -1568,8 +1632,7 @@ public static class EffectCatalog
         var list = new List<CardSpec>();
         if (p is null) return list;
         string v = (filterId ?? "").Trim();
-        if (IsCardGroupFilter(v)) return CardGroupCards(p, v);
-        if (IsKeywordFilter(v)) return KeywordGroupCards(p, v);
+        if (IsCardCollectionFilter(v)) return CardCollectionCards(p, v);
         foreach (var c in p.AllCards)
         {
             if (c is null || c.IsVanillaCard) continue;
@@ -1619,6 +1682,9 @@ public static class EffectCatalog
                 list.Add(new SpawnFilterOption(GroupFilterPrefix + g.Id, $"组：{name}", name));
             }
         }
+        // V0.3.174：卡牌上写了「自定义标签」的，每个标签多一条「标签：X」（同样展开成卡类名单）
+        foreach (var tag in CustomTagNames(p))
+            list.Add(new SpawnFilterOption(TagFilterPrefix + tag, $"标签：{tag}（带这个标签的那几张牌）", tag));
         return list;
     }
 
@@ -1680,6 +1746,7 @@ public static class EffectCatalog
     {
         if (IsKeywordFilter(v)) return KeywordFilterName(v);
         if (IsCardGroupFilter(v)) return CardGroupFilterName(null, v);
+        if (IsCustomTagFilter(v)) return CustomTagFilterName(v);
         foreach (var f in SpawnFilters)
             if (string.Equals(f.Id, v ?? "", StringComparison.Ordinal)) return f.Zh;
         return "不限";
@@ -1700,6 +1767,7 @@ public static class EffectCatalog
                     return string.IsNullOrWhiteSpace(spec.Name) ? k : spec.Name.Trim();
         }
         if (IsCardGroupFilter(v)) return CardGroupFilterName(p, v);
+        if (IsCustomTagFilter(v)) return CustomTagFilterName(v);
         return SpawnFilterZh(v);
     }
 
@@ -1786,6 +1854,7 @@ public static class EffectCatalog
         // 自定义关键词 / 组那一组：这两样是不是真的存在于配置里由「空组」那条检查负责，这里只认前缀
         if (IsKeywordFilter(id)) return true;
         if (IsCardGroupFilter(id)) return true;
+        if (IsCustomTagFilter(id)) return true;   // V0.3.174：标签也是「生成期展开成名单」那一类
         // V0.2.204：类型那几档不再手写死（以前这里漏了「任务牌」，于是轮廓上能选、校验器却说「认不出来」）——
         // 直接认「内置范围限定」里除「不限」以外的 Id，两边永远是同一份清单。
         return SpawnFilters.Any(f => f.Id.Length > 0 && string.Equals(f.Id, id, StringComparison.Ordinal));
@@ -2717,3 +2786,4 @@ public static class EffectCatalog
         catch { return Array.Empty<PowerEntry>(); }
     }
 }
+

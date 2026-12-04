@@ -902,7 +902,23 @@
                                           ToolTip="亡灵契约师那只骷髅随从「奥斯提」的攻击牌用的标签（碎骨 / 戳击 / 重压 / 榨取…）；本体多张牌按它计数"/>
                                 <CheckBox Content="Shiv（小刀）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding TagShiv}"
                                           ToolTip="静默猎手的小刀用的标签；精准 / 幻影之刃 / 刀刃陷阱 这些按它生效"/>
+                                <!-- V0.3.174：本体 CardTag 剩下那 4 个取值（以前只在枚举表里，界面没摆出来） -->
+                                <CheckBox Content="Wah（哇）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding TagWah}"
+                                          ToolTip="本体「哇叽啾」那套卡牌（WahKi / WahCho / WahChoKi…）用的标签；本体多张牌按它计数"/>
+                                <CheckBox Content="Cho（啾）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding TagCho}"
+                                          ToolTip="本体「哇叽啾」那套卡牌（WahCho / WahChoKi…）用的标签"/>
+                                <CheckBox Content="Ki（叽）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding TagKi}"
+                                          ToolTip="本体「哇叽啾」那套卡牌（KiHop / WahChoKi…）用的标签"/>
+                                <CheckBox Content="Shoot（射击）" Style="{StaticResource Check}" Margin="0,2,14,2" IsChecked="{Binding TagShoot}"
+                                          ToolTip="本体「射击」那套卡牌（FoolishShot / RainShot…）用的标签"/>
                             </WrapPanel>
+                            <TextBlock Text="自定义标签（给「范围界定」筛牌用；用逗号 / 顿号分隔）" Style="{StaticResource Label}" FontWeight="Bold" Margin="6,10,6,0" TextWrapping="Wrap"/>
+                            <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="6,0,6,2"
+                                       Text="这里写的标签是**编辑器自己的概念**（本体 CardTag 是封闭枚举，模组加不了新值）。效果里的「范围界定」会出现「标签：剑」这样一档，选中后就只对写了这个标签的牌生效；生成时会展开成这些牌的类名名单（和「组」「自定义关键词」同一套）。"/>
+                            <TextBox Style="{StaticResource Field}" Margin="6,2,0,0" IsEnabled="{Binding ValueEditable}"
+                                     TextChanged="OnCardCustomTagsChanged"
+                                     Text="{Binding CustomTagsText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="例：剑、元素、蓄能 —— 逗号 / 顿号 / 分号 / 换行都能分隔；大小写不敏感、自动去重。"/>
                             <TextBlock Text="升级后的关键字（不变 / 升级后获得 / 升级后失去）" Style="{StaticResource Label}" FontWeight="Bold" Margin="6,10,6,0"/>
                             <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="6,0,6,2"
                                        Text="本体就是这么做的：残影升级后获得「固有」、幻影升级后失去「虚无」、寒冰升级后失去「消耗」。升级后才生效，升级前不受影响。"/>

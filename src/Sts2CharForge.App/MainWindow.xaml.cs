@@ -2730,6 +2730,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		SetStatus($"已删除 {picked.Count} 个参数。用到它们的公式） M*3 这种）会变成「认不出来的参数」，校验器会提醒你。");
 	}
 
+	/// <summary>V0.3.174：改了卡牌的「自定义标签」→「范围界定」下拉里的「标签：X」要立刻出现 / 消失。</summary>
+	private void OnCardCustomTagsChanged(object sender, TextChangedEventArgs e) => Raise("SpawnFilters");
+
 	/// <summary>「新建组」：建一个可以改名字的组（名字只影响生成器里的查看）。 /summary>
 	private void OnAddCardGroup(object sender, RoutedEventArgs e)
 	{
@@ -15415,6 +15418,65 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("校验器：遗物筛选的那一组里一张牌都没有 → **错误**拦住（不会静默生成一条永远不触发的时机）",
 					ProfileValidator.Validate(rfEmptyProfile).Any((ValidationIssue i) => i.IsError && i.Message.Contains("只对哪类牌生效") && i.Message.Contains("一张牌都没有")),
 					"拦住了");
+			}
+			// ===== V0.3.174：卡牌「自定义标签」作为范围界定的一档 =====
+			{
+				var tgProfile = ProfileFactory.Sample();
+				var tgSword = new CardSpec { Name = "标签剑卡", ClassName = "UiCheckTagSword", Cost = 1, CardType = "Attack", Rarity = "Common", InCardPool = true };
+				tgSword.CustomTagsText = "剑, 元素";
+				tgSword.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 6m, TargetSide = "Enemy" });
+				tgProfile.Cards.Add(tgSword);
+				var tgPlain = new CardSpec { Name = "标签普通卡", ClassName = "UiCheckTagPlain", Cost = 1, CardType = "Skill", Rarity = "Common", InCardPool = true };
+				tgPlain.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+				tgProfile.Cards.Add(tgPlain);
+				Check("V0.3.174：卡牌「自定义标签」按逗号 / 顿号分隔、去重去空（界面文本框直接绑它）",
+					tgSword.CustomTagList.Count == 2 && tgSword.CustomTagList.Contains("剑") && tgSword.CustomTagList.Contains("元素")
+					&& tgSword.CustomTagsText.Contains("剑") && tgPlain.CustomTagList.Count == 0,
+					tgSword.CustomTagsText);
+				var tgFilters = EffectCatalog.SpawnFiltersFor(tgProfile);
+				Check("V0.3.174：范围界定下拉里出现「标签：剑 / 标签：元素」两档",
+					tgFilters.Any((SpawnFilterOption f) => f.Id == "Tag:剑") && tgFilters.Any((SpawnFilterOption f) => f.Id == "Tag:元素"),
+					string.Join(" | ", tgFilters.Where((SpawnFilterOption f) => f.Id.StartsWith("Tag:", StringComparison.Ordinal)).Select((SpawnFilterOption f) => f.Id)));
+				Check("V0.3.174：标签筛选的中文名就是标签本身（卡面描述写「只限剑牌」而不是英文前缀）",
+					EffectCatalog.SpawnFilterZhFor(tgProfile, "Tag:剑") == "剑"
+					&& EffectCatalog.CustomTagCards(tgProfile, "Tag:剑").Count == 1
+					&& EffectCatalog.CustomTagCards(tgProfile, "Tag:元素").Single().ClassName == "UiCheckTagSword",
+					EffectCatalog.SpawnFilterZhFor(tgProfile, "Tag:剑"));
+				// 生成端：减费 / 随机生成都只认带这个标签的牌（展开成显式名单）
+				var tgUser = new CardSpec { Name = "标签减费卡", ClassName = "UiCheckTagCost", Cost = 1, CardType = "Skill", Rarity = "Common", InCardPool = true };
+				tgUser.Effects.Add(new EffectSpec { Kind = "CostDown", Amount = 2m, SpawnFilter = "Tag:剑", TargetSide = "Self" });
+				tgProfile.Cards.Add(tgUser);
+				string tgCostSrc = CSharpCodeGen.CardSource(tgProfile, tgUser, tgProfile.Cards.Count - 1);
+				Check("V0.3.174：「减少卡牌费用」范围选「标签：剑」→ 只列出带这个标签的那张牌（不含没标签的）",
+					tgCostSrc.Contains("ModelDb.Card<UiCheckTagSword>().Id", StringComparison.Ordinal)
+					&& !tgCostSrc.Contains("UiCheckTagPlain", StringComparison.Ordinal),
+					tgCostSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CostDownPower.Create"))?.Trim() ?? "(没生成)");
+				var tgSpawn = new CardSpec { Name = "标签生成卡", ClassName = "UiCheckTagSpawn", Cost = 1, CardType = "Skill", Rarity = "Common", InCardPool = true };
+				tgSpawn.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Tag:元素", TargetSide = "Self" });
+				tgProfile.Cards.Add(tgSpawn);
+				string tgSpawnSrc = CSharpCodeGen.CardSource(tgProfile, tgSpawn, tgProfile.Cards.Count - 1);
+				Check("V0.3.174：「生成卡牌」随机范围选「标签：元素」→ 候选池只放那张牌",
+					tgSpawnSrc.Contains("new List<CardModel> { ModelDb.Card<UiCheckTagSword>() }", StringComparison.Ordinal),
+					tgSpawnSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__genPool"))?.Trim() ?? "(没生成)");
+				// 标签被删光（没有牌带它）→ 校验器报错，不静默生成永远不成立的判据
+				var tgStale = ProfileFactory.Sample();
+				var tgStaleRelic = new RelicSpec { Name = "标签过期遗物", ClassName = "UiCheckTagStale", Trigger = "PlayerTurnStart" };
+				tgStaleRelic.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, SpawnFilter = "Tag:剑", SelectPile = "Hand", TargetSide = "Self" });
+				tgStale.Relics.Add(tgStaleRelic);
+				Check("V0.3.174：没有任何牌带这个标签时 → 校验器报错（效果会什么都不做，不静默）",
+					ProfileValidator.Validate(tgStale).Any((ValidationIssue i) => i.IsError && i.Message.Contains("标签")),
+					"拦住了");
+				// 本体那 4 个新露出来的标签
+				var tgVanilla = new CardSpec { Name = "本体标签卡", ClassName = "UiCheckTagVanilla", Cost = 1, CardType = "Attack", Rarity = "Common", InCardPool = true };
+				tgVanilla.TagWah = true; tgVanilla.TagCho = true; tgVanilla.TagKi = true; tgVanilla.TagShoot = true;
+				tgVanilla.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 4m, TargetSide = "Enemy" });
+				var tgVanillaProfile = ProfileFactory.Sample();
+				tgVanillaProfile.Cards.Add(tgVanilla);
+				string tgVanillaSrc = CSharpCodeGen.CardSource(tgVanillaProfile, tgVanilla, tgVanillaProfile.Cards.Count - 1);
+				Check("V0.3.174：界面上露出来的 Wah / Cho / Ki / Shoot 四个本体标签会写成 CanonicalTags",
+					tgVanillaSrc.Contains("CardTag.Wah", StringComparison.Ordinal) && tgVanillaSrc.Contains("CardTag.Cho", StringComparison.Ordinal)
+					&& tgVanillaSrc.Contains("CardTag.Ki", StringComparison.Ordinal) && tgVanillaSrc.Contains("CardTag.Shoot", StringComparison.Ordinal),
+					tgVanillaSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CanonicalTags"))?.Trim() ?? "(没生成)");
 			}
 			// 生成 → 回读
 			string rfRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_relicfilter_" + Guid.NewGuid().ToString("N").Substring(0, 8));

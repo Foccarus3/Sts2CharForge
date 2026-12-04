@@ -193,6 +193,7 @@ public static class PowerTriggers
         if (IsSpecificCardFilter(f)) return "卡：" + (SpecificCardFilterClass(f) ?? f);
         if (EffectCatalog.IsKeywordFilter(f)) return "关键词：" + EffectCatalog.SpawnFilterZh(f);
         if (EffectCatalog.IsCardGroupFilter(f)) return "组：" + EffectCatalog.SpawnFilterZh(f);
+        if (EffectCatalog.IsCustomTagFilter(f)) return "标签：" + EffectCatalog.SpawnFilterZh(f);   // V0.3.174
         return f switch { "Attack" => "攻击", "Skill" => "技能", "Power" => "能力", "Curse" => "诅咒", "Status" => "状态", "Quest" => "任务", _ => f };
     }
 

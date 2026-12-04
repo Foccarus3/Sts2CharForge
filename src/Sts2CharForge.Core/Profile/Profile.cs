@@ -3663,6 +3663,13 @@ public sealed class CardSpec : SpecBase, ISlotRow
     [JsonIgnore] public bool TagMinion { get => TagList.Contains("Minion"); set => SetTag("Minion", value); }
     [JsonIgnore] public bool TagOstyAttack { get => TagList.Contains("OstyAttack"); set => SetTag("OstyAttack", value); }
     [JsonIgnore] public bool TagShiv { get => TagList.Contains("Shiv"); set => SetTag("Shiv", value); }
+    // V0.3.174（用户要求「添加新的卡标签（例如打击这种）」）：本体 CardTag 剩下那 4 个取值
+    //（Wah / Cho / Ki / Shoot —— 本体 WahChoKi 那几只怪 / 三只射击牌的标签）以前只在枚举表里，
+    // 界面没摆出来。它们同样会被本体的判据认（有的还会再加「稀有度 / 名字」条件）。
+    [JsonIgnore] public bool TagWah { get => TagList.Contains("Wah"); set => SetTag("Wah", value); }
+    [JsonIgnore] public bool TagCho { get => TagList.Contains("Cho"); set => SetTag("Cho", value); }
+    [JsonIgnore] public bool TagKi { get => TagList.Contains("Ki"); set => SetTag("Ki", value); }
+    [JsonIgnore] public bool TagShoot { get => TagList.Contains("Shoot"); set => SetTag("Shoot", value); }
 
     private void SetTag(string tag, bool on)
     {
@@ -3672,6 +3679,49 @@ public sealed class CardSpec : SpecBase, ISlotRow
         Tags = list;
         Raise(nameof(TagStrike)); Raise(nameof(TagDefend)); Raise(nameof(TagMinion));
         Raise(nameof(TagOstyAttack)); Raise(nameof(TagShiv));
+        Raise(nameof(TagWah)); Raise(nameof(TagCho)); Raise(nameof(TagKi)); Raise(nameof(TagShoot));
+    }
+
+    // ===== V0.3.174：自定义标签（生成器自己的概念，给「范围界定」当一档筛选用）=====
+    //
+    // 为什么不能直接往本体 CardTag 里加值：那是本体的**封闭枚举**，模组加不了新值，本体那些
+    // `Tags.Contains(CardTag.X)` 也永远只看得到那 9 个。所以「自定义标签」是编辑器侧的概念：
+    //   · 卡牌上写几个标签（自由文本，例：剑 / 元素 / 蓄能）；
+    //   · 效果的「范围界定」下拉里会多出「标签：剑」这一档；
+    //   · 生成时**展开成卡类名单**（和「组」「自定义关键词」完全同一套），运行时不用任何新 API。
+    private List<string> _customTags = new();
+
+    /// <summary>这张牌的自定义标签（自由文本，大小写不敏感、自动去重去空）。</summary>
+    public List<string> CustomTags
+    {
+        get => _customTags;
+        set
+        {
+            if (Set(ref _customTags, value ?? new List<string>())) Raise(nameof(CustomTagsText));
+        }
+    }
+
+    /// <summary>去掉空值 / 重复 / 首尾空白的标签表（读老存档、手写 JSON 时兜底）。</summary>
+    [JsonIgnore]
+    public List<string> CustomTagList => CustomTags
+        .Where(t => !string.IsNullOrWhiteSpace(t))
+        .Select(t => t.Trim())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    /// <summary>界面那个文本框（逗号 / 顿号 / 分号 / 换行都能分隔）。</summary>
+    [JsonIgnore]
+    public string CustomTagsText
+    {
+        get => string.Join("、", CustomTagList);
+        set
+        {
+            var list = (value ?? "")
+                .Split(new[] { ',', '，', '、', ';', '；', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            CustomTags = list;
+            Raise(nameof(CustomTagsText));
+        }
     }
 
     // ===== 自定义关键词（生成器自己的概念，不是本体的 CardKeyword）=====

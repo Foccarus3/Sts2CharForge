@@ -889,7 +889,8 @@ public static class LocalizationGen
         string card = e.HasScopeCardId ? $"（只对{CardNameOf(p, e.ScopeCardId)}）" : "";
         if (!e.HasCardScope) return card;
         string name = EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter);
-        return ((EffectCatalog.IsKeywordFilter(e.SpawnFilter) || EffectCatalog.IsCardGroupFilter(e.SpawnFilter))
+        return ((EffectCatalog.IsKeywordFilter(e.SpawnFilter) || EffectCatalog.IsCardGroupFilter(e.SpawnFilter)
+                 || EffectCatalog.IsCustomTagFilter(e.SpawnFilter))
             ? $"（只限「{name}」那一组牌{(e.HasScopeCardId ? $"，只对{CardNameOf(p, e.ScopeCardId)}" : "")}）"
             : $"（只限{name}牌{(e.HasScopeCardId ? $"，只对{CardNameOf(p, e.ScopeCardId)}" : "")}）");
     }

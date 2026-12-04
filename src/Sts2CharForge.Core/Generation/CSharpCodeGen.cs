@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 
 
 using Sts2CharForge.Core.Effects;
@@ -1952,11 +1952,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     public static string SpawnPoolCond(string? filter, CharacterProfile? p)
     {
-        if (EffectCatalog.IsKeywordFilter(filter) || EffectCatalog.IsCardGroupFilter(filter))
+        if (EffectCatalog.IsCardCollectionFilter(filter))
         {
-            var group = EffectCatalog.IsCardGroupFilter(filter)
-                ? EffectCatalog.CardGroupCards(p, filter)
-                : EffectCatalog.KeywordGroupCards(p, filter);
+            var group = EffectCatalog.CardCollectionCards(p, filter);
             if (group.Count == 0) return "false";     // 这一组一张牌都没有：谁都不匹配
             var kn = Naming.From(p!);
             // ⚠⚠ V0.2.352（用户实测「变化先古牌不生效」的真因）：这里以前写的是
@@ -7663,11 +7661,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
     private static string SpawnPoolExpr(EffectSpec e, CharacterProfile? p = null, string owner = "base.Owner")
     {
         // 自定义关键词 / 组：直接列出那一组牌的类
-        if (EffectCatalog.IsKeywordFilter(e.SpawnFilter) || EffectCatalog.IsCardGroupFilter(e.SpawnFilter))
+        if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
         {
-            var group = EffectCatalog.IsCardGroupFilter(e.SpawnFilter)
-                ? EffectCatalog.CardGroupCards(p, e.SpawnFilter)
-                : EffectCatalog.KeywordGroupCards(p, e.SpawnFilter);
+            var group = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
             if (group.Count == 0)
                 return "new List<CardModel>()";
             var kn = Naming.From(p!);
@@ -7712,12 +7708,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
     public static bool ExplicitSpawnPoolBypassesCombatFilter(EffectSpec e, CharacterProfile? p)
     {
         if (p is null) return false;
-        bool isGroup = EffectCatalog.IsCardGroupFilter(e.SpawnFilter);
-        bool isKeyword = EffectCatalog.IsKeywordFilter(e.SpawnFilter);
-        if (!isGroup && !isKeyword) return false;
-        var cards = isGroup
-            ? EffectCatalog.CardGroupCards(p, e.SpawnFilter)
-            : EffectCatalog.KeywordGroupCards(p, e.SpawnFilter);
+        // V0.3.174：组 / 自定义关键词 / 自定义标签都是「生成期展开成名单」，都会绕过本体的战斗卡池过滤
+        if (!EffectCatalog.IsCardCollectionFilter(e.SpawnFilter)) return false;
+        var cards = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
         if (cards.Count == 0) return false;
         // 本体 FilterForCombat 会滤掉的稀有度（见 CardFactory.cs:159）
         return cards.Any(c => c.Rarity is "Basic" or "Ancient" or "Event");
@@ -8032,11 +8025,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 战斗里的牌是规范模型的 MemberwiseClone，Id 一样）。
         // ⚠ V0.2.247：`var` 参数只给「上一张打出的牌是某范围」那条条件用（它手里的牌不叫 c）。
         // 不传 = "c"，老存档生成出来的文本一个字节都不变。
-        if (EffectCatalog.IsKeywordFilter(f) || EffectCatalog.IsCardGroupFilter(f))
+        if (EffectCatalog.IsCardCollectionFilter(f))
         {
-            var group = EffectCatalog.IsCardGroupFilter(f)
-                ? EffectCatalog.CardGroupCards(p, f)
-                : EffectCatalog.KeywordGroupCards(p, f);
+            var group = EffectCatalog.CardCollectionCards(p, f);
             if (p is null || group.Count == 0) return "false";      // 空组 / 拿不到配置：谁也不匹配（校验器已经报过错）
             var kn = Naming.From(p);
             return string.Join(" || ", group.Select(c => $"{var}.Id == ModelDb.Card<{kn.CardClassName(p, c)}>().Id"));
@@ -12332,9 +12323,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         else if (scopeKind.Length == 0 && scope.Length > 0)
         {
-            var cards = EffectCatalog.IsCardGroupFilter(scope)
-                ? EffectCatalog.CardGroupCards(p, scope)
-                : EffectCatalog.IsKeywordFilter(scope) ? EffectCatalog.KeywordGroupCards(p, scope) : new List<CardSpec>();
+            var cards = EffectCatalog.CardCollectionCards(p, scope);
             foreach (var c in cards)
                 ids.Add($"ModelDb.Card<{n.CardClassName(p, c)}>().Id");
         }
@@ -16815,6 +16804,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
     }
 }
+
 
 
 
