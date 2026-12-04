@@ -866,11 +866,37 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	private static bool InsertParamMenuHasEnergyIcon() =>
 		ExtraInsertTokens.Any(t => t.Token == "{Energy:energyIcons()}");
 
+	/// <summary>自检用（V0.3.177）：「填入参数…」里有没有「额外资源量图标」那一条。</summary>
+	private bool InsertParamMenuHasExtraResourceIcon() =>
+		ExtraInsertTokensFor().Any(t => t.Token.Contains("_extra_resource_icon.png", StringComparison.Ordinal)
+			|| t.Token.Contains("sprite_fonts/star_icon.png", StringComparison.Ordinal));
+
 	/// <summary>「填入参数…」菜单里**界面额外加**的占位符（不属于「效果声明过的变量」）。</summary>
 	private static readonly List<(string Token, string Desc)> ExtraInsertTokens = new()
 	{
 		(LocalizationGen.EnergyIconToken, "能量图标（换成一个你角色颜色的能量图标；可以写在「获得 2 点」后面）"),
 	};
+
+	/// <summary>
+	/// V0.3.177（用户要求「填入参数加一个像能量图标那样的额外资源量图标」）：
+	/// 额外资源量图标。上传过图标时用它那份 **24×24 内联版**（ArtGenerator 会把图缩成 24×24 放进
+	/// <c>images/packed/sprite_fonts/</c>，和本体 star_icon.png 同一个位置 / 同一个尺寸，[img] 不会撑爆排版）；
+	/// 没上传时退回本体那颗星星（路径一定存在），并提示去哪换。
+	/// 只在这个存档**开了额外资源量**时出现（没开就没有这个资源，插进去也没意义）。
+	/// </summary>
+	private List<(string Token, string Desc)> ExtraInsertTokensFor()
+	{
+		var list = new List<(string Token, string Desc)>(ExtraInsertTokens);
+		var res = Profile?.ExtraResource;
+		if (res is null || !res.Enabled) return list;
+		string? inline = ArtGenerator.ExtraResourceIconInlineResPath(Profile!);
+		if (inline is not null)
+			list.Add(($"[img]{inline}[/img]", "额外资源量图标（你上传的那张，已自动缩成 24×24；可以写在「获得 2 点」后面）"));
+		else
+			list.Add(("[img]res://images/packed/sprite_fonts/star_icon.png[/img]",
+				"额外资源量图标（还没上传图标，先用本体那颗星星；想要自己的图标就到「额外资源量」页上传，再回来重新插入一次）"));
+		return list;
+	}
 	private void OnInsertParam(object sender, RoutedEventArgs e)
 	{
 		if (sender is not Button btn || btn.Tag is not TextBox box) return;
@@ -897,7 +923,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		// 图标由本体 EnergyIconsFormatter 按**你角色的能量颜色**画，所以这里只给写法、不塞资源路径。
 		// 特意加在**界面这一层**：CSharpCodeGen.ParamHints 是「这条效果真的声明过的变量」，
 		// 校验器拿它比对卡面占位符，混进一条非变量会让校验误报。
-		hints.AddRange(ExtraInsertTokens);
+		hints.AddRange(ExtraInsertTokensFor());
 		if (which == "CustomPowerDescription")
 		{
 			hints.RemoveAll(h => h.Token is "{Amount}" or "{=Amount*2}");
@@ -29617,6 +29643,48 @@ public sealed record TriggerScopeOption(string Id, string Display);
 								.Any(h => h.Token.Contains("energyIcons")), "没混入");
 						Check("V0.2.277：「填入参数…」菜单里会多一条能量图标（界面那层加）",
 							ExtraInsertTokens.Any(x => x.Token == LocalizationGen.EnergyIconToken), LocalizationGen.EnergyIconToken);
+						// ===== V0.3.177（用户要求「填入参数加一个像能量图标那样的额外资源量图标」）=====
+						{
+							bool keptEnabled = Profile.ExtraResource.Enabled;
+							string keptIcon = Profile.ExtraResource.Icon ?? "";
+							try
+							{
+								Profile.ExtraResource.Enabled = false;
+								Check("V0.3.177：没开额外资源量时，「填入参数…」里不出现资源图标（没有这个资源可插）",
+									!InsertParamMenuHasExtraResourceIcon(), "没出现");
+								Profile.ExtraResource.Enabled = true;
+								Profile.ExtraResource.Icon = "";
+								string noIconToken = ExtraInsertTokensFor().Select(x => x.Token).FirstOrDefault(t => t.Contains("sprite_fonts/")) ?? "";
+								Check("V0.3.177：开了额外资源量但还没上传图标 → 插本体星星那颗（路径一定存在，不会排版报错）",
+									noIconToken == "[img]res://images/packed/sprite_fonts/star_icon.png[/img]",
+									noIconToken.Length > 0 ? noIconToken : "(没找到)");
+								Profile.ExtraResource.Icon = @"C:\fake\ui_check_extra_resource.png";
+								string slug = Naming.From(Profile).CharSlug;
+								string withIconToken = ExtraInsertTokensFor().Select(x => x.Token).FirstOrDefault(t => t.Contains("_extra_resource_icon.png")) ?? "";
+								Check("V0.3.177：上传过图标 → 插的是那份 24×24 内联图（sprite_fonts/<角色>_extra_resource_icon.png）",
+									withIconToken == $"[img]res://images/packed/sprite_fonts/{slug}_extra_resource_icon.png[/img]",
+									withIconToken.Length > 0 ? withIconToken : "(没找到)");
+								// 生成后要原样留在本地化里（[img] 是 RichTextLabel 的 BBCode，不能被转义坏）
+								var riProf = ProfileFactory.Sample();
+								riProf.ExtraResource.Enabled = true;
+								var riCard = new CardSpec
+								{
+									Name = "自检资源图标", ClassName = "UiResIconCard", CardType = "Skill", Rarity = "Common", Cost = 1,
+									InCardPool = true, CustomDescription = "获得 2 点[img]res://images/packed/sprite_fonts/star_icon.png[/img]。",
+									CustomDescriptionReplaces = true,
+								};
+								riProf.Cards.Add(riCard);
+								string riJson = LocalizationGen.CardsJson(riProf);
+								Check("V0.3.177：资源图标写进卡描述后原样生成（[img]…[/img] 不被转义）",
+									riJson.Contains("[img]res://images/packed/sprite_fonts/star_icon.png[/img]", StringComparison.Ordinal),
+									"生成进本地化了");
+							}
+							finally
+							{
+								Profile.ExtraResource.Enabled = keptEnabled;
+								Profile.ExtraResource.Icon = keptIcon;
+							}
+						}
 					}
 					// ===== V0.2.278（用户要求「效果加个即死」）=====
 					{
