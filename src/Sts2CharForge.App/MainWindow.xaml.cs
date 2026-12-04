@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Collections;
 using System.Collections.Generic;
@@ -17789,6 +17789,51 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("上限补丁把「装得下」和「到顶」分开处理（装得下时一个数都不改）",
 			capPatch.Contains("if (amount <= (decimal)room) return true;") && capPatch.Contains("if (room <= 0) { amount = 0m; return true; }"),
 			"增量夹取逻辑");
+		// ===== V0.3.176（用户报「两个存档都用额外资源量时，两个模组的额外资源会互相影响（包括图标和上限）」）=====
+		Check("V0.3.176：上限补丁先判断**角色归属**——只夹自己角色的玩家（别的模组角色的星星一点都不动）",
+			capPatch.Contains("if (player.Character is not ", StringComparison.Ordinal) && capPatch.Contains(") return true;", StringComparison.Ordinal),
+			capPatch.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("player.Character is not"))?.Trim() ?? "(没有归属判断)");
+		Check("V0.3.176：读 player.PlayerCombatState.Stars 之前**判空**（非战斗状态下加星不再空引用）",
+			System.Text.RegularExpressions.Regex.IsMatch(capPatch, @"PlayerCombatState is null\) return true;[\s\S]{0,400}?PlayerCombatState\.Stars"),
+			"判空在读数之前");
+		{
+			var resA = ProfileFactory.Sample();
+			resA.CharacterClass = "UiCheckResA";
+			resA.ModId = "UiCheckResAMod";
+			resA.ExtraResource.Enabled = true;
+			resA.ExtraResource.Max = 5;
+			var resB = ProfileFactory.Sample();
+			resB.CharacterClass = "UiCheckResB";
+			resB.ModId = "UiCheckResBMod";
+			resB.ExtraResource.Enabled = true;
+			resB.ExtraResource.Max = 3;
+			string patchA = CSharpCodeGen.StarCapPatchSource(resA);
+			string patchB = CSharpCodeGen.StarCapPatchSource(resB);
+			Check("V0.3.176：两个角色的上限补丁各自只认自己的角色类（A 不认 B、B 不认 A）",
+				patchA.Contains("player.Character is not UiCheckResA", StringComparison.Ordinal)
+				&& patchB.Contains("player.Character is not UiCheckResB", StringComparison.Ordinal)
+				&& !patchA.Contains("UiCheckResB", StringComparison.Ordinal) && !patchB.Contains("UiCheckResA", StringComparison.Ordinal),
+				"各自的归属判断");
+			string uiA = CSharpCodeGen.ExtraResourceUiSource(resA);
+			string uiB = CSharpCodeGen.ExtraResourceUiSource(resB);
+			Check("V0.3.176：计数器 / 名字 / 提示的 meta 键按角色区分（以前两个模组都叫 forge_extra_resource_mine，会互删标记 → 图标不生效）",
+				uiA != uiB
+				&& uiA.Contains("_forge_extra_resource_mine", StringComparison.Ordinal)
+				&& uiB.Contains("_forge_extra_resource_mine", StringComparison.Ordinal)
+				&& !uiA.Contains("\"forge_extra_resource_mine\"", StringComparison.Ordinal)
+				&& !uiA.Contains("\"forge_extra_resource_name\"", StringComparison.Ordinal)
+				&& !uiA.Contains("\"forge_extra_resource_tip\"", StringComparison.Ordinal),
+				uiA.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("MineMeta ="))?.Trim() ?? "(没生成)");
+			// 扣资源那条路也要判空（非战斗状态没有 PlayerCombatState）
+			var spendProf = ProfileFactory.Sample();
+			var spendRelic = new RelicSpec { Name = "扣资源遗物", ClassName = "UiCheckResSpend", Trigger = "PlayerTurnStart" };
+			spendRelic.Effects.Add(new EffectSpec { Kind = "ExtraResource", Amount = -2m, TargetSide = "Self" });
+			spendProf.Relics.Add(spendRelic);
+			string spendSrc = CSharpCodeGen.RelicSource(spendProf, spendRelic, 0);
+			Check("V0.3.176：扣额外资源量之前也判空（不再直接读 PlayerCombatState.Stars）",
+				spendSrc.Contains("if (base.Owner.PlayerCombatState is not null) await PlayerCmd.SetStars", StringComparison.Ordinal),
+				spendSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("SetStars"))?.Trim() ?? "(没生成)");
+		}
 		string capPower = CSharpCodeGen.StarCapPowerSource(capProf);
 		Check("上限加成状态不显示在状态栏里", capPower.Contains("IsVisibleInternal => false;"), "隐藏状态");
 		Check("上限加成只在本场战斗有效（战斗结束移除）", capPower.Contains("AfterCombatEnd(CombatRoom room)") && capPower.Contains("PowerCmd.Remove(this)"), "战斗结束清掉");

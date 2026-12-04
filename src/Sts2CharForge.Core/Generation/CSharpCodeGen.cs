@@ -443,6 +443,14 @@ public static class {{n.CharClass}}ForgeStarCapPatch
     {
         if (amount <= 0m) return true;
         if (player?.Creature is null) return true;
+        // V0.3.176（用户报「两个存档都用额外资源量时，两个模组的上限会互相影响」）：
+        // 这里以前**不判断角色归属** —— 两个都开了额外资源量的模组同时装时，
+        // 两个补丁都会对**所有玩家**的星星按各自的上限夹一遍，谁后跑谁说了算（上限被对方压低/放宽）。
+        // 现在只夹「玩的是本模组角色」的那一个玩家：别人的星星一点都不动。
+        if (player.Character is not {{n.CharClass}}) return true;
+        // V0.3.176（别人反馈的空引用）：非战斗状态（PlayerCombatState 还没建）时读 .Stars 会空引用。
+        // 星星本来就只在战斗里有意义，没建就原样放行。
+        if (player.PlayerCombatState is null) return true;
         int cap = ExtraResourceUiConst.MaxAmount;
         if (cap <= 0) return true;                       // 0 = 不限
         // 运行时加成：那个隐藏状态的层数（「增加额外资源量上限值」效果涨的就是它）
@@ -498,10 +506,10 @@ internal static class ExtraResourceUiConst
     internal const int NameFontSize = 18;
 
     /// <summary>标记「这个计数器属于我们的角色」。</summary>
-    internal const string MineMeta = "forge_extra_resource_mine";
+    internal const string MineMeta = "{{n.CharEntry}}_forge_extra_resource_mine";
 
     /// <summary>标记「这个计数器已经改造过」（节点可能多次进出场景树，重复改会叠出好几个名字）。</summary>
-    internal const string AppliedMeta = "forge_extra_resource_ui";
+    internal const string AppliedMeta = "{{n.CharEntry}}_forge_extra_resource_ui";
 
     /// <summary>
     /// 悬停提示用的键（**我们自己**的键，不是本体的 STAR_COUNT.*）。
@@ -792,9 +800,9 @@ internal static class ExtraResourceUi
         }
     }
 
-    private const string TipAppliedMeta = "forge_extra_resource_tip";
+    private const string TipAppliedMeta = "{{n.CharEntry}}_forge_extra_resource_tip";
 
-    private const string NameLabelMeta = "forge_extra_resource_name";
+    private const string NameLabelMeta = "{{n.CharEntry}}_forge_extra_resource_name";
 
     /// <summary>
     /// 在计数器最下面那条加一句「资源名」（复制本体的数字标签，字体 / 描边都跟着本体）。
@@ -906,7 +914,7 @@ internal static class ExtraResourceUi
 [HarmonyLib.HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Combat.NStarCounter), nameof(MegaCrit.Sts2.Core.Nodes.Combat.NStarCounter._Process))]
 public static class ExtraResourceCounterKeepPatch
 {
-    private const string LoggedMeta = "forge_extra_resource_ui_logged";
+    private const string LoggedMeta = "{{n.CharEntry}}_forge_extra_resource_ui_logged";
 
     [HarmonyLib.HarmonyPostfix]
     private static void AfterProcess(MegaCrit.Sts2.Core.Nodes.Combat.NStarCounter __instance)
@@ -15149,7 +15157,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 else if (e.Amount >= 0)
                     w.Line($"await PlayerCmd.GainStars({Lit.Dec(e.Amount)}, base.Owner);");
                 else
-                    w.Line($"await PlayerCmd.SetStars(System.Math.Max(0m, (decimal)base.Owner.PlayerCombatState.Stars - {Lit.Dec(-e.Amount)}), base.Owner);");
+                    // V0.3.176：非战斗状态下 PlayerCombatState 可能还没建 —— 读 .Stars 要判空（以前会空引用）
+                    w.Line($"if (base.Owner.PlayerCombatState is not null) await PlayerCmd.SetStars(System.Math.Max(0m, (decimal)base.Owner.PlayerCombatState.Stars - {Lit.Dec(-e.Amount)}), base.Owner);");
                 break;
 
             case "ApplyPower":
@@ -16709,7 +16718,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 else if (e.Amount >= 0)
                     w.Line($"await PlayerCmd.GainStars({Lit.Dec(e.Amount)}, base.Owner);");
                 else
-                    w.Line($"await PlayerCmd.SetStars(System.Math.Max(0m, (decimal)base.Owner.PlayerCombatState.Stars - {Lit.Dec(-e.Amount)}), base.Owner);");
+                    // V0.3.176：非战斗状态下 PlayerCombatState 可能还没建 —— 读 .Stars 要判空（以前会空引用）
+                    w.Line($"if (base.Owner.PlayerCombatState is not null) await PlayerCmd.SetStars(System.Math.Max(0m, (decimal)base.Owner.PlayerCombatState.Stars - {Lit.Dec(-e.Amount)}), base.Owner);");
                 break;
             case "ApplyPower":
                 if (potionTarget == "AllEnemies")
