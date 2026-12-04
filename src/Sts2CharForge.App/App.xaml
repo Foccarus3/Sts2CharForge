@@ -109,6 +109,57 @@
         </Style>
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="{DynamicResource UiText}"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <!-- V0.3.173（用户报「深色模式下的勾也是黑色的，看不清哪个有勾」）：
+                 系统默认模板那只勾是写死的黑勾，深色底上等于看不见（文字会跟着 UiText 变亮，勾不会）。
+                 这里换成自己的模板：方框 / 勾 / 半选横线全部用主题资源（UiFieldBg / UiBorder / UiAccent），
+                 浅色是深蓝勾、深色是浅蓝勾，两边都看得清。 -->
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="Box" Grid.Column="0" Width="15" Height="15" CornerRadius="2"
+                                    VerticalAlignment="Center"
+                                    Background="{DynamicResource UiFieldBg}"
+                                    BorderBrush="{DynamicResource UiBorder}"
+                                    BorderThickness="1">
+                                <Grid>
+                                    <Path x:Name="Tick" Margin="1" Visibility="Collapsed"
+                                          Data="M 0,5.5 L 4,9.5 L 11,1.5"
+                                          Stroke="{DynamicResource UiAccent}" StrokeThickness="2"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                    <!-- 三态里的「半选」：一根横线（和默认模板同一个观感） -->
+                                    <Rectangle x:Name="Dash" Width="7" Height="2" Visibility="Collapsed"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Fill="{DynamicResource UiAccent}"/>
+                                </Grid>
+                            </Border>
+                            <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                              RecognizesAccessKey="True"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="{x:Null}">
+                                <Setter TargetName="Dash" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource UiAccent}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Box" Property="Opacity" Value="0.5"/>
+                                <Setter Property="Opacity" Value="0.7"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style TargetType="ListBox">
             <Setter Property="Background" Value="{DynamicResource UiFieldBg}"/>
@@ -221,7 +272,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource UiBorder}"/>
             <Setter Property="Template" Value="{StaticResource ThemedComboBoxTemplate}"/>
         </Style>
-        <Style TargetType="CheckBox" x:Key="Check">
+        <Style TargetType="CheckBox" x:Key="Check" BasedOn="{StaticResource {x:Type CheckBox}}">
             <Setter Property="Margin" Value="0,4,12,4"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Foreground" Value="{DynamicResource UiText}"/>

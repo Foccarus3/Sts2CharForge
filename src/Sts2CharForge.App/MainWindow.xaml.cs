@@ -1666,6 +1666,83 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		}
 	}
 
+	// ===== V0.3.173：勾选框在两种主题下的样子（开发用截图，不参与生成、不写存档）=====
+	// 用户报「深色模式下的勾也是黑色的，看不清哪个有勾」。这张图把浅色 / 深色各一排勾选框
+	// （未勾 / 已勾 / 三态半选 / 禁用）渲染出来，肉眼确认「勾看得见」。
+	public void ShotCheckBoxes(string path)
+	{
+		SuppressClosePromptForTest = true;
+		bool oldDark = _uiDarkMode;
+		var rows = new StackPanel();
+		try
+		{
+			foreach (bool dark in new[] { false, true })
+			{
+				_uiDarkMode = dark;
+				ApplyUiThemeBrushes();
+				// ⚠ 必须**当场**渲染：DynamicResource 是在渲染那一刻解析的，
+				// 等两段都建好、再统一渲染时资源已经切回浅色了（两段都会变白）。
+				var section = BuildCheckBoxSection(dark ? "深色主题（勾 = UiAccent 浅蓝）" : "浅色主题（勾 = UiAccent 深蓝）", dark);
+				var host = new Border { Padding = new Thickness(6) };
+				host.SetResourceReference(Border.BackgroundProperty, "UiWindowBg");
+				host.Child = section;
+				host.Measure(new Size(560, 140));
+				host.Arrange(new Rect(0, 0, 560, Math.Max(120, host.DesiredSize.Height)));
+				host.UpdateLayout();
+				int w = 560;
+				int h = Math.Max(120, (int)Math.Ceiling(host.DesiredSize.Height));
+				var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+				bmp.Render(host);
+				rows.Children.Add(new Image { Source = bmp, Width = w, Height = h, Margin = new Thickness(0, 0, 0, 6) });
+			}
+		}
+		finally
+		{
+			_uiDarkMode = oldDark;
+			ApplyUiThemeBrushes();
+		}
+		// 合成：两段已经是位图了，最后统一排一次即可
+		var root = new Border { Padding = new Thickness(10), Child = rows };
+		root.SetResourceReference(Border.BackgroundProperty, "UiWindowBg");
+		root.Measure(new Size(580, 400));
+		root.Arrange(new Rect(0, 0, 580, 400));
+		root.UpdateLayout();
+		ShotElementTo(root, path);
+	}
+
+	private static FrameworkElement BuildCheckBoxSection(string title, bool dark)
+	{
+		var panel = new StackPanel { Margin = new Thickness(8) };
+		var caption = new TextBlock { Text = title, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
+		caption.SetResourceReference(TextBlock.ForegroundProperty, "UiText");
+		panel.Children.Add(caption);
+		var wrap = new WrapPanel();
+		CheckBox Make(string text, bool? state, bool enabled = true)
+		{
+			var cb = new CheckBox { Content = text, IsChecked = state, IsEnabled = enabled, Margin = new Thickness(0, 4, 18, 4), VerticalAlignment = VerticalAlignment.Center };
+			cb.Style = (Style?)Application.Current?.Resources["Check"];
+			return cb;
+		}
+		wrap.Children.Add(Make("没勾", false));
+		wrap.Children.Add(Make("已勾", true));
+		wrap.Children.Add(Make("半选（三态）", null));
+		wrap.Children.Add(Make("禁用", true, enabled: false));
+		panel.Children.Add(wrap);
+		var note = new TextBlock
+		{
+			Text = dark ? "深色底：勾是浅蓝，方框 / 边框跟着主题走" : "浅色底：勾是深蓝",
+			Margin = new Thickness(0, 6, 0, 0),
+			FontSize = 11,
+		};
+		note.SetResourceReference(TextBlock.ForegroundProperty, "UiMuted");
+		panel.Children.Add(note);
+		var box = new Border { Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 8), Child = panel };
+		box.SetResourceReference(Border.BackgroundProperty, "UiFieldBg");
+		box.SetResourceReference(Border.BorderBrushProperty, "UiBorder");
+		box.BorderThickness = new Thickness(1);
+		return box;
+	}
+
 	private static void ShotElementTo(FrameworkElement element, string path)
 	{
 		element.UpdateLayout();
@@ -12706,6 +12783,49 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			AppVersion.Current.StartsWith("V", StringComparison.Ordinal) && AppVersion.Current.Length >= 5
 			&& AppVersion.Current.Count((char c) => c == '.') >= 2, AppVersion.Current);
 		Check("窗口标题里带版本号", Title.Contains(AppVersion.Current, StringComparison.Ordinal), Title);
+		// ===== V0.3.173（用户报「深色模式下的勾也是黑色的，看不清哪个有勾」）=====
+		// 系统默认模板的勾是写死的黑勾：文字跟着 UiText 变亮、勾不变 → 深色底上看不见。
+		// 现在换成自己的模板（方框 / 勾 / 半选线全用主题资源）。这里钉住两件事：
+		//   ① 勾真的存在（模板里有 Tick，勾上后可见）；
+		//   ② 它的颜色**跟着主题资源走**（把 UiAccent 换掉，勾立刻变成新颜色 —— 深色模式就是这么变亮的）。
+		{
+			var cbProbe = new CheckBox { IsChecked = true, Content = "自检勾" };
+			var cbHost = new System.Windows.Controls.Grid();
+			cbHost.Children.Add(cbProbe);
+			cbHost.Measure(new System.Windows.Size(200, 40));
+			cbHost.Arrange(new System.Windows.Rect(0, 0, 200, 40));
+			cbProbe.ApplyTemplate();
+			var tick = cbProbe.Template?.FindName("Tick", cbProbe) as System.Windows.Shapes.Path;
+			Check("V0.3.173：勾选框用自己的模板（有 Tick 那只勾，勾上后可见）",
+				tick is not null && tick.Visibility == Visibility.Visible,
+				tick is null ? "(模板里没有 Tick)" : "Tick 可见");
+			var res = Application.Current?.Resources;
+			var accentKey = "UiAccent";
+			object? oldAccent = res?[accentKey];
+			bool follows = false;
+			// 动态资源是沿可视树往下通知的：探针必须**真的挂进窗口**里才能收到资源变化，
+			// 否则只能看到「挂载那一刻」解析出来的颜色（那样测不出「跟着主题变」）。
+			bool attached = false;
+			try
+			{
+				RootHost.Children.Add(cbHost);
+				attached = true;
+				var darkTick = new SolidColorBrush(Color.FromRgb(0x9C, 0xC7, 0xF0));   // 深色模式那个浅蓝
+				if (res is not null) res[accentKey] = darkTick;
+				for (int i = 0; i < 6 && !follows; i++)
+				{
+					cbProbe.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+					follows = tick?.Stroke is SolidColorBrush s && s.Color == darkTick.Color;
+				}
+			}
+			finally
+			{
+				if (attached) RootHost.Children.Remove(cbHost);
+				if (res is not null && oldAccent is not null) res[accentKey] = oldAccent;
+			}
+			Check("V0.3.173：勾的颜色跟着主题资源（UiAccent）走 —— 深色模式会变浅，不会还是黑勾",
+				follows, follows ? "跟着变" : "没跟着变（还是写死的颜色）");
+		}
 		// ===== V0.2.240：小屏幕适配（用户反馈「有一些人的屏幕小，就会发生有一些地方被遮挡」）=====
 		// 三件事：① 窗口能被压进屏幕可用区域（MinWidth/MinHeight 也别大到放不下）；② 按屏幕自动挑缩放档；
 		// ③ 顶栏有「界面缩放」下拉，改了立刻生效（LayoutTransform —— 布局跟着缩，文字不糊）。

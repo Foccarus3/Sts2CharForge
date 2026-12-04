@@ -140,6 +140,23 @@ public partial class App : Application
             return;
         }
 
+        // 【开发用】勾选框在深色 / 浅色两种主题下的样子渲染成 PNG（看「勾看不看得见」，不参与生成）
+        if (e.Args.Length >= 2 && e.Args[0].Equals("--checkboxshot", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var w = new MainWindow();
+                w.ShotCheckBoxes(e.Args[1]);
+                Shutdown(0);
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "checkboxshot_error.txt"), ex.ToString(), new UTF8Encoding(false));
+                Shutdown(1);
+            }
+            return;
+        }
+
         // 自检模式：不开界面（会短暂建一个窗口跑断言），把结果写到文件，便于无人值守验证
         if (e.Args.Any(a => a.Equals("--uicheck", StringComparison.OrdinalIgnoreCase)))
         {            string outFile = Path.Combine(AppContext.BaseDirectory, "uicheck_result.txt");
