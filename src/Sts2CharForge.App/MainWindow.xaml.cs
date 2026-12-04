@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.CodeDom.Compiler;
 using System.Collections;
 using System.Collections.Generic;
@@ -15477,6 +15477,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					tgVanillaSrc.Contains("CardTag.Wah", StringComparison.Ordinal) && tgVanillaSrc.Contains("CardTag.Cho", StringComparison.Ordinal)
 					&& tgVanillaSrc.Contains("CardTag.Ki", StringComparison.Ordinal) && tgVanillaSrc.Contains("CardTag.Shoot", StringComparison.Ordinal),
 					tgVanillaSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CanonicalTags"))?.Trim() ?? "(没生成)");
+				// V0.3.175：诅咒 / 先古 / 状态这三种卡也要能标（诅咒走 CurseSource，以前漏了）
+				var tgCurse = new CardSpec { Name = "标签诅咒", ClassName = "UiCheckTagCurse", CardType = "Curse", Rarity = "Curse", Cost = -1 };
+				tgCurse.TagStrike = true;
+				tgCurse.CustomTagsText = "咒";
+				tgProfile.Curses.Add(tgCurse);
+				string tgCurseSrc = CSharpCodeGen.CurseSource(tgProfile, tgCurse, 0);
+				Check("V0.3.175：诅咒卡也会写 CanonicalTags（以前只有普通卡 / 先古卡 / 状态卡写）",
+					tgCurseSrc.Contains("protected override HashSet<CardTag> CanonicalTags", StringComparison.Ordinal)
+					&& tgCurseSrc.Contains("CardTag.Strike", StringComparison.Ordinal),
+					tgCurseSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("CanonicalTags"))?.Trim() ?? "(没生成)");
+				Check("V0.3.175：诅咒上的自定义标签也进「范围界定」下拉、也能筛到这张诅咒",
+					EffectCatalog.SpawnFiltersFor(tgProfile).Any((SpawnFilterOption f) => f.Id == "Tag:咒")
+					&& EffectCatalog.CustomTagCards(tgProfile, "Tag:咒").Any((CardSpec c) => ReferenceEquals(c, tgCurse)),
+					string.Join(" | ", EffectCatalog.SpawnFiltersFor(tgProfile).Where((SpawnFilterOption f) => f.Id.StartsWith("Tag:", StringComparison.Ordinal)).Select((SpawnFilterOption f) => f.Id)));
 			}
 			// 生成 → 回读
 			string rfRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_relicfilter_" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -18740,6 +18754,71 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					foreach (CardSpec c in spKeptCurse) Profile.Curses.Add(c);
 					Profile.AncientCards.Clear();
 					foreach (CardSpec c in spKeptAncient) Profile.AncientCards.Add(c);
+					RefreshCardOrdinals();
+					SyncDetail();
+					UpdateLayout();
+				}
+			}
+
+			// ===== V0.3.175（用户要求「先古 / 诅咒 / 状态页的卡都没有标签，一起加上」）=====
+			// 这两块详情栏（CurseDetail / SpecialCardDetail）用的也是 CardSpec，所以直接绑同一套属性。
+			{
+				List<CardSpec> tkKeptCurse = Profile.Curses.ToList();
+				List<CardSpec> tkKeptAncient = Profile.AncientCards.ToList();
+				try
+				{
+					SelectTabRoot("诅咒 / 先古 / 状态");
+					Profile.Curses.Clear();
+					var tkCurse = new CardSpec { Name = "标签咒", ClassName = "", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true };
+					tkCurse.TagStrike = true;
+					tkCurse.CustomTagsText = "咒";
+					Profile.Curses.Add(tkCurse);
+					RefreshCardOrdinals();
+					SyncDetail();
+					UpdateLayout();
+					CurseList.SelectedItem = tkCurse;
+					UpdateLayout();
+					UpdateLayout();
+					var tkCurseBoxes = new List<CheckBox>();
+					CollectCheckBoxes(CurseDetail, tkCurseBoxes);
+					Check("V0.3.175：诅咒页有「本体卡标签」勾选框，而且这张诅咒的 Strike 是勾上的",
+						tkCurseBoxes.Any((CheckBox c) => (c.Content as string) == "Strike（打击）" && c.IsChecked == true),
+						string.Join(" / ", tkCurseBoxes.Select((CheckBox c) => (c.Content as string) ?? "").Where((string s) => s.Contains("打击") || s.Contains("射击"))));
+					var tkCurseBox = new List<TextBox>();
+					CollectTextBoxes(CurseDetail, tkCurseBox);
+					Check("V0.3.175：诅咒页有「自定义标签」输入框，而且内容就是这张诅咒的标签",
+						tkCurseBox.Any((TextBox t) => BindingOperations.GetBinding(t, TextBox.TextProperty)?.Path?.Path == "CustomTagsText" && t.Text.Contains("咒")),
+						string.Join(" / ", tkCurseBox.Select((TextBox t) => BindingOperations.GetBinding(t, TextBox.TextProperty)?.Path?.Path ?? "").Where((string s) => s.Length > 0).Take(6)));
+
+					// 先古卡 / 状态卡共用同一块详情栏（SpecialCardDetail）
+					Profile.AncientCards.Clear();
+					var tkAncient = new CardSpec { Name = "标签古", ClassName = "", CardType = "Skill", Rarity = "Ancient", Cost = 1 };
+					tkAncient.TagShoot = true;
+					tkAncient.CustomTagsText = "先古组";
+					Profile.AncientCards.Add(tkAncient);
+					RefreshCardOrdinals();
+					SyncDetail();
+					UpdateLayout();
+					AncientCardList.SelectedItem = tkAncient;
+					UpdateLayout();
+					UpdateLayout();
+					var tkAncientBoxes = new List<CheckBox>();
+					CollectCheckBoxes(SpecialCardDetail, tkAncientBoxes);
+					Check("V0.3.175：先古卡详情也有标签勾选框（Shoot 勾上的那条）",
+						tkAncientBoxes.Any((CheckBox c) => (c.Content as string) == "Shoot（射击）" && c.IsChecked == true),
+						string.Join(" / ", tkAncientBoxes.Select((CheckBox c) => (c.Content as string) ?? "").Where((string s) => s.Contains("射击") || s.Contains("打击"))));
+					var tkAncientBox = new List<TextBox>();
+					CollectTextBoxes(SpecialCardDetail, tkAncientBox);
+					Check("V0.3.175：先古卡详情的「自定义标签」输入框绑的是同一份数据",
+						tkAncientBox.Any((TextBox t) => BindingOperations.GetBinding(t, TextBox.TextProperty)?.Path?.Path == "CustomTagsText" && t.Text.Contains("先古组")),
+						string.Join(" / ", tkAncientBox.Select((TextBox t) => BindingOperations.GetBinding(t, TextBox.TextProperty)?.Path?.Path ?? "").Where((string s) => s.Length > 0).Take(6)));
+				}
+				finally
+				{
+					Profile.Curses.Clear();
+					foreach (CardSpec c in tkKeptCurse) Profile.Curses.Add(c);
+					Profile.AncientCards.Clear();
+					foreach (CardSpec c in tkKeptAncient) Profile.AncientCards.Add(c);
 					RefreshCardOrdinals();
 					SyncDetail();
 					UpdateLayout();

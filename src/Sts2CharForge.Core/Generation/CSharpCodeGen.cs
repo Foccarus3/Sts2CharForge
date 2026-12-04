@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 
 
 using Sts2CharForge.Core.Effects;
@@ -5464,6 +5464,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Line()
          .Line("// 不进战斗里的随机生成：本体那些「随机生成一张牌」的效果不会甩出你的诅咒")
          .Line("public override bool CanBeGeneratedInCombat => false;");
+        // V0.3.175：诅咒卡也支持本体卡标签（用户要求「先古 / 诅咒 / 状态页的卡都没有标签，一起加上」）。
+        // 以前只有普通卡 / 先古卡 / 状态卡（走 CardSource）会写 CanonicalTags，诅咒走 CurseSource 被漏了。
+        if (c.TagList.Count > 0)
+        {
+            w.Line()
+             .Line("// 本体卡标签（CardTag）：别的模型按它查牌（例：升级初始打击 / 防御的遗物）")
+             .Line($"protected override HashSet<CardTag> CanonicalTags => new HashSet<CardTag> {{ {string.Join(", ", c.TagList.Select(t => "CardTag." + t))} }};");
+        }
         if (costIsX)
             w.Line()
              .Line("// 费用为 X：打出时消耗全部能量（本体的 HasEnergyCostX 那套）")
