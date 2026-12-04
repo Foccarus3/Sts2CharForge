@@ -11935,9 +11935,21 @@ public static class ExtraResourceEnergyCounterDiagPatch
         _formulaOwner = p;
         try
         {
+            // V0.3.172（用户提「DelayedPowers.cs:56 的 2m 写死」）：临时增益 / 减益的层数读
+            // **这只延迟状态自己的层数**（base.Amount = 施放时累加的总数值），不是生成期折死的常量。
+            // 以前固定写 `2m`：同一张牌在它触发前打两次，层数叠成 4，到点却只加 2（少一半）。
+            IReadOnlyDictionary<string, string>? amountMap = literalAmounts;
+            if (string.Equals(e.Kind, "TempPower", StringComparison.Ordinal))
+            {
+                var live = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (literalAmounts is not null)
+                    foreach (var kv in literalAmounts) live[kv.Key] = kv.Value;
+                live[VarNameOf(e)] = "base.Amount";
+                amountMap = live;
+            }
             EmitCardEffectOnce(tmp, p, e, useX: false, varMap: null, petVar: petVar, petDef: null,
                 effectComment: null, petLookup: null, captureFatal: false, inDelayedBody: true,
-                literalAmounts: literalAmounts);
+                literalAmounts: amountMap);
         }
         finally
         {
@@ -13014,7 +13026,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
             {
                 w.Line("List<Creature> foes = base.Owner.CombatState.HittableEnemies.ToList();")
                  .Open("if (foes.Count > 0)")
-                 .Line("Creature foe = base.Owner.RunState.Rng.CombatTargets.NextItem(foes);")
+                 // V0.3.172（用户报 CS1061：Creature 不含 RunState）：延迟状态类是 PowerModel，
+                 // base.Owner 是 **Creature**（不是 Player）—— 想拿 RunState 必须先走 CombatState。
+                 // 用 CombatState.RunState 而不是 Owner.Player（宠物 / 召唤物场景下 Player 可能是 null）。
+                 .Line("Creature foe = base.Owner.CombatState.RunState.Rng.CombatTargets.NextItem(foes);")
                  .Line($"await PowerCmd.Apply<{power}>(choiceContext, foe, base.Amount, base.Owner, null);")
                  .Close();
             }

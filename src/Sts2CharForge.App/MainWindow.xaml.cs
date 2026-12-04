@@ -23119,6 +23119,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 								CSharpCodeGen.DelayedPowersSource(ProfileFactory.Sample()).Contains("ForgeDelayedWeakPower")
 								&& !CSharpCodeGen.DelayedPowersSource(ProfileFactory.Sample()).Contains("ForgeDelayedWeakPowerSelf"), "老文本没动");
 						}
+						// ===== V0.3.172（用户报 CS1061「Creature 不含 RunState」+「DelayPowers.cs:56 的 2m 写死」）=====
+						{
+							var dzProf = ProfileFactory.Sample();
+							dzProf.Cards.Clear();
+							dzProf.Relics.Clear();
+							var dzCard = new CardSpec { Name = "自检延迟随机", ClassName = "UiCheckDelayedRandom", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+							dzCard.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "VulnerablePower", Amount = 3m, NextTurn = true, TargetSide = "RandomEnemies" });
+							dzCard.Effects.Add(new EffectSpec { Kind = "TempPower", PowerId = "StrengthPower", Amount = 2m, NextTurn = true, TargetSide = "Self" });
+							dzProf.Cards.Add(dzCard);
+							string dzSrc = CSharpCodeGen.DelayedPowersSource(dzProf);
+							Check("V0.3.172：延迟状态是 PowerModel（Owner 是 Creature）→ 随机目标要走 CombatState.RunState（否则 CS1061）",
+								dzSrc.Contains("base.Owner.CombatState.RunState.Rng.CombatTargets.NextItem(foes)", StringComparison.Ordinal)
+								&& !dzSrc.Contains("base.Owner.RunState", StringComparison.Ordinal),
+								dzSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("NextItem"))?.Trim() ?? "(没生成)");
+							Check("V0.3.172：下回合的临时增益层数读这只延迟状态自己的层数（base.Amount），不再写死 2m",
+								dzSrc.Contains("__fgDelayedSelf, base.Amount, __fgDelayedSelf", StringComparison.Ordinal)
+								&& !dzSrc.Contains("__fgDelayedSelf, 2m, __fgDelayedSelf", StringComparison.Ordinal),
+								dzSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("TempStrengthPower>(choiceContext"))?.Trim() ?? "(没生成)");
+							// 红线：**没勾**「下回合生效」的临时增益还是原来的字面量（不读 base.Amount）
+							var dzNow = ProfileFactory.Sample();
+							dzNow.Cards.Clear();
+							dzNow.Relics.Clear();
+							var dzNowCard = new CardSpec { Name = "自检立即临时", ClassName = "UiCheckTempNow", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+							dzNowCard.Effects.Add(new EffectSpec { Kind = "TempPower", PowerId = "StrengthPower", Amount = 2m, TargetSide = "Self" });
+							dzNow.Cards.Add(dzNowCard);
+							string dzNowSrc = CSharpCodeGen.CardSource(dzNow, dzNowCard, 0);
+							Check("V0.3.172：（红线）当回合生效的临时增益还是读动态变量（不是 base.Amount），不受延迟那条改动影响",
+								dzNowSrc.Contains("BaseValue, base.Owner.Creature, this)", StringComparison.Ordinal)
+								&& !dzNowSrc.Contains("base.Amount, base.Owner.Creature, this)", StringComparison.Ordinal),
+								dzNowSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("TempStrengthPower>(choiceContext"))?.Trim() ?? "(没生成)");
+						}
 						mgSpec.Kind = "PlaySfx";
 						mgSpec.NextTurn = true;
 						gateIssues = ForgeGraphGen.Issues(mgGraph, Profile, "Card");
