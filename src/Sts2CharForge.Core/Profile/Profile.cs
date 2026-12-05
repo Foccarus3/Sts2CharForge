@@ -6291,8 +6291,23 @@ public sealed class CustomKeywordSpec : SpecBase
     /// <summary>鼠标悬停在卡牌上时显示的说明文字（可以写多行）。</summary>
     public string Description { get => _description; set => Set(ref _description, value); }
 
+    private bool _hideInDescription;
+
+    /// <summary>
+    /// V0.3.179（用户要求）：勾上后**不把关键词名字拼进卡面描述**，但鼠标悬停卡牌时仍弹出说明。
+    /// 用途：有些关键词只是「机制备注」—— 想在悬停里解释清楚，又不想让卡面多一行字。
+    /// 只影响显示（自定义关键词本来就没有游戏侧判定），生成端只跳过描述那一段，
+    /// ExtraHoverTips / card_keywords 本地化照旧。
+    /// </summary>
+    public bool HideInDescription
+    {
+        get => _hideInDescription;
+        set { if (Set(ref _hideInDescription, value)) Raise(nameof(Display)); }
+    }
+
     [JsonIgnore]
-    public string Display => string.IsNullOrWhiteSpace(Key) ? Name : $"{Name}  ｜ {Key}";
+    public string Display => (string.IsNullOrWhiteSpace(Key) ? Name : $"{Name}  ｜ {Key}")
+        + (HideInDescription ? " （隐藏卡面文字）" : "");
 }
 
 /// <summary>

@@ -4225,6 +4225,20 @@ public static class ProjectRecovery
                 });
             }
         }
+        // V0.3.179：关键词的「隐藏卡面文字」开关（卡面那行字被去掉了，从文案里推不出来）
+        // → 读生成时写的 cs/KeywordMeta.cs 里的 // CET:HideKeyword= 标记。
+        // ⚠ projectDir 就是模组工程根（cs/ 直接在它下面），不要再拼 modId
+        string metaFile = Path.Combine(projectDir, "cs", "KeywordMeta.cs");
+        if (File.Exists(metaFile))
+        {
+            foreach (System.Text.RegularExpressions.Match m in Regex.Matches(File.ReadAllText(metaFile, Encoding.UTF8), @"CET:HideKeyword=([^\s]+)"))
+            {
+                string key = m.Groups[1].Value.Trim();
+                foreach (var spec in p.CustomKeywords)
+                    if (string.Equals(spec.Key, key, StringComparison.OrdinalIgnoreCase))
+                        spec.HideInDescription = true;
+            }
+        }
     }
 
     /// <summary>

@@ -20921,6 +20921,96 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				kwCardsLoc.Contains("[gold]命定[/gold]\\n[gold]回响[/gold]"), "命定 → 回响");
 			Check("V0.3.52：自定义关键词那一行不再自动补句号",
 				!kwCardsLoc.Contains("[gold]命定[/gold]。") && !kwCardsLoc.Contains("[gold]回响[/gold]。"), "没有多余句号");
+			// ===== V0.3.179（用户要求）：关键词可以「隐藏卡面文字，但悬停说明保留」=====
+			{
+				var hkProf = ProfileFactory.Sample();
+				hkProf.CustomKeywords.Clear();
+				hkProf.CustomKeywords.Add(new CustomKeywordSpec { Name = "命运", Key = "FATE", Description = "命运说明" });
+				hkProf.CustomKeywords.Add(new CustomKeywordSpec { Name = "命定", Key = "DESTINY", Description = "命定说明", HideInDescription = true });
+				var hkCard = new CardSpec { Name = "自检隐藏关键词", ClassName = "UiCheckHideKw", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				hkCard.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 6m, TargetSide = "Enemy" });
+				hkCard.KeywordIds.Add("FATE");
+				hkCard.KeywordIds.Add("DESTINY");
+				hkProf.Cards.Add(hkCard);
+				string hkJson = LocalizationGen.CardsJson(hkProf);
+				Check("V0.3.179：勾了「隐藏卡面文字」的关键词不拼进描述，没勾的照旧拼（红字那行仍在）",
+					hkJson.Contains("[gold]命运[/gold]", StringComparison.Ordinal)
+					&& !hkJson.Contains("[gold]命定[/gold]", StringComparison.Ordinal),
+					hkJson.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("UI_CHECK_HIDE_KW.description"))?.Trim() ?? "(没生成)");
+				string hkSrc = CSharpCodeGen.CardSource(hkProf, hkCard, hkProf.Cards.Count - 1);
+				Check("V0.3.179：隐藏的关键词**悬停说明还挂着**（DESTINY 的 HoverTip 在）",
+					hkSrc.Contains("LocString(\"card_keywords\", \"DESTINY.title\")", StringComparison.Ordinal)
+					&& hkSrc.Contains("LocString(\"card_keywords\", \"FATE.title\")", StringComparison.Ordinal),
+					"两条悬停都在");
+				string hkKwJson = LocalizationGen.KeywordsJson(hkProf);
+				Check("V0.3.179：隐藏的关键词仍写进 card_keywords.json（悬停要读 title / description）",
+					hkKwJson.Contains("\"DESTINY.title\": \"命定\"", StringComparison.Ordinal)
+					&& hkKwJson.Contains("\"DESTINY.description\": \"命定说明\"", StringComparison.Ordinal),
+					"DESTINY 本地化在");
+				// 升级后获得：卡面不显示，但升级后悬停里要有
+				var hkUp = new CardSpec { Name = "自检升级隐藏词", ClassName = "UiCheckHideKwUp", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				hkUp.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+				hkUp.UpgradeAddedCustomKeywords.Add("DESTINY");
+				hkProf.Cards.Add(hkUp);
+				var hkBoth = KeywordGen.CardTextBoth(hkProf, hkUp);
+				string hkUpSrc = CSharpCodeGen.CardSource(hkProf, hkUp, hkProf.Cards.Count - 1);
+				Check("V0.3.179：升级后获得 + 隐藏 → 升级后卡面也不显示那行字，但升级后悬停里有它",
+					!hkBoth.Upgraded.Contains("命定", StringComparison.Ordinal)
+					&& hkUpSrc.Contains("LocString(\"card_keywords\", \"DESTINY.title\")", StringComparison.Ordinal),
+					$"up=«{hkBoth.Upgraded}»");
+				// 界面：关键词属性页有那个勾选框
+				var hkKeptKeywords = Profile.CustomKeywords.ToList();
+				try
+				{
+					SelectTabRoot("自定义关键词");
+					Profile.CustomKeywords.Clear();
+					var hkUiKw = new CustomKeywordSpec { Name = "界面隐藏词", Key = "UI_HIDE_WORD", Description = "说明" };
+					Profile.CustomKeywords.Add(hkUiKw);
+					UpdateLayout();
+					KeywordList.SelectedItem = hkUiKw;
+					UpdateLayout();
+					UpdateLayout();
+					var hkBoxes = new List<CheckBox>();
+					CollectCheckBoxes(KeywordDetail, hkBoxes);
+					Check("V0.3.179：关键词属性页有「隐藏卡面文字」勾选框（绑 HideInDescription）",
+						hkBoxes.Any((CheckBox c) => BindingOperations.GetBinding(c, CheckBox.IsCheckedProperty)?.Path?.Path == "HideInDescription"),
+						string.Join(" / ", hkBoxes.Select((CheckBox c) => BindingOperations.GetBinding(c, CheckBox.IsCheckedProperty)?.Path?.Path ?? "").Where((string s) => s.Length > 0)));
+				}
+				finally
+				{
+					Profile.CustomKeywords.Clear();
+					foreach (CustomKeywordSpec k in hkKeptKeywords) Profile.CustomKeywords.Add(k);
+					UpdateLayout();
+				}
+				// 生成 → 从工程恢复：隐藏开关要能认回来（卡面那行字被去掉了，只能靠 cs/KeywordMeta.cs 的标记）
+				string hkRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_hidekw_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+				try
+				{
+					hkProf.Paths.OutputDir = hkRoot;
+					hkProf.Paths.VanillaProject = Profile.Paths.VanillaProject;   // 生成要用解包工程（占位美术 / 场景）
+					hkProf.Paths.GameDataDir = Profile.Paths.GameDataDir;
+					var hkGen = ModGenerator.Generate(hkProf);
+					Check("V0.3.179：（准备）带隐藏关键词的存档能生成工程", hkGen.Success,
+						hkGen.Success ? hkGen.ProjectRoot : string.Join(" | ", hkGen.Issues.Where((ValidationIssue i) => i.IsError).Select((ValidationIssue i) => i.Message).Take(3)));
+					if (hkGen.Success)
+					{
+						string hkMetaPath = Path.Combine(hkGen.ProjectRoot, "cs", "KeywordMeta.cs");
+						Check("V0.3.179：有隐藏关键词时生成 cs/KeywordMeta.cs（里面是 CET:HideKeyword= 标记）",
+							File.Exists(hkMetaPath) && File.ReadAllText(hkMetaPath, Encoding.UTF8).Contains("CET:HideKeyword=DESTINY", StringComparison.Ordinal),
+							File.Exists(hkMetaPath) ? File.ReadAllText(hkMetaPath, Encoding.UTF8).Replace("\r\n", " ").Trim() : "(没生成)");
+						var hkRec = ProjectRecovery.FromProject(hkGen.ProjectRoot, ProfileFactory.Sample());
+						var hkRecKw = hkRec.Profile.CustomKeywords.FirstOrDefault((CustomKeywordSpec k) => string.Equals(k.Key, "DESTINY", StringComparison.OrdinalIgnoreCase));
+						Check("V0.3.179：从工程恢复存档时，「隐藏卡面文字」开关也认回来了",
+							hkRecKw?.HideInDescription == true, hkRecKw is null ? "(关键词没恢复出来)" : $"HideInDescription={hkRecKw.HideInDescription}");
+						Check("V0.3.179：（红线）没有隐藏关键词时不生成这份元数据（老存档产物不变）",
+							KeywordGen.HiddenMetaSource(ProfileFactory.Sample()).Length == 0, "空串");
+					}
+				}
+				finally
+				{
+					try { if (Directory.Exists(hkRoot)) Directory.Delete(hkRoot, recursive: true); } catch { }
+				}
+			}
 			// ===== 本体关键词改名：写进本体 card_keywords 表 + 旧名字全文替换 =====
 			Check("本体关键词改名：EXHAUST.title 写成了新名字（本体卡面上的金色词会跟着变）",
 				kwLoc.Contains("\"EXHAUST.title\": \"献祭\""), "EXHAUST.title = 献祭");

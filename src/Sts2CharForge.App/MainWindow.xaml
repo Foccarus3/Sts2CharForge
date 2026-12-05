@@ -2917,6 +2917,11 @@
                                     <TextBlock Text="说明（鼠标悬停在卡上时弹出的正文）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
                                     <TextBox Style="{StaticResource Field}" Height="120" AcceptsReturn="True" TextWrapping="Wrap"
                                              VerticalScrollBarVisibility="Auto" Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <!-- V0.3.179（用户要求）：隐藏卡面文字，悬停说明保留 -->
+                                    <CheckBox Style="{StaticResource Check}" Margin="0,8,0,0"
+                                              Content="隐藏卡面文字（卡面描述里不显示这个词，但鼠标悬停在卡上仍会弹出上面的说明）"
+                                              IsChecked="{Binding HideInDescription}"
+                                              ToolTip="勾上：卡面描述最前面**不**拼这个词（不占一行字）；悬停说明 / card_keywords 本地化照旧生成。&#10;适合「只是机制备注、不想让卡面多一行」的关键词。"/>
                                     <TextBlock TextWrapping="Wrap" Foreground="#888" Margin="6,10,0,0"
                                                Text="用法：到「卡牌」页勾选哪张牌用这个词。生成时会自动：&#10;· 把名字拼在这张牌描述的最前面（和本体「消耗 / 虚无」一样的观感）；&#10;· 鼠标悬停在卡上时弹出「名字 + 说明」；&#10;· 把文案写进模组的 card_keywords.json（本体那张表，逐键合并，不动本体关键词）。&#10;本体的关键词是封闭枚举、模组加不了新值，所以走的是这套等价机制：不改本体、不需要补丁。"/>
                                 </StackPanel>

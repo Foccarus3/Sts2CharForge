@@ -708,6 +708,13 @@ public static class ModGenerator
         bool needKeywordsLoc = VanillaKeywordGen.HasAny(profile);
         if (needKeywordsLoc)
             ProjectFilesGen.WriteText(Path.Combine(locRoot, "card_keywords.json"), LocalizationGen.KeywordsJson(profile));
+        // V0.3.179：关键词的「隐藏卡面文字」开关不属于本地化文案（卡面那行字被去掉了，工程里看不出来），
+        // 单独写一份元数据给「从工程恢复存档」用 —— 没有隐藏关键词时不生成这个文件。
+        {
+            string kwMeta = KeywordGen.HiddenMetaSource(profile);
+            if (kwMeta.Length > 0)
+                ProjectFilesGen.WriteText(Path.Combine(cs, "KeywordMeta.cs"), kwMeta);
+        }
         Log("  本地化：characters / cards / relics / potions / ancients"
             + (needPowersLoc ? " / powers" : "")
             + (needKeywordsLoc ? " / card_keywords（自定义关键词 / 本体关键词改名 / 临时保留·临时奇巧）" : "")
