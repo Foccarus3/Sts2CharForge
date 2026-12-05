@@ -345,6 +345,26 @@ public static class CustomPowerGen
                 w.Line("private int __andTurn;   // 上一次记下的回合数（变了就清标记 = 本回合窗口）");
         }
 
+        // ==================== V0.3.178：敌人身上的「玩家回合开始时」要联机安全 ====================
+        // 这类状态以前用 LocalContext.IsMe 判「本地玩家的回合」，联机时两端各判各的 → StateDivergence。
+        // 现在挂在敌人身上时改用「同步回合号去重」，需要给每个回合开始档各声明一个字段。
+        bool enemyMayOwn = PowerMaySitOnEnemy(profile, ClassNameOf(profile, power, index));
+        if (enemyMayOwn)
+        {
+            var turnStartKinds = triggers.Where(t => t is not null)
+                .Select(t => PowerTriggers.Canonical(t.Kind))
+                .Where(k => k is "PlayerTurnStart" or "PlayerTurnStartEarly" or "PlayerTurnStartLate")
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (turnStartKinds.Count > 0)
+            {
+                w.Line();
+                w.Line("/// <summary>敌人身上的「玩家回合开始时」上一次跑过的回合号（联机同步值：两端算出来一样，避免状态分叉）。</summary>");
+                foreach (string k in turnStartKinds)
+                    w.Line($"private int {EnemyOwnedTurnField(k)};");
+            }
+        }
+
         // ==================== V0.2.248：「减少指定卡牌类别的费用」（腐化 / 刺破帷幕那种）====================
         // 用户原话：「减少指定卡牌类别的费用（类似腐化，刺破帷幕这些）」。
         // 本体同一个钩子（腐化 Corruption / 刺破帷幕 Veilpiercer / 免费攻击 FreeAttackPower 都用它）：
@@ -528,17 +548,65 @@ public static class CustomPowerGen
     /// 状态挂在玩家身上：只认这个玩家自己的回合（联机时别人回合不触发）。
     /// 状态挂在敌人身上：base.Owner.Player 为 null（敌人没有 Player），旧写法
     /// `if (player != base.Owner.Player) return;` 会永远 return —— 用户的「威力无效」就是这样不触发。
-    /// 这时改判「本地玩家的回合」（LocalContext.IsMe）：单人 = 玩家回合；联机 = 自己这一侧玩家的回合。
+    ///
+    /// <para>V0.3.178（用户报 3 人联机 StateDivergence）：挂在敌人身上时以前改判
+    /// <c>LocalContext.IsMe(player)</c> —— 那是**本机**判断，每个客户端只认自己机器上的玩家：
+    /// 主机在自己回合开始时扣 1 层、客机收到「主机的回合开始」时 IsMe=false 不扣，
+    /// 两端层数差 1 → 状态分叉，游戏直接退回主菜单。
+    /// 现在挂在敌人身上时**不再按本地玩家过滤**（所有客户端都进同一分支），改用**联机同步的回合号**去重：
+    /// 同一个回合号只跑一次 —— 两端算出来的结果必然一致，3 人局里每轮也只扣一次。</para>
     /// </summary>
-    private static void EmitPlayerTurnStartOwnerGuard(CodeWriter w)
+    private static void EmitPlayerTurnStartOwnerGuard(CodeWriter w, bool maySitOnEnemy = false, string turnField = "")
     {
         w.Open("if (base.Owner.Player is not null)");
         w.Line("if (player != base.Owner.Player) return;");
         w.Close();
-        w.Open("else if (!MegaCrit.Sts2.Core.Context.LocalContext.IsMe(player))");
-        w.Line("return;   // 状态在敌人身上：没有 Owner.Player，按本地玩家回合触发");
+        if (!maySitOnEnemy)
+        {
+            w.Open("else if (!MegaCrit.Sts2.Core.Context.LocalContext.IsMe(player))");
+            w.Line("return;   // 状态在敌人身上：没有 Owner.Player，按本地玩家回合触发");
+            w.Close();
+            return;
+        }
+        w.Open("else");
+        w.Line("// V0.3.178：状态挂在敌人身上 —— **不能**再用 LocalContext.IsMe（那是本机判断，");
+        w.Line("// 联机时主机扣了、客机没扣 → StateDivergence）。这里所有客户端都进同一分支，");
+        w.Line("// 用联机同步的回合号去重：同一个回合只跑一次，两端结果一致。");
+        w.Open("if (player.PlayerCombatState is not { } __enemyTurnState)");
+        w.Line("return;");
+        w.Close();
+        w.Line($"if (__enemyTurnState.TurnNumber == {turnField}) return;   // 这个回合已经跑过（两端算出来一样）");
+        w.Line($"{turnField} = __enemyTurnState.TurnNumber;");
         w.Close();
     }
+
+    /// <summary>
+    /// V0.3.178：这只自定义状态**会不会被挂到敌人身上**（决定「玩家回合开始时」走不走联机安全分支）。
+    /// 判据：整份存档里有没有一条 ApplyPower / TempPower 效果指向这只状态的类、且作用对象是敌方。
+    /// 拿不到类名（状态还没命名）时按「不会」处理 —— 保持老行为。
+    /// </summary>
+    private static bool PowerMaySitOnEnemy(CharacterProfile? p) => PowerMaySitOnEnemy(p, SelfClassName(p));
+
+    private static bool PowerMaySitOnEnemy(CharacterProfile? p, string cls)
+    {
+        if (p is null || cls.Length == 0) return false;
+        foreach (var e in CSharpCodeGen.AllEffects(p))
+        {
+            if (e is null) continue;
+            if (e.Kind is not ("ApplyPower" or "TempPower")) continue;
+            if (!string.Equals((e.PowerId ?? "").Trim(), cls, StringComparison.OrdinalIgnoreCase)) continue;
+            if (e.TargetSide is "Enemy" or "AllEnemies" or "RandomEnemies" or "AllUnits") return true;
+        }
+        return false;
+    }
+
+    /// <summary>「玩家回合开始时」三个时刻各自的去重字段（同一只状态可能同时配早 / 正常 / 晚三条）。</summary>
+    private static string EnemyOwnedTurnField(string canonicalKind) => canonicalKind switch
+    {
+        "PlayerTurnStartEarly" => "__lastEnemyTurnEarly",
+        "PlayerTurnStartLate" => "__lastEnemyTurnLate",
+        _ => "__lastEnemyTurn",
+    };
     private static void EmitItemsWithAmountGate(CodeWriter w, IEnumerable<PowerTriggerSpec> items,
         CharacterProfile p, string? foeFrom = null, string? bodyText = null)
     {
@@ -1195,6 +1263,8 @@ public static class CustomPowerGen
         // 所以这里按「这只状态的所有触发时机」重算一次 —— 不能只看当前这一组 items
         //（闸是在 DamageTaken / HpLost 那两个方法里用的，而「要不要开闸」由整只状态决定）。
         bool hpLossGuard = NeedsHpLossGuard(items);
+        // V0.3.178：这只状态可能挂在敌人身上时，「玩家回合开始时」要走联机安全分支（见 EmitPlayerTurnStartOwnerGuard）
+        bool enemyMayOwn = PowerMaySitOnEnemy(p);
         string when = PowerTriggers.Find(kind)?.Display ?? kind;
         // V0.2.316：插件贡献的触发时机 = 「本体已有的某个钩子换名字 + 一句额外守卫」的别名。
         // 这样插件不用改编辑器的钩子生成器（也就不会因编辑器升级失效）；
@@ -1223,7 +1293,7 @@ public static class CustomPowerGen
         {
             case "PlayerTurnStart":
                 w.Open("public override async Task AfterPlayerTurnStart(PlayerChoiceContext choiceContext, Player player)");
-                EmitPlayerTurnStartOwnerGuard(w);
+                EmitPlayerTurnStartOwnerGuard(w, enemyMayOwn, EnemyOwnedTurnField("PlayerTurnStart"));
                 EmitItemsWithAmountGate(w, items, p);
                 w.Close();
                 break;
@@ -1233,14 +1303,14 @@ public static class CustomPowerGen
             // 不会撞签名。归属判据和上面那条一样：只有自己的回合开始了才跑。
             case "PlayerTurnStartEarly":
                 w.Open("public override async Task AfterPlayerTurnStartEarly(PlayerChoiceContext choiceContext, Player player)");
-                EmitPlayerTurnStartOwnerGuard(w);
+                EmitPlayerTurnStartOwnerGuard(w, enemyMayOwn, EnemyOwnedTurnField("PlayerTurnStartEarly"));
                 EmitItemsWithAmountGate(w, items, p);
                 w.Close();
                 break;
 
             case "PlayerTurnStartLate":
                 w.Open("public override async Task AfterPlayerTurnStartLate(PlayerChoiceContext choiceContext, Player player)");
-                EmitPlayerTurnStartOwnerGuard(w);
+                EmitPlayerTurnStartOwnerGuard(w, enemyMayOwn, EnemyOwnedTurnField("PlayerTurnStartLate"));
                 EmitItemsWithAmountGate(w, items, p);
                 w.Close();
                 break;

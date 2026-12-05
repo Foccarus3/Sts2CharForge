@@ -15098,6 +15098,66 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& ownerTurnSrc.Contains("MegaCrit.Sts2.Core.Context.LocalContext.IsMe(player)"),
 					ownerTurnSrc.Split((char)10).FirstOrDefault(l => l.Contains("LocalContext.IsMe")) ?? "没生成");
 			}
+			// ===== V0.3.178（用户报 3 人联机 StateDivergence）=====
+			// 状态可能被挂到敌人身上时，「玩家回合开始时」**不能**再用 LocalContext.IsMe（本机判断）：
+			// 主机扣层数、客机不扣 → 两端状态分叉。改成所有客户端都进同一分支 + 同步回合号去重。
+			{
+				var mpProf = ProfileFactory.Sample();
+				var mpPow = new CustomPowerSpec
+				{
+					Name = "敌方流血", ClassName = "UiCheckMpEnemyPow", Enabled = true, Type = "Debuff",
+					Triggers = { new PowerTriggerSpec { Kind = "PlayerTurnStart", Effects = { new EffectSpec { Kind = "Damage", Amount = 1m, TargetSide = "Self" } } } },
+				};
+				mpProf.CustomPowers.Add(mpPow);
+				var mpCard = new CardSpec { Name = "施加流血", ClassName = "UiCheckMpApply", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				mpCard.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "UiCheckMpEnemyPow", Amount = 1m, TargetSide = "Enemy" });
+				mpProf.Cards.Add(mpCard);
+				string mpSrc = CustomPowerGen.Source(mpProf, mpPow, mpProf.CustomPowers.Count - 1);
+				Check("V0.3.178：会挂在敌人身上的「玩家回合开始时」**不再**用 LocalContext.IsMe（联机时那是本机判断 → 状态分叉）",
+					!mpSrc.Contains("LocalContext.IsMe(player)", StringComparison.Ordinal),
+					mpSrc.Split((char)10).FirstOrDefault(l => l.Contains("LocalContext.IsMe")) ?? "没有 IsMe");
+				Check("V0.3.178：改成「所有客户端都进同一分支 + 同步回合号去重」（一个回合只跑一次，两端一致）",
+					mpSrc.Contains("private int __lastEnemyTurn;", StringComparison.Ordinal)
+					&& mpSrc.Contains("__enemyTurnState.TurnNumber == __lastEnemyTurn", StringComparison.Ordinal),
+					mpSrc.Split((char)10).FirstOrDefault(l => l.Contains("__lastEnemyTurn")) ?? "没生成");
+				// 早 / 正常 / 晚三个时刻各记一份（同一只状态可以同时配三条）
+				var mp3 = new CustomPowerSpec
+				{
+					Name = "敌方三档", ClassName = "UiCheckMpEnemyPow3", Enabled = true, Type = "Debuff",
+					Triggers =
+					{
+						new PowerTriggerSpec { Kind = "PlayerTurnStartEarly", Effects = { new EffectSpec { Kind = "Damage", Amount = 1m, TargetSide = "Self" } } },
+						new PowerTriggerSpec { Kind = "PlayerTurnStart", Effects = { new EffectSpec { Kind = "Damage", Amount = 1m, TargetSide = "Self" } } },
+						new PowerTriggerSpec { Kind = "PlayerTurnStartLate", Effects = { new EffectSpec { Kind = "Damage", Amount = 1m, TargetSide = "Self" } } },
+					},
+				};
+				mpProf.CustomPowers.Add(mp3);
+				var mp3Card = new CardSpec { Name = "施加三档", ClassName = "UiCheckMpApply3", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				mp3Card.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "UiCheckMpEnemyPow3", Amount = 1m, TargetSide = "Enemy" });
+				mpProf.Cards.Add(mp3Card);
+				string mp3Src = CustomPowerGen.Source(mpProf, mp3, mpProf.CustomPowers.Count - 1);
+				Check("V0.3.178：早 / 正常 / 晚三档各用一个去重字段（不会互相把对方的回合吃掉）",
+					mp3Src.Contains("__lastEnemyTurnEarly", StringComparison.Ordinal)
+					&& mp3Src.Contains("__lastEnemyTurn;", StringComparison.Ordinal)
+					&& mp3Src.Contains("__lastEnemyTurnLate", StringComparison.Ordinal),
+					string.Join(" / ", mp3Src.Split('\n').Where(l => l.Contains("private int __lastEnemyTurn")).Select(l => l.Trim())));
+				// 红线：只给自己挂的状态仍按原来的「本地玩家回合」判断（玩家身上的状态本来就是本机判的）
+				var mpSelf = ProfileFactory.Sample();
+				var mpSelfPow = new CustomPowerSpec
+				{
+					Name = "自身护盾", ClassName = "UiCheckMpSelfPow", Enabled = true, Type = "Buff",
+					Triggers = { new PowerTriggerSpec { Kind = "PlayerTurnStart", Effects = { new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" } } } },
+				};
+				mpSelf.CustomPowers.Add(mpSelfPow);
+				var mpSelfCard = new CardSpec { Name = "给自己护盾", ClassName = "UiCheckMpSelfApply", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				mpSelfCard.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "UiCheckMpSelfPow", Amount = 1m, TargetSide = "Self" });
+				mpSelf.Cards.Add(mpSelfCard);
+				string mpSelfSrc = CustomPowerGen.Source(mpSelf, mpSelfPow, mpSelf.CustomPowers.Count - 1);
+				Check("V0.3.178：（红线）只挂给自己的「玩家回合开始时」照旧用 LocalContext.IsMe，文本不变",
+					mpSelfSrc.Contains("MegaCrit.Sts2.Core.Context.LocalContext.IsMe(player)", StringComparison.Ordinal)
+					&& !mpSelfSrc.Contains("__lastEnemyTurn", StringComparison.Ordinal),
+					mpSelfSrc.Split((char)10).FirstOrDefault(l => l.Contains("LocalContext.IsMe")) ?? "没生成");
+			}
 			// 「本场战斗」范围：不需要回合号（状态本来就是每场战斗一个新实例）"
 			andPower.AndScope = "Combat";
 			string andCombatSrc = CustomPowerGen.Source(andProfile, andPower, 0);
