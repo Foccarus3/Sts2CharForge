@@ -1331,8 +1331,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
             //     本体 Feed / HandOfGreed / TheHunt 都是打之前先算 shouldTriggerFatal = target.Powers.All(p => p.ShouldOwnerDeathTriggerFatal())）
             // V0.3.139：「将此牌放回手牌」跑在 AfterCardPlayedLate（另一个钩子），那里读不到上面两个局部变量 ——
             // 改成读卡上的字段 __fgFatalThisPlay（OnPlay 末尾写入），见 EmitSelfReturnHook。
+            // V0.3.180（用户报「斩杀识别不了插件的伤害，被拦住」）：斩杀多一条判据 ——
+            // **这次打出期间目标被打死了**（打出时它还活着、现在死了）。插件 emit 的伤害 / 任何伤害来源
+            // 都能算到，不再只认生成端自己发的那条 DamageCmd.Attack（插件模板拿不到 AttackCommand）。
             "Fatal" =>
-                fatalExprOverride ?? "__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled)",
+                fatalExprOverride ?? (ctx == CondCtx.Card && inOnPlay
+                    ? "((__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled))"
+                      + " || (__fatalAliveAtStart && __fatalOk && cardPlay.Target is { IsAlive: false }))"
+                    : "__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled)"),
             "EveryNTurns" =>
                 $"{player}?.PlayerCombatState != null && {player}.PlayerCombatState.TurnNumber % {ni} == 0",
             "OncePerCombat" => "!_condUsedThisCombat",
@@ -6168,7 +6174,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
         {
             w.Line("// 斩杀（本体 Fatal）：__lastAttack = 上一条攻击的结果；__fatalOk = 打之前记下的「目标允许触发斩杀」");
             w.Line("MegaCrit.Sts2.Core.Commands.Builders.AttackCommand? __lastAttack = null;");
-            w.Line("bool __fatalOk = false;");
+            // V0.3.180：一开始就算好「目标允许触发斩杀」，并记下「打出时它还活着」——
+            // 这样**插件 emit 的伤害**（拿不到 AttackCommand）也能判斩杀：这次打出期间目标死了就算。
+            w.Line("bool __fatalOk = cardPlay.Target is null || cardPlay.Target.Powers.All(pm => pm.ShouldOwnerDeathTriggerFatal());");
+            w.Line("bool __fatalAliveAtStart = cardPlay.Target?.IsAlive == true;   // 打出时目标还活着（插件伤害的斩杀判据）");
             w.Line();
         }
         if (fatalSelfReturn)
@@ -6334,8 +6343,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         //（节点图那张布上的先古转化由 ForgeGraphGen 自己在它的方法末尾弹，见那里）
         if (cardAncientTranscend) EmitAncientPreviewShow(w);
         if (fatalSelfReturn)
-            w.Line("__fgFatalThisPlay = __lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled);"
-                + "   // 「斩杀死 → 回手」：结果存进字段，AfterCardPlayedLate 里判");
+            w.Line("__fgFatalThisPlay = (__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled))"
+                + " || (__fatalAliveAtStart && __fatalOk && cardPlay.Target is { IsAlive: false });"
+                + "   // 「斩杀死 → 回手」：结果存进字段，AfterCardPlayedLate 里判（插件伤害也算）");
         w.Close();
 
         // 需求⑩：卡牌时机的效果 —— 挂到本体对应钩子的 override 上（不在 OnPlay 里）
@@ -13050,6 +13060,30 @@ public static class ExtraResourceEnergyCounterDiagPatch
              .Line();
         }
         return w.ToString();
+    }
+
+    /// <summary>
+    /// V0.3.180：这条效果会不会**造成伤害**（斩杀条件的「前面有没有伤害」判据 / 自定义关键词那些检查共用）。
+    /// 插件效果看 emit 模板里有没有伤害 API —— 插件模板是任意 C#，编辑器不解析它，
+    /// 只按「有没有调用这些常见 API」判断（命中即可，宁可放行也不误拦）。
+    /// </summary>
+    public static bool EffectDealsDamage(EffectSpec e)
+    {
+        if (e is null) return false;
+        if (e.Kind == "Damage") return true;
+        if (e.Kind == "HpLoss" && e.TargetSide is "Enemy" or "AllEnemies" or "RandomEnemies") return true;
+        var plug = Plugins.PluginRegistry.EffectOf(e.Kind);
+        return plug is not null && PluginEmitDealsDamage(plug.Emit);
+    }
+
+    /// <summary>插件 emit 模板里有没有「造成伤害」的调用（V0.3.180）。</summary>
+    public static bool PluginEmitDealsDamage(string? emit)
+    {
+        if (string.IsNullOrWhiteSpace(emit)) return false;
+        return emit.Contains("DamageCmd.Attack", StringComparison.Ordinal)
+            || emit.Contains("CreatureCmd.Damage", StringComparison.Ordinal)
+            || emit.Contains("AttackCommand", StringComparison.Ordinal)
+            || emit.Contains("DamageCmd.Damage", StringComparison.Ordinal);
     }
 
     // ==================== 遗物 ====================

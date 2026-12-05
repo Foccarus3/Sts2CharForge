@@ -952,16 +952,16 @@ public static class ProfileValidator
                 if (e.Condition is not { Kind: "Fatal" }) continue;
                 // 这条效果**前面**有没有「造成伤害」（卡牌自己的攻击 / 对敌人失去生命都算）
                 int idx = c.Effects.IndexOf(e);
-                bool hasDamageBefore = c.Effects.Take(idx).Any(x => x.Kind == "Damage"
-                    || (x.Kind == "HpLoss" && x.TargetSide is "Enemy" or "AllEnemies" or "RandomEnemies"));
+                // V0.3.180：插件效果（emit 里调了伤害 API）也算「造成伤害」—— 以前只认本体 Damage / HpLoss，
+                // 插件模板写的伤害一律被当成「前面没有伤害」→ 被拦住。
+                bool hasDamageBefore = c.Effects.Take(idx).Any(CSharpCodeGen.EffectDealsDamage);
                 // V0.3.139：「将此牌放回手牌」跑在**打完牌之后**，判的是这次打出的最后一条攻击 ——
                 // 所以伤害排在它前面还是后面都可以（生成端在 OnPlay 末尾统一记结果）。
                 // ⚠ 但那条伤害必须真的在 **OnPlay** 里：带「卡牌时机」的伤害跑在别的钩子里，
                 // 根本不会写 __lastAttack（那样条件永远不成立，正是本工具最忌讳的静默不生效）。
                 if (!hasDamageBefore && CSharpCodeGen.IsSelfReturn(e))
-                    hasDamageBefore = c.Effects.Any(x => x.Kind == "Damage" && !CSharpCodeGen.IsCardTiming(x.Condition)
-                        || (x.Kind == "HpLoss" && x.TargetSide is "Enemy" or "AllEnemies" or "RandomEnemies"
-                            && !CSharpCodeGen.IsCardTiming(x.Condition)));
+                    hasDamageBefore = c.Effects.Any(x => CSharpCodeGen.EffectDealsDamage(x)
+                        && !CSharpCodeGen.IsCardTiming(x.Condition));
                 if (!hasDamageBefore)
                 {
                     fatalWithoutDamage = true;

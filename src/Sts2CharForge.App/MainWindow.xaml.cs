@@ -42410,14 +42410,25 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			faCard.Effects.Add(new EffectSpec { Kind = "Gold", Amount = 20m, Condition = new ConditionSpec { Kind = "Fatal" } });
 			faProbe.Cards.Add(faCard);
 			string faSrc = CSharpCodeGen.CardSource(faProbe, faCard, 0);
-			Check("斩杀：OnPlay 开头声明两个变量（上一条攻击 / 打之前记下的「目标允许触发斩杀」）",
+			Check("斩杀：OnPlay 开头声明变量（上一条攻击 / 打之前记下的「目标允许触发斩杀」/ 打出时目标还活着）",
 				faSrc.Contains("MegaCrit.Sts2.Core.Commands.Builders.AttackCommand? __lastAttack = null;")
-				&& faSrc.Contains("bool __fatalOk = false;"), "声明了");
+				&& faSrc.Contains("bool __fatalOk = cardPlay.Target is null || cardPlay.Target.Powers.All(pm => pm.ShouldOwnerDeathTriggerFatal());")
+				&& faSrc.Contains("bool __fatalAliveAtStart = cardPlay.Target?.IsAlive == true;"), "声明了");
 			Check("斩杀：打之前先算 shouldTriggerFatal（本体 Feed / HandOfGreed 的顺序），并把这次攻击记进 __lastAttack",
 				faSrc.Contains("__fatalOk = cardPlay.Target is null || cardPlay.Target.Powers.All(pm => pm.ShouldOwnerDeathTriggerFatal());")
 				&& faSrc.Contains("__lastAttack = await DamageCmd.Attack(base.DynamicVars.Damage.BaseValue)"), "对");
-			Check("斩杀：判据就是本体那套（Results 里 WasTargetKilled）",
-				faSrc.Contains("if (__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled))"), "对");
+			Check("斩杀：判据 = 本体那套（Results 里 WasTargetKilled）**或**「这次打出期间目标被打死了」（插件伤害也能算）",
+				faSrc.Contains("__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled)")
+				&& faSrc.Contains("(__fatalAliveAtStart && __fatalOk && cardPlay.Target is { IsAlive: false })"), "对");
+			// V0.3.180（用户报「斩杀识别不了插件的伤害，被拦住」）
+			Check("V0.3.180：插件 emit 里调了伤害 API → 算「造成伤害」（不再被斩杀检查误拦）",
+				CSharpCodeGen.PluginEmitDealsDamage("await DamageCmd.Attack({amount}).FromCard(this, cardPlay).Execute(choiceContext);")
+				&& CSharpCodeGen.PluginEmitDealsDamage("await CreatureCmd.Damage({choice}, {foe}, 5m, ValueProp.Move, null, null);")
+				&& !CSharpCodeGen.PluginEmitDealsDamage("await CreatureCmd.Heal({self}, 5m);"), "识别对");
+			Check("V0.3.180：EffectDealsDamage 认本体伤害 / 对敌失去生命，不把格挡当伤害",
+				CSharpCodeGen.EffectDealsDamage(new EffectSpec { Kind = "Damage", Amount = 1m })
+				&& CSharpCodeGen.EffectDealsDamage(new EffectSpec { Kind = "HpLoss", Amount = 1m, TargetSide = "Enemy" })
+				&& !CSharpCodeGen.EffectDealsDamage(new EffectSpec { Kind = "Block", Amount = 1m }), "判据对");
 			Check("斩杀：卡牌会挂上本体的「斩杀」悬停说明（StaticHoverTip.Fatal）",
 				faSrc.Contains("HoverTipFactory.Static(MegaCrit.Sts2.Core.HoverTips.StaticHoverTip.Fatal)"), "有说明");
 			Check("斩杀：卡面描述照本体的写法写「[gold]斩杀[/gold]时，…」", LocalizationGen.CardsJson(faProbe).Contains("[gold]斩杀[/gold]时，获得"), "描述对");
@@ -42452,9 +42463,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string fsSrc = CSharpCodeGen.CardSource(fsProbe, fsCard, 0);
 				Check("V0.3.139：卡上有「斩杀死才回手」→ 卡上声明字段 __fgFatalThisPlay（承接 OnPlay 里的结果）",
 					fsSrc.Contains("private bool __fgFatalThisPlay;"), "有字段");
-				Check("V0.3.139：OnPlay 开头清零、末尾把「这次打出有没有斩杀」写进字段",
+				Check("V0.3.139：OnPlay 开头清零、末尾把「这次打出有没有斩杀」写进字段（插件伤害也算）",
 					fsSrc.Contains("__fgFatalThisPlay = false;")
-					&& fsSrc.Contains("__fgFatalThisPlay = __lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled);"),
+					&& fsSrc.Contains("__fgFatalThisPlay = (__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled))")
+					&& fsSrc.Contains("|| (__fatalAliveAtStart && __fatalOk && cardPlay.Target is { IsAlive: false })"),
 					"写进去了");
 				// ⚠ 用「方法声明」那一次出现来切：文件里别处（字段写入那一行的注释）也会提到这个钩子名
 				int fsLateAt = fsSrc.LastIndexOf("public override async Task AfterCardPlayedLate", StringComparison.Ordinal);
