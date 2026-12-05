@@ -20474,6 +20474,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& scpLib.Contains("已隐藏初始卡副本"), "规则兜底");
 			Check("V0.3.166：（红线）没有初始份数副本的存档 → 补丁里一个字都不多",
 				!CardLibraryGen.Source(ProfileFactory.Sample()).Contains("StarterCopyIds"), "没副本就不生成");
+			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
+			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
+			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。
+			Check("V0.3.181：图鉴格子建好后还会再按副本判据删一次（getter 补丁被内联也不影响）",
+				scpLib.Contains("StarterCopyGridPatch") && scpLib.Contains("NCardLibraryGrid")
+				&& scpLib.Contains("_allCards") && scpLib.Contains("RemoveAll"), "双保险");
 			string scpDeck = CSharpCodeGen.CharacterSource(scpExpanded);
 			Check("V0.3.83：StartingDeck 用上原卡 + 两个副本类（不再重复同一个 ModelDb.Card<T>()）",
 				scpDeck.Contains("ModelDb.Card<ScpStrike>()")

@@ -330,6 +330,32 @@ internal static class {{n.CharClass}}StarterCopyDiscoveredPatch
         if (filtered.Count != __result.Count) __result = filtered;
     }
 }
+
+// V0.3.181（用户报「图鉴还是多张初始打防」）：图鉴格子是在 NCardLibraryGrid._Ready 里
+// 把 ModelDb.AllCards 按 ShouldShowInCardLibrary 过一遍的。上面那个 getter 补丁在旧工程 /
+// 残留的旧副本类（构造时没传 shouldShowInCardLibrary:false）身上不一定够 ——
+// 这里在**列表建好之后**再按类名规则删一次，两道路径任意一条命中都不会多出来。
+[HarmonyLib.HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid),
+    nameof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid._Ready))]
+internal static class {{n.CharClass}}StarterCopyGridPatch
+{
+    [HarmonyLib.HarmonyPostfix]
+    private static void After(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid __instance)
+    {
+        try
+        {
+            var field = typeof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid)
+                .GetField("_allCards", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (field?.GetValue(__instance) is not System.Collections.Generic.List<MegaCrit.Sts2.Core.Models.CardModel> all) return;
+            int removed = all.RemoveAll(c => c is not null && {{n.CharClass}}StarterCopyCodexPatch.ShouldHide(c.Id.Entry));
+            if (removed > 0) Log.Info("{{n.ModId}} - 卡牌图鉴：移除了 " + removed + " 张初始卡副本");
+        }
+        catch (Exception e)
+        {
+            Log.Warn("卡牌图鉴：过滤初始卡副本失败（已忽略）：" + e.Message);
+        }
+    }
+}
 """;
     }
 }
