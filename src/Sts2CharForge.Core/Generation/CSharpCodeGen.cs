@@ -1337,7 +1337,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             "Fatal" =>
                 fatalExprOverride ?? (ctx == CondCtx.Card && inOnPlay
                     ? "((__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled))"
-                      + " || (__fatalAliveAtStart && __fatalOk && cardPlay.Target is { IsAlive: false }))"
+                      + " || (__fatalAliveAtStart && __fatalOk && __fatalTarget is { IsAlive: false }))"
                     : "__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled)"),
             "EveryNTurns" =>
                 $"{player}?.PlayerCombatState != null && {player}.PlayerCombatState.TurnNumber % {ni} == 0",
@@ -6158,8 +6158,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 斩杀条件（本体 Fatal）：要「上一条攻击的结果」+「打之前记下的、目标是否允许触发斩杀」两个变量。
         // 声明在这里（OnPlay 开头），赋值在每一条「造成伤害」效果那一行 —— 这样
         // 「斩杀」写在伤害后面时读的就是那一条的结果。
+        // V0.3.182：**锻造图**里的「斩杀」条件也算 —— 图上的判据引用的是同一组局部变量，
+        // 以前这里只看 c.Effects，图里的斩杀条件就没有声明（用户实测 CS0103「__fatalAliveAtStart 不存在」）。
         bool usesFatal = c.Effects.Any(e => e.Condition is { } ec && ec.Kind == "Fatal")
-                         || (c.Condition is { Kind: "Fatal" });
+                         || (c.Condition is { Kind: "Fatal" })
+                         || ForgeGraphGen.GraphUsesFatal(c.ForgeGraph)
+                         || ForgeGraphGen.GraphUsesFatal(c.UpgradedForgeGraph);
         // 「本张牌这一次打出造成的伤害 / 获得的格挡」（V0.2.194）：每次打出从头算 ——
         // 下面每条「造成伤害 / 获得格挡」之后再把这一下加进对应属性（见 EmitAttack / case "Block"）。
         // 清零放在所有效果之前（也在「整张牌条件」那层 if 之外）—— 条件不满足、整张牌的效果被跳过时
@@ -6176,8 +6180,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line("MegaCrit.Sts2.Core.Commands.Builders.AttackCommand? __lastAttack = null;");
             // V0.3.180：一开始就算好「目标允许触发斩杀」，并记下「打出时它还活着」——
             // 这样**插件 emit 的伤害**（拿不到 AttackCommand）也能判斩杀：这次打出期间目标死了就算。
-            w.Line("bool __fatalOk = cardPlay.Target is null || cardPlay.Target.Powers.All(pm => pm.ShouldOwnerDeathTriggerFatal());");
-            w.Line("bool __fatalAliveAtStart = cardPlay.Target?.IsAlive == true;   // 打出时目标还活着（插件伤害的斩杀判据）");
+            // V0.3.182：统一用 __fatalTarget 记「判斩杀用的那个目标」—— 有的执行点（锻造图的某些钩子）
+            // 拿不到 cardPlay，条件表达式里要能安全地引用它（以前直接写 cardPlay.Target → 那些地方 CS0103）。
+            w.Line("Creature? __fatalTarget = cardPlay.Target;");
+            w.Line("bool __fatalOk = __fatalTarget is null || __fatalTarget.Powers.All(pm => pm.ShouldOwnerDeathTriggerFatal());");
+            w.Line("bool __fatalAliveAtStart = __fatalTarget?.IsAlive == true;   // 打出时目标还活着（插件伤害的斩杀判据）");
             w.Line();
         }
         if (fatalSelfReturn)
@@ -6344,7 +6351,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (cardAncientTranscend) EmitAncientPreviewShow(w);
         if (fatalSelfReturn)
             w.Line("__fgFatalThisPlay = (__lastAttack is not null && __fatalOk && __lastAttack.Results.SelectMany(hits => hits).Any(r => r.WasTargetKilled))"
-                + " || (__fatalAliveAtStart && __fatalOk && cardPlay.Target is { IsAlive: false });"
+                + " || (__fatalAliveAtStart && __fatalOk && __fatalTarget is { IsAlive: false });"
                 + "   // 「斩杀死 → 回手」：结果存进字段，AfterCardPlayedLate 里判（插件伤害也算）");
         w.Close();
 

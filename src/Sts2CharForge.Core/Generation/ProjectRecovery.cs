@@ -1781,6 +1781,9 @@ public static class ProjectRecovery
                 || line.StartsWith("__fatalOk = ", StringComparison.Ordinal)
                 || line.StartsWith("__lastAttack = null;", StringComparison.Ordinal)
                 || line.StartsWith("bool __fatalOk = false;", StringComparison.Ordinal)
+                // V0.3.182：斩杀辅助变量（判据统一走 __fatalTarget / __fatalAliveAtStart）
+                || line.StartsWith("Creature? __fatalTarget =", StringComparison.Ordinal)
+                || line.StartsWith("bool __fatalAliveAtStart =", StringComparison.Ordinal)
                 || line.StartsWith("MegaCrit.Sts2.Core.Commands.Builders.AttackCommand? __lastAttack", StringComparison.Ordinal)
                 // V0.2.194 / V0.2.241「这一次打出」那组读数（ThisCardDamage / Block / Exhaust / Discard /
                 // Transform / Generate）的辅助语句：

@@ -1812,7 +1812,23 @@ public static class ForgeGraphGen
         {
             sb.AppendLine("        // 斩杀（本体 Fatal）：__lastAttack = 上一条攻击的结果；__fatalOk = 打之前记下的「目标允许触发斩杀」");
             sb.AppendLine("        MegaCrit.Sts2.Core.Commands.Builders.AttackCommand? __lastAttack = null;");
-            sb.AppendLine("        bool __fatalOk = false;");
+            // V0.3.182（用户实测 CS0103「__fatalAliveAtStart 不存在」）：图上【条件】模块的斩杀判据引用的是
+            // __fatalTarget / __fatalAliveAtStart —— 这里必须一并声明（以前只声明了 __lastAttack / __fatalOk）。
+            // 拿得到 cardPlay 的执行点用它算「打出时目标是否活着」；拿不到的执行点声明成 null / false
+            //（那种配置校验器本来就会拦住，这里只是保证生成的代码能编译）。
+            sb.AppendLine("        // 判斩杀用的目标统一叫 __fatalTarget：条件表达式只引用它，不再直接写 cardPlay");
+            if (ctx.RealCardPlay)
+            {
+                sb.AppendLine("        Creature? __fatalTarget = cardPlay.Target;");
+                sb.AppendLine("        bool __fatalOk = __fatalTarget is null || __fatalTarget.Powers.All(pm => pm.ShouldOwnerDeathTriggerFatal());");
+                sb.AppendLine("        bool __fatalAliveAtStart = __fatalTarget?.IsAlive == true;");
+            }
+            else
+            {
+                sb.AppendLine("        Creature? __fatalTarget = null;   // 这个执行点没有「打出时选中的目标」：斩杀条件不会成立");
+                sb.AppendLine("        bool __fatalOk = false;");
+                sb.AppendLine("        bool __fatalAliveAtStart = false;");
+            }
         }
 
         foreach (var param in UsedParams(p, g))
