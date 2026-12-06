@@ -20474,6 +20474,71 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& scpLib.Contains("已隐藏初始卡副本"), "规则兜底");
 			Check("V0.3.166：（红线）没有初始份数副本的存档 → 补丁里一个字都不多",
 				!CardLibraryGen.Source(ProfileFactory.Sample()).Contains("StarterCopyIds"), "没副本就不生成");
+			// ===== V0.3.183（别人发来的《初始卡牌副本类问题》）=====
+			// 本体做法：StartingCopies = N 就 ModelDb.Card<X>() 重复 N 次（Player.PopulateStartingDeck 会 ToMutable 每一项）。
+			// 默认按本体做法，不再生成 XxxCopyN；旧行为保留成开关（保旧存档 / 多人排障）。
+			{
+				Check("V0.3.183：默认「不拆副本类」（和本体做法一致）",
+					!new CharacterProfile().SplitStarterCopies, "默认 false");
+				string copyOffChar = CSharpCodeGen.CharacterSource(scp);
+				Check("V0.3.183：不拆时初始卡组 = 同一个类重复 N 次（不出现 XxxCopyN）",
+					System.Text.RegularExpressions.Regex.Matches(copyOffChar, @"ModelDb\.Card<ScpStrike>\(\)").Count == 3
+					&& !copyOffChar.Contains("ScpStrikeCopy", StringComparison.Ordinal),
+					Regex.Matches(copyOffChar, @"ModelDb\.Card<ScpStrike>\(\)").Count + " 次");
+				Check("V0.3.183：不拆时图鉴补丁 / 本地化里也没有副本条目",
+					!CardLibraryGen.Source(scp).Contains("StarterCopyIds", StringComparison.Ordinal)
+					&& !LocalizationGen.CardsJson(scp).Contains("SCP_STRIKE_COPY", StringComparison.Ordinal),
+					"干净");
+				// 全量生成两种模式各跑一次（确认 ModGenerator 真的按开关分支）
+				CharacterProfile CopyModeProfile(bool split, string outputDir)
+				{
+					var mp = ProfileFactory.Sample();
+					mp.Cards.Clear();
+					mp.SplitStarterCopies = split;
+					mp.Paths.OutputDir = outputDir;
+					mp.Paths.VanillaProject = Profile.Paths.VanillaProject;
+					mp.Paths.GameDataDir = Profile.Paths.GameDataDir;
+					foreach (var cp in mp.CustomPowers) if (cp is not null) cp.Icon = "";
+					foreach (var r in mp.Relics) if (r is not null) r.Icon = "";
+					var st = new CardSpec { Name = "打击", ClassName = "Strike", CardType = "Attack", Rarity = "Basic", Cost = 1, InStartingDeck = true, StartingCopies = 3, InCardPool = true };
+					st.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 6m, TargetSide = "Enemy" });
+					mp.Cards.Add(st);
+					for (int k = 0; k < 3; k++)
+					{
+						var filler = new CardSpec { Name = "填充" + k, ClassName = "UiCopyFill" + k, CardType = k == 0 ? "Attack" : "Skill", Rarity = k == 0 ? "Common" : k == 1 ? "Uncommon" : "Rare", Cost = 1, InCardPool = true };
+						filler.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+						mp.Cards.Add(filler);
+					}
+					return mp;
+				}
+				string copyBase = Path.Combine(Path.GetTempPath(), "forge_uicheck_copymode_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+				try
+				{
+					var offProf = CopyModeProfile(false, Path.Combine(copyBase, "off"));
+					var offGen = ModGenerator.Generate(offProf);
+					Check("V0.3.183：（准备）不拆模式能生成工程", offGen.Success,
+						offGen.Success ? offGen.ProjectRoot : string.Join(" | ", offGen.Issues.Where((ValidationIssue i) => i.IsError).Select((ValidationIssue i) => i.Message).Take(3)));
+					if (offGen.Success)
+					{
+						string offDeck = File.ReadAllText(Path.Combine(offGen.ProjectRoot, "cs",
+							Naming.From(offProf).CharClass + ".cs"), Encoding.UTF8);
+						string offStrikeCls = Naming.From(offProf).CardClassName(offProf, offProf.Cards[0]);
+						Check("V0.3.183：不拆模式生成的工程里没有 XxxCopyN.cs，初始卡组是同类重复 3 次",
+							Directory.GetFiles(Path.Combine(offGen.ProjectRoot, "cs", "Cards")).Count((string f) => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"Copy\d+\.cs$")) == 0
+							&& System.Text.RegularExpressions.Regex.Matches(offDeck, "ModelDb\\.Card<" + offStrikeCls + ">\\(\\)").Count == 3,
+							$"同类 ×{System.Text.RegularExpressions.Regex.Matches(offDeck, "ModelDb\\.Card<" + offStrikeCls + ">\\(\\)").Count}");
+					}
+					var onProf = CopyModeProfile(true, Path.Combine(copyBase, "on"));
+					var onGen = ModGenerator.Generate(onProf);
+					Check("V0.3.183：勾选「拆独立副本」时仍按旧行为生成 XxxCopyN（保旧存档 / 多人排障）",
+						onGen.Success && Directory.GetFiles(Path.Combine(onGen.ProjectRoot, "cs", "Cards")).Count((string f) => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"Copy\d+\.cs$")) == 2,
+						onGen.Success ? string.Join(",", Directory.GetFiles(Path.Combine(onGen.ProjectRoot, "cs", "Cards")).Where((string f) => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @"Copy\d+\.cs$")).Select(Path.GetFileName)) : "(生成失败)");
+				}
+				finally
+				{
+					try { if (Directory.Exists(copyBase)) Directory.Delete(copyBase, recursive: true); } catch { }
+				}
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。

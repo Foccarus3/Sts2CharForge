@@ -51,7 +51,16 @@ public static class ModGenerator
         ProfileFactory.FoldPlainConstantAmountFormulas(profile);
         // V0.3.83：一张卡 + 多份初始复制 → 展开成独立 CardModel（多人同步；
         // 只改本次生成的临时 profile，用户存档里的 StartingCopies 不变）。
-        profile = StarterCopyGen.Expand(profile, Log);
+        // V0.3.183：默认和本体一样「同一个类重复 N 次」（不生成副本类）。
+        // 只有存档里勾了「初始卡份数拆成独立副本」（保旧存档 / 多人排障）时才走 V0.3.83 那套展开。
+        if (profile.SplitStarterCopies)
+        {
+            profile = StarterCopyGen.Expand(profile, Log);
+        }
+        else if (profile.Cards.Any(c => c is not null && c.InStartingDeck && !c.IsVanillaCard && c.StartingCopies > 1))
+        {
+            Log("  初始卡份数按本体做法：同一个类重复 N 次（不生成 XxxCopyN 副本类；旧存档里若已有 _COPYn，请勾「初始卡份数拆成独立副本」再重建）");
+        }
         // 「生成调试日志」（V0.2.142）用的临时变量序号：整次生成从头开始
         //（「同一份存档生成两次文本逐字节相同」是既有红线，见 DebugLogGen._seq；各 Source 生成器里还会各自再归零一次）。
         DebugLogGen.Reset();

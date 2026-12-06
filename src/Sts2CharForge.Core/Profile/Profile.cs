@@ -187,6 +187,20 @@ public sealed class CharacterProfile
     /// </summary>
     public bool DebugLog { get; set; }
 
+    /// <summary>
+    /// V0.3.183（别人发来的《初始卡牌副本类问题》）：初始份数要不要**拆成独立副本类**。
+    ///
+    /// <para><b>默认 false = 和本体一样的做法</b>：同一张卡 `StartingCopies = N` 就生成
+    /// <c>ModelDb.Card&lt;X&gt;()</c> 重复 N 次 —— 本体的 <c>Player.PopulateStartingDeck</c> 会对每一项
+    /// 调 <c>ToMutable()</c>，每一次都是一个独立实例，所以不需要不同的类。
+    /// 这样存档里只有 <c>CARD.XXX</c>，改份数不会产生未知 ID，图鉴 / 卡池也不会多出条目。</para>
+    ///
+    /// <para><b>true = 旧行为（V0.3.83 ~ V0.3.182）</b>：第 2..N 份各生成一个 <c>XxxCopyN</c> 类。
+    /// 只有「旧存档里已经写了 <c>_COPYn</c>、想保住正在进行的那一局」或真遇到多人不同步时才需要勾。
+    /// 换新一局后建议关掉。</para>
+    /// </summary>
+    public bool SplitStarterCopies { get; set; }
+
     public ObservableCollection<CardSpec> Cards { get; set; } = new();
 
     /// <summary>

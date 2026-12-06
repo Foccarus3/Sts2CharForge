@@ -242,6 +242,12 @@ public static class ProjectRecovery
                 if (original is null) continue;
                 original.StartingCopies = Math.Max(1, original.StartingCopies) + extra;
             }
+            // V0.3.183：旧工程确实是「拆副本类」生成的 → 恢复出来的存档也标记成旧行为，
+            // 不然再生成一次副本类就没了，对应那局的存档会缺牌。
+            p.SplitStarterCopies = true;
+        } else {
+            // 新工程（同一个类重复 N 次）→ 恢复成默认行为
+            p.SplitStarterCopies = false;
         }
 
         // ---- 遗物 ----
