@@ -24,6 +24,23 @@
         <SolidColorBrush x:Key="UiMuted" Color="#666666"/>
         <SolidColorBrush x:Key="UiAccent" Color="#1F4E79"/>
 
+        <!-- V0.3.185（用户报「深色模式下，公式里的参数看不清」）：
+             右键菜单 / 公式框「…」那个 80+ 条的插入菜单是**独立弹窗**（ContextMenu 自己的可视树，
+             不在主窗里），深色模式递归刷不到它 —— 模板还是系统浅色底，文字却吃 UiText 变亮 → 看不清。
+             给所有 ContextMenu / MenuItem 一套跟随主题的隐式样式（DynamicResource 会随主题刷）。 -->
+        <Style TargetType="ContextMenu">
+            <Setter Property="Background" Value="{DynamicResource UiFieldBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource UiText}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource UiBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource UiText}"/>
+        </Style>
+        <Style TargetType="Separator">
+            <Setter Property="Background" Value="{DynamicResource UiBorder}"/>
+        </Style>
+
         <!-- WPF 默认 ComboBox 模板里有自己的白底 ToggleButton；只改 Background 不生效。
              这里用一套简单的主题模板，保证输入框 / 下拉列表 / 箭头都吃 UiFieldBg / UiBorder。 -->
         <ControlTemplate x:Key="ThemedComboBoxTemplate" TargetType="ComboBox">

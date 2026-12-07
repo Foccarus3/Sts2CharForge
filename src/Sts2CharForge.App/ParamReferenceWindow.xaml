@@ -25,7 +25,8 @@
             </Grid.ColumnDefinitions>
 
             <!-- 左：分类 -->
-            <ListBox x:Name="CategoryList" Grid.Column="0" SelectionChanged="OnCategoryChanged">
+            <ListBox x:Name="CategoryList" Grid.Column="0" SelectionChanged="OnCategoryChanged"
+                     Background="{DynamicResource UiWindowBg}" Foreground="{DynamicResource UiText}">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Margin="2,3">
@@ -40,7 +41,7 @@
             <DockPanel Grid.Column="1" Margin="12,0,0,0">
                 <StackPanel DockPanel.Dock="Top">
                     <TextBlock x:Name="CategoryTitle" FontSize="14" FontWeight="Bold" Text=""/>
-                    <TextBlock x:Name="CategoryHint" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#666" FontSize="11"/>
+                    <TextBlock x:Name="CategoryHint" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource UiMuted}" FontSize="11"/>
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
                     <ItemsControl x:Name="EntryList">

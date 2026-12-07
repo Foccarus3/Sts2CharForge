@@ -128,6 +128,11 @@ public sealed class SearchComboBox : Grid
         _panel.Focusable = false;
         _panel.IsHitTestVisible = true;
         _panel.SetResourceReference(Panel.BackgroundProperty, "UiFieldBg");
+        // V0.3.185（用户报「深色模式下列表看不清」）：建议列表是 Popup 的独立可视树 —— 主窗那套
+        //「递归把浅色刷深」碰不到它，模板默认底色 + 继承下来的文字颜色容易变成浅底浅字。
+        // 这里直接把弹窗底色 / 文字色绑到主题资源上（浅色 = 白底黑字，深色 = 深底浅字）。
+        _scroll.SetResourceReference(Control.BackgroundProperty, "UiFieldBg");
+        _panel.SetResourceReference(TextBlock.ForegroundProperty, "UiText");
         _panel.Margin = new Thickness(0);
 
         _popup.Child = _scroll;

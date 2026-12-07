@@ -812,6 +812,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 			item.Click += delegate { InsertFormulaText(box, text); };
 			menu.Items.Add(item);
 		}
+		ThemeContextMenu(menu);
 		menu.IsOpen = true;
 	}
 
@@ -863,6 +864,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// 自检用（V0.2.276）：「填入参数…」菜单里到底会不会多出「能量图标」那一条。
 	/// 直接调界面那段逻辑太重（要真按钮 + 选中卡），所以这里把「界面额外加的那一条」抽成可读的常量集合。
 	/// </summary>
+	/// <summary>
+	/// V0.3.185（用户报「深色模式下，公式里的参数看不清」）：右键菜单是独立弹窗，主窗那套
+	/// 「递归把浅色刷深」碰不到它 —— 这里给菜单和每一项都绑上主题资源（浅色 = 白底黑字，
+	/// 深色 = 深底浅字）。除了 App.xaml 的隐式样式，这里再显式设一遍，保证**运行时新建**的菜单也吃得到。
+	/// </summary>
+	private static void ThemeContextMenu(ContextMenu menu)
+	{
+		menu.SetResourceReference(Control.BackgroundProperty, "UiFieldBg");
+		menu.SetResourceReference(Control.ForegroundProperty, "UiText");
+		menu.SetResourceReference(Control.BorderBrushProperty, "UiBorder");
+		foreach (object item in menu.Items)
+			if (item is MenuItem mi) mi.SetResourceReference(Control.ForegroundProperty, "UiText");
+	}
+
 	private static bool InsertParamMenuHasEnergyIcon() =>
 		ExtraInsertTokens.Any(t => t.Token == "{Energy:energyIcons()}");
 
@@ -951,6 +966,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 			item.Click += delegate { InsertAtCaret(box, token); };
 			menu.Items.Add(item);
 		}
+		ThemeContextMenu(menu);
 		menu.IsOpen = true;
 	}
 
@@ -4271,8 +4287,17 @@ public sealed record TriggerScopeOption(string Id, string Display);
 	/// <summary>独立窗口（参数参考）也要跟主窗主题；由 ParamReferenceWindow 在 Loaded 时调用。</summary>
 	internal static void ApplyThemeToAuxWindow(Window window)
 	{
-		if (Application.Current?.MainWindow is MainWindow main) main.ApplyAuxTheme(window);
+		// V0.3.185（用户报「深色模式下，公式里的参数看不清」）：以前只认 Application.Current.MainWindow ——
+		// 但 MainWindow 是「第一个显示过的窗口」，启动时先弹的配置存档对话框会把它占住（对话框关了也不会换回来），
+		// 于是这个判断永远不成立、参考窗从来没被刷成深色（浅底 + 浅色字 = 看不清）。
+		// 改成在**当前所有窗口**里找真正的 MainWindow（排除自己 / 已关闭的）。
+		var main = Application.Current?.Windows.OfType<MainWindow>()
+			.FirstOrDefault(w => !ReferenceEquals(w, window));
+		main?.ApplyAuxTheme(window);
 	}
+
+	/// <summary>自检用：直接给某个辅助窗刷一次主题（不走「当前主窗」那套查找）。</summary>
+	internal void ApplyAuxThemeForCheck(Window window) => ApplyAuxTheme(window);
 
 	private void ApplyAuxTheme(Window window)
 	{
@@ -12958,6 +12983,29 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& ReferenceEquals(RootPanel.Background, Brushes.Transparent);
 				Check("V0.3.132：深色模式与自定义背景能真实切换（输入框也不能白底）",
 					darkOk && fieldsOk && bgOk, $"深色={(darkOk ? "好" : "坏")} 输入框{(fieldsOk ? "好" : "坏")} 背景={(bgOk ? "好" : "坏")}");
+				// ===== V0.3.185（用户报「深色模式下，公式里的参数看不清」）=====
+				// ① 参数参考窗是独立 Window，以前只认 Application.Current.MainWindow（启动时被配置对话框占住）→ 从来没刷成深色。
+				var auxWin = new ParamReferenceWindow(Profile);
+				ApplyAuxThemeForCheck(auxWin);
+				bool auxDark = auxWin.Background is SolidColorBrush ab && ab.Color.R < 60;
+				bool auxListDark = auxWin.CategoryList.Background is SolidColorBrush alb && alb.Color.R < 60;
+				bool auxHintLight = auxWin.CategoryHint.Foreground is SolidColorBrush ahf && ahf.Color.R > 100;
+				Check("V0.3.185：深色模式下参数参考窗跟着主窗变深（窗底 / 分类列表 / 提示文字）",
+					auxDark && auxListDark && auxHintLight,
+					$"窗底={(auxDark ? "深" : "浅")} 列表={(auxListDark ? "深" : "浅")} 提示={(auxHintLight ? "浅" : "暗")}");
+				// ② 公式框「…」那个 80+ 条的插入菜单是 ContextMenu（独立弹窗）→ 模板默认浅底 + 浅色字。
+				var menuStyle = Application.Current.TryFindResource(typeof(ContextMenu)) as Style;
+				var miStyle = Application.Current.TryFindResource(typeof(MenuItem)) as Style;
+				var themeMenu = new ContextMenu();
+				if (menuStyle is not null) themeMenu.Style = menuStyle;
+				themeMenu.Items.Add(new MenuItem { Header = "自检菜单项" });
+				var themeItem = (MenuItem)themeMenu.Items[0];
+				if (miStyle is not null) themeItem.Style = miStyle;
+				bool menuDark = themeMenu.Background is SolidColorBrush mb && mb.Color.R < 60;
+				bool menuTextLight = themeItem.Foreground is SolidColorBrush mf && mf.Color.R > 100;
+				Check("V0.3.185：公式「…」插入菜单（ContextMenu）深色模式下也是深底浅字",
+					menuStyle is not null && miStyle is not null && menuDark && menuTextLight,
+					$"样式={(menuStyle is not null ? "有" : "无")} 底={(menuDark ? "深" : "浅")} 字={(menuTextLight ? "浅" : "暗")}");
 			}
 			finally
 			{
