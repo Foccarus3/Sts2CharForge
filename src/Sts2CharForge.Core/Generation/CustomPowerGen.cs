@@ -2152,8 +2152,15 @@ public static class CustomPowerGen
                 break;
 
             case "Draw":
-                // V0.2.220：填了「为抽到的牌加关键词」时接住抽到的牌再加（没填还是老那一句）
-                CSharpCodeGen.EmitDraw(w, p, e, amt, "base.Owner.Player", "base.Owner", "null");
+                // V0.3.187（用户报「非锻造的自定义状态里，生成卡牌和抽牌的目标无法指定为队友」）：
+                // 状态触发链没有「玩家选中的目标」→「指定队友」做不到（校验器会拦住），但「全部友方」能：
+                // 遍历这一边的玩家，逐个替他们抽牌。「自己」那一档输出逐字不变。
+                if (e.TargetSide == "AllAllies")
+                    CSharpCodeGen.EmitPerPlayer(w, e, "base.Owner.Player", "base.Owner", null,
+                        player => CSharpCodeGen.EmitDraw(w, p, e, amt, player, player + ".Creature", "null"));
+                else
+                    // V0.2.220：填了「为抽到的牌加关键词」时接住抽到的牌再加（没填还是老那一句）
+                    CSharpCodeGen.EmitDraw(w, p, e, amt, "base.Owner.Player", "base.Owner", "null");
                 break;
 
             case "Energy":
@@ -2357,6 +2364,21 @@ public static class CustomPowerGen
                 // 所以默认档照样传 base.Owner（文本与旧版一致、也不写 CET:SpawnPick 标记行、不写那句生成注释）；
                 // 只有真的用上「按范围随机 / 附加处理 / 范围界定」时才换成 base.Owner.Player
                 //（那些都要 Player 与 profile：卡池 / RunState.Rng / 自定义关键词分组）。
+                if (e.TargetSide == "AllAllies")
+                {
+                    // V0.3.187：生成到「全部友方」的玩家手里 —— 逐个玩家调同一份 EmitGenerateCard
+                    // （手牌 / 非手牌、随机生成、附加处理都按拿到的那位玩家走）。「自己」那一档仍然走下面原分支。
+                    CSharpCodeGen.EmitPerPlayer(w, e, "base.Owner.Player", "base.Owner", null,
+                        player => CSharpCodeGen.EmitGenerateCard(w, p!, e,
+                            tempUpSource: "null",
+                            playerExpr: player,
+                            creatureExpr: player + ".Creature",
+                            playerArg: player,
+                            liveCountExpr: e.UsesAmountFormula
+                                ? CSharpCodeGen.InlineAmountFormula(p, e, player, player + ".Creature")
+                                : null));
+                    break;
+                }
                 {
                     bool plainSpawn = !e.IsSpawnRandom && !e.HasSpawnModifier && !e.HasCardScope;
                     CSharpCodeGen.EmitGenerateCard(w, p!, e,

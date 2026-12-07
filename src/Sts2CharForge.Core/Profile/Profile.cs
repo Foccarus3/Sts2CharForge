@@ -1159,7 +1159,9 @@ public sealed class EffectSpec : SpecBase
         // V0.2.306：能量 / 金币的「作用对象」默认值仍然是 "Enemy"（那一栏以前对它们不显示）=
         // 「没填」，列表尾巴不许写成「→ 单体敌人」（V0.2.161 那条断言盯的就是这个）。
         // 只有真的选了队友那两档才写。
-        && !(Kind is "Energy" or "Gold" && TargetSide is not ("Ally" or "AllAllies"))
+        // V0.3.187：抽牌 / 生成卡牌也是「作用在玩家身上」—— 老默认值 Enemy = 没填，
+        // 列表尾巴不许写成「→ 单体敌人」；只有真的选了两档队友才写。
+        && !(Kind is "Energy" or "Gold" or "Draw" or "GenerateCard" && TargetSide is not ("Ally" or "AllAllies"))
         && (!PetAction || IsPetSacrificeDamage);
 
     /// <summary>「增益 / 减益」那一行的显隐（选哪个状态施加 / 翻倍 / 清除 / 暴露）。</summary>

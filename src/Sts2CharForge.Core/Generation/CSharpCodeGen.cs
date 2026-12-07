@@ -14900,9 +14900,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             case "GenerateCard":
                 if (!hasContext) { Warn(w, e, "（该触发时机没有 choiceContext，生成卡牌无法实现）"); break; }
-                EmitGenerateCard(w, p, e, tempUpSource: "null",
-                    // V0.3.170：遗物 / 药水链上的「生成卡牌」也支持数值公式（base.Owner 是 Player）
-                    liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner", "base.Owner.Creature") : null);
+                // V0.3.187：非卡牌链也能「全部友方」生成卡牌（逐个玩家生成到他们自己的手牌 / 牌堆）
+                if (e.TargetSide == "AllAllies")
+                    EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", null,
+                        player => EmitGenerateCard(w, p, e, tempUpSource: "null",
+                            playerExpr: player, creatureExpr: player + ".Creature", playerArg: player,
+                            liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, player, player + ".Creature") : null));
+                else
+                    EmitGenerateCard(w, p, e, tempUpSource: "null",
+                        // V0.3.170：遗物 / 药水链上的「生成卡牌」也支持数值公式（base.Owner 是 Player）
+                        liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner", "base.Owner.Creature") : null);
                 break;
 
             // 获得药水（需求 ⑨）：本体 TryToProcure 不收 choiceContext，所以没有 choiceContext 的
@@ -15153,7 +15160,17 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             case "Draw":
                 if (!hasContext) { Warn(w, e, "（该触发时机没有 choiceContext，抽牌无法实现）"); break; }
-                if (e.NextTurn)
+                // V0.3.187：非卡牌链也能「全部友方」抽牌（「指定队友」没有选中的目标 → 校验器拦住）
+                if (e.TargetSide == "AllAllies")
+                {
+                    if (e.NextTurn)
+                        EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", null,
+                            player => w.Line($"await PowerCmd.Apply<DrawCardsNextTurnPower>(choiceContext, {player}.Creature, {amt}, {player}.Creature, null);"));
+                    else
+                        EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", null,
+                            player => EmitDraw(w, p, e, amt, player, player + ".Creature", "null"));
+                }
+                else if (e.NextTurn)
                     w.Line($"await PowerCmd.Apply<DrawCardsNextTurnPower>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, null);");
                 else
                     // V0.2.220：填了「为抽到的牌加关键词」时改成接住抽到的牌再加（没填还是老那一句）
@@ -16617,9 +16634,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 break;
 
             case "GenerateCard":
-                EmitGenerateCard(w, p, e, tempUpSource: "null",
-                    // V0.3.170：遗物 / 药水链上的「生成卡牌」也支持数值公式（base.Owner 是 Player）
-                    liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner", "base.Owner.Creature") : null);
+                // V0.3.187：非卡牌链也能「全部友方」生成卡牌（逐个玩家生成到他们自己的手牌 / 牌堆）
+                if (e.TargetSide == "AllAllies")
+                    EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", null,
+                        player => EmitGenerateCard(w, p, e, tempUpSource: "null",
+                            playerExpr: player, creatureExpr: player + ".Creature", playerArg: player,
+                            liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, player, player + ".Creature") : null));
+                else
+                    EmitGenerateCard(w, p, e, tempUpSource: "null",
+                        // V0.3.170：遗物 / 药水链上的「生成卡牌」也支持数值公式（base.Owner 是 Player）
+                        liveCountExpr: e.UsesAmountFormula ? InlineAmountFormula(p, e, "base.Owner", "base.Owner.Creature") : null);
                 break;
 
             // 获得药水（需求 ⑨）：药水的 base.Owner 就是 Player
@@ -16740,8 +16764,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
                         : $"await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, null);");
                 break;
             case "Draw":
-                // V0.2.220：填了「为抽到的牌加关键词」时改成接住抽到的牌再加（没填还是老那一句）
-                EmitDraw(w, p, e, amt, "base.Owner", "base.Owner.Creature", "null");
+                // V0.3.187：非卡牌链也能「全部友方」抽牌
+                if (e.TargetSide == "AllAllies")
+                    EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", null,
+                        player => EmitDraw(w, p, e, amt, player, player + ".Creature", "null"));
+                else
+                    // V0.2.220：填了「为抽到的牌加关键词」时改成接住抽到的牌再加（没填还是老那一句）
+                    EmitDraw(w, p, e, amt, "base.Owner", "base.Owner.Creature", "null");
                 break;
             case "Energy":
                 if (e.NextTurn)

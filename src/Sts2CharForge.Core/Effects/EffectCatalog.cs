@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using Sts2CharForge.Core.Generation;
 using Sts2CharForge.Core.Profile;
@@ -2612,7 +2612,9 @@ public static class EffectCatalog
 
     private static IReadOnlyList<string> BuildTargetSidesFor(string? kind)
     {
-        var baseList = kind is "Energy" or "Gold" ? PlayerOnlyTargetSides : TargetSides;
+        // V0.3.187：抽牌 / 生成卡牌也作用在玩家身上 → 只给「自己 / 指定队友 / 全部友方」三档
+        //（「单体敌人 / 全体敌人」摆出来只会让人选一个根本做不到的东西）。
+        var baseList = kind is "Energy" or "Gold" or "Draw" or "GenerateCard" ? PlayerOnlyTargetSides : TargetSides;
         // V0.3.104：插件 units[].kinds 决定它能不能进这种效果的「作用对象」。
         // 插件效果自己的 emit 是固定字符串，不适用编辑器的作用对象，保持只给内置档位。
         if (kind is not null && Plugins.PluginRegistry.EffectOf(kind) is null)

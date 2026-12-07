@@ -411,7 +411,19 @@ public static class PowerTriggers
         // 「抽牌 / 获得能量」这些种类**生成端不读作用对象**（界面上那一行也藏了）⇒ 描述里也不写「对指定敌人」——
         // 判据和显隐同一份，别各写一套。V0.2.200 起这「同一份」多了一档：
         // 「牺牲伙伴 → 造成伤害」也有作用对象可选（`EffectSpec.UsesTargetSideEffective`），描述要跟上。
-        string who = e.TargetSide == "Self" || !e.UsesTargetSideEffective ? "" : foe;
+        // V0.3.187：抽牌 / 生成卡牌现在也能选队友 —— 老默认值「Enemy」仍视作「没填」（不写「对指定敌人」），
+        // 只有真的选了「指定队友 / 全部友方」才写。
+        bool playerKind = e.Kind is "Draw" or "GenerateCard";
+        if (playerKind)
+            foe = e.TargetSide switch
+            {
+                "Ally" => "对指定队友",
+                "AllAllies" => e.AllAlliesIncludeSelf ? "对你和所有队友" : "对所有队友",
+                _ => "",
+            };
+        string who = e.TargetSide == "Self" || !e.UsesTargetSideEffective ? ""
+            : (playerKind && e.TargetSide is not ("Ally" or "AllAllies")) ? ""
+            : foe;
         string suffix = who.Length == 0 ? "" : $"（{who}）";
         if (e.ChanceEnabled) suffix += $"（{e.ChancePercent.ToString("0.##")}% 概率）";
         // 「获得能量 / 获得金币」填了负数 = 扣除（生成的是 LoseEnergy / LoseGold）：

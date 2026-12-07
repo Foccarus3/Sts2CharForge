@@ -1,4 +1,4 @@
-﻿using Sts2CharForge.Core.Generation;
+using Sts2CharForge.Core.Generation;
 using Sts2CharForge.Core.Profile;
 
 namespace Sts2CharForge.Core.Effects;
@@ -44,7 +44,9 @@ public static class EffectFieldUsage
         new("Amount", "数值", s => s.Amount = 111m),
         new("UpgradeAmount", "升级增量", s => s.UpgradeAmount = 112m),
         new("AmountFormula", "数值（公式）", s => s.AmountFormula = "113"),
-        new("TargetSide", "作用对象", s => s.TargetSide = "Self"),
+        // V0.3.187：抽牌 / 生成卡牌在「自己」这一档和老默认值（Enemy，视作没填）生成结果一样，
+        // 用 Self 当特征值测不出「读了作用对象」—— 改测「全部友方」（真的会走逐玩家分支）。
+        new("TargetSide", "作用对象", s => s.TargetSide = s.Kind is "Draw" or "GenerateCard" ? "AllAllies" : "Self"),
         new("RepeatCount", "命中次数（固定）", s => s.RepeatCount = 114),
         new("RepeatFormula", "命中次数（公式）", s => s.RepeatFormula = "115"),
         new("Times", "生效次数", s => s.Times = 116),

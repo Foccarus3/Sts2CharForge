@@ -368,6 +368,14 @@ public static class ProfileValidator
                 string when = opt.Display;
                 if (t.Effects.Count == 0)
                     issues.Add(new("警告", $"{who}「{when}」下面没有效果，这一条等于没写。"));
+                // V0.3.187：状态触发效果也验「作用对象 = 队友」（以前这条链不走 ValidateEffects，
+                // 选了「指定队友」会被生成端静默当成自己）。
+                for (int ei = 0; ei < t.Effects.Count; ei++)
+                {
+                    EffectSpec pe = t.Effects[ei];
+                    if (pe is null) continue;
+                    ValidateAllyTargetSide(issues, $"{who}「{when}」", ei + 1, EffectCatalog.FindKind(pe.Kind), pe, "Power");
+                }
                 // 「某个状态层数变化后」：选的状态要能找到（留空 = 任意状态，是合法的）
                 if (t.Kind == "PowerChanged" && !string.IsNullOrWhiteSpace(t.PowerId)
                     && EffectCatalog.Powers.Count > 0 && !EffectCatalog.IsCustomPower(t.PowerId)
@@ -3152,6 +3160,52 @@ public static class ProfileValidator
         }
     }
 
+    /// <summary>
+    /// V0.3.187：把「作用对象 = 队友」的校验抽出来，四条链（卡牌 / 遗物 / 药水 / 自定义状态）共用。
+    /// 以前这段只写在 ValidateEffects 里，而自定义状态的触发效果**根本不走 ValidateEffects** ——
+    /// 于是状态里选「指定队友」会被生成端静默当成自己。现在状态链也调这个。
+    /// </summary>
+    private static void ValidateAllyTargetSide(List<ValidationIssue> issues, string owner, int index,
+        EffectKindOption kind, EffectSpec e, string ctx)
+    {
+        if (e.TargetSide is "Ally" or "AllAllies")
+        {
+            string sideZh = e.TargetSide == "Ally" ? "指定队友" : "全部队友";
+            // V0.2.200：「牺牲伙伴 → 造成伤害」也真的按作用对象打（生成端走 EmitPerCreature），
+            // 所以队友那两档对它也算支持 —— 判据挂在**收益类型**上，别的收益（格挡 / 状态）照旧不算。
+            // ⚠ 只放行**卡牌链**：队友那一档要么要玩家选中的目标（Ally）、要么生成的是
+            // `base.Owner.Creature` 那一套（AllAllies）—— 状态钩子里 base.Owner 本身是 Creature，
+            // 放行会生成出 CS1061 的代码（宁可在校验器说清，也不给一个编译不过的工程）。
+            bool kindOk = e.Kind is "Damage" or "ApplyPower" or "TempPower" or "Block" or "Heal" or "HpLoss" or "MaxHp"
+                || (e.Kind == "PetSacrifice" && e.PetSacrificeGain == "Damage" && ctx is "Card" or "Curse")
+                // V0.2.306（用户要求「让回能和获得金币的对象能指定队友」）：
+                // 这两档作用在**玩家**身上（生成端读 Creature.Player），队友那两档也算支持
+                || e.Kind is "Energy" or "Gold"
+                // V0.3.184（用户问「生成卡牌 / 抽牌能不能对队友生效」）：卡牌链上实现了。
+                // V0.3.187（用户报「非锻造的自定义状态里，生成卡牌和抽牌的目标无法指定为队友」）：
+                // 「全部友方」现在卡牌 / 遗物 / 药水 / 状态四条链都接了；「指定队友」仍然只限卡牌
+                //（要有 cardPlay.Target，别的链没有「玩家选中的目标」→ 下面那条分支会拦住并说清）。
+                || e.Kind is "Draw" or "GenerateCard";
+            if (!kindOk)
+            {
+                issues.Add(new("错误", $"{owner} 第 {index} 条「{kind.Display}」的作用对象选了「{sideZh}」，"
+                    + "但这个效果种类还没有实现队友目标（生成端会把它当成「自己」）—— 目前支持队友目标的只有："
+                    + "造成伤害 / 施加增益减益 / 临时增益 / 获得格挡 / 回复生命 / 失去生命 / 最大生命 / 获得能量 / 获得金币"
+                    + "（V0.3.184 起还有：抽牌 / 生成卡牌 —— 「指定队友」只限卡牌，「全部友方」卡牌 / 遗物 / 药水 / 状态都能用）。"));
+            }
+            else if (e.TargetSide == "Ally" && (ctx is "Relic" or "Potion" or "Power"
+                // V0.2.306：能量 / 金币也一样 —— 遗物 / 药水 / 自定义状态没有「玩家选中的目标」，
+                // 「指定队友」会退回自己（与其静默变成给自己加能量，不如在这里拦住）
+                || (e.Kind is "Energy" or "Gold" && ctx is not "Card")
+                // V0.3.187：抽牌 / 生成卡牌的「指定队友」同样只能做在卡牌上（别的链没有选中的队友）
+                || (e.Kind is "Draw" or "GenerateCard" && ctx is not "Card" and not "Curse")))
+            {
+                issues.Add(new("错误", $"{owner} 第 {index} 条「{kind.Display}」的作用对象选了「指定队友」，"
+                    + "但遗物 / 药水 / 自定义状态**没有「玩家选中的目标」**（本体只有卡牌会在打出时弹目标选择）—— "
+                    + "「指定队友」只能做在卡牌上；想让遗物 / 药水 / 状态影响全队，请改用「全部友方」。"));
+            }
+        }
+    }
     private static void ValidateEffects(List<ValidationIssue> issues, string owner, IEnumerable<EffectSpec> effects,
         string? potionTargetType = null, string ctx = "Card", CharacterProfile? p = null)
     {
@@ -3253,39 +3307,7 @@ public static class ProfileValidator
             }
             // 作用对象 = 队友（用户要求）：只有那些「真的按选中的那个队友 / 全体队友逐个动手」的            // 效果种类才支持，别的种类生成端会把它当成「自己」（那就变成给自己加东西了，很坑）——
             // 所以这里直接拦住并列出支持的名单，绝不静默。
-            if (e.TargetSide is "Ally" or "AllAllies")
-            {
-                string sideZh = e.TargetSide == "Ally" ? "指定队友" : "全部队友";
-                // V0.2.200：「牺牲伙伴 → 造成伤害」也真的按作用对象打（生成端走 EmitPerCreature），
-                // 所以队友那两档对它也算支持 —— 判据挂在**收益类型**上，别的收益（格挡 / 状态）照旧不算。
-                // ⚠ 只放行**卡牌链**：队友那一档要么要玩家选中的目标（Ally）、要么生成的是
-                // `base.Owner.Creature` 那一套（AllAllies）—— 状态钩子里 base.Owner 本身是 Creature，
-                // 放行会生成出 CS1061 的代码（宁可在校验器说清，也不给一个编译不过的工程）。
-                bool kindOk = e.Kind is "Damage" or "ApplyPower" or "TempPower" or "Block" or "Heal" or "HpLoss" or "MaxHp"
-                    || (e.Kind == "PetSacrifice" && e.PetSacrificeGain == "Damage" && ctx is "Card" or "Curse")
-                    // V0.2.306（用户要求「让回能和获得金币的对象能指定队友」）：
-                    // 这两档作用在**玩家**身上（生成端读 Creature.Player），队友那两档也算支持
-                    || e.Kind is "Energy" or "Gold"
-                    // V0.3.184（用户问「生成卡牌 / 抽牌能不能对队友生效」）：卡牌链上实现了。
-                    // 「指定队友」要有 cardPlay.Target（只有卡牌有）；「全部友方」在别的链上还没接，统一只放行卡牌链。
-                    || (e.Kind is "Draw" or "GenerateCard" && ctx is "Card" or "Curse");
-                if (!kindOk)
-                {
-                    issues.Add(new("错误", $"{owner} 第 {index} 条「{kind.Display}」的作用对象选了「{sideZh}」，"
-                        + "但这个效果种类还没有实现队友目标（生成端会把它当成「自己」）—— 目前支持队友目标的只有："
-                        + "造成伤害 / 施加增益减益 / 临时增益 / 获得格挡 / 回复生命 / 失去生命 / 最大生命 / 获得能量 / 获得金币"
-                        + "（V0.3.184 起还有：抽牌 / 生成卡牌，但只限**卡牌**上）。"));
-                }
-                else if (e.TargetSide == "Ally" && (ctx is "Relic" or "Potion"
-                    // V0.2.306：能量 / 金币也一样 —— 遗物 / 药水 / 自定义状态没有「玩家选中的目标」，
-                    // 「指定队友」会退回自己（与其静默变成给自己加能量，不如在这里拦住）
-                    || (e.Kind is "Energy" or "Gold" && ctx is not "Card")))
-                {
-                    issues.Add(new("错误", $"{owner} 第 {index} 条「{kind.Display}」的作用对象选了「指定队友」，"
-                        + "但遗物 / 药水 / 自定义状态**没有「玩家选中的目标」**（本体只有卡牌会在打出时弹目标选择）—— "
-                        + "「指定队友」只能做在卡牌上；想让遗物 / 药水 / 状态影响全队，请改用「全部友方」。"));
-                }
-            }
+            ValidateAllyTargetSide(issues, owner, index, kind, e, ctx);
             // 作用对象 = 「全体单位」（V0.2.132 新增的第 7 档）：生成端真的实现了的种类有限 ——
             // 其余种类落进各条目标分支的 default 会**静默变成「对自己」**，所以这里直接报错拦住。
             ValidateAllUnitsTarget(issues, owner, index, kind, e, ctx);

@@ -20623,7 +20623,74 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Effects = { new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Ally" } },
 				});
 				Check("V0.3.184：遗物上的「抽牌 → 指定队友」仍被拦住（遗物没有玩家选中的目标）",
-					ProfileValidator.Validate(adRelicProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("还没有实现队友目标")), "拦住");
+					ProfileValidator.Validate(adRelicProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("只能做在卡牌上")), "拦住");
+			}
+			// ===== V0.3.187（用户报「卡牌编辑 / 非锻造自定义状态里，生成卡牌和抽牌的目标无法指定为队友」）=====
+			// 真因：生成端 V0.3.184 就支持了，但 EffectFieldPolicy.UsesTargetSide **没列这两个种类** →
+			// 界面上「作用对象」那一栏根本不显示，用户看不到、自然也选不了。
+			{
+				var allyRowSpec = new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "AllAllies" };
+				var allyGenSpec = new EffectSpec { Kind = "GenerateCard", Amount = 1m, TargetSide = "AllAllies", SpawnCardId = "Strike", SpawnTo = "Hand" };
+				Check("V0.3.187：抽牌 / 生成卡牌现在会显示「作用对象」那一栏（以前整栏不显示）",
+					EffectFieldPolicy.UsesTargetSide("Draw") && EffectFieldPolicy.UsesTargetSide("GenerateCard")
+					&& allyRowSpec.ShowTargetSideRow && allyGenSpec.ShowTargetSideRow, "显示");
+				Check("V0.3.187：这两项的候选只有「自己 / 指定队友 / 全部友方」（不再摆敌人档）",
+					allyRowSpec.TargetSideChoices.SequenceEqual(new[] { "Self", "Ally", "AllAllies" })
+					&& allyGenSpec.TargetSideChoices.SequenceEqual(new[] { "Self", "Ally", "AllAllies" }),
+					string.Join("/", allyRowSpec.TargetSideChoices));
+
+				// 卡牌链：勾「全部友方」→ 真的逐玩家抽牌 / 生成
+				var allyProf = ProfileFactory.Sample();
+				var allyCard = new CardSpec { Name = "自检队友目标", ClassName = "UiCheckAllyTarget", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				allyCard.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "AllAllies", AllAlliesIncludeSelf = true });
+				allyCard.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, TargetSide = "AllAllies", SpawnCardId = "Strike", SpawnTo = "Hand" });
+				allyProf.Cards.Add(allyCard);
+				string allySrc = CSharpCodeGen.CardSource(allyProf, allyCard, allyProf.Cards.Count - 1);
+				Check("V0.3.187：卡牌链「全部友方」抽牌 / 生成卡牌都走 __allyPlayer（逐玩家）",
+					allySrc.Contains("CardPileCmd.Draw(choiceContext, base.DynamicVars.Cards.BaseValue, __allyPlayer)")
+					&& allySrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Strike>(__allyPlayer.Creature, PileType.Hand, 1, __allyPlayer)"),
+					"逐玩家");
+
+				// 非锻造自定义状态链：触发器里同样能选「全部友方」，并且不报错
+				var powProf = ProfileFactory.Sample();
+				powProf.CustomPowers.Add(new CustomPowerSpec
+				{
+					Name = "自检队友状态", ClassName = "UiCheckAllyPower",
+					Triggers =
+					{
+						new PowerTriggerSpec
+						{
+							Kind = "PlayerTurnStart",
+							Effects =
+							{
+								new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "AllAllies", AllAlliesIncludeSelf = true },
+								new EffectSpec { Kind = "GenerateCard", Amount = 1m, TargetSide = "AllAllies", SpawnCardId = "Strike", SpawnTo = "Hand" },
+							},
+						},
+					},
+				});
+				string powSrc = CustomPowerGen.Source(powProf, powProf.CustomPowers[0], powProf.CustomPowers.Count - 1);
+				Check("V0.3.187：非锻造自定义状态里「全部友方」抽牌 / 生成卡牌也能生成（逐玩家）",
+					powSrc.Contains("CardPileCmd.Draw(choiceContext, 1m, __allyPlayer)")
+					&& powSrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Strike>(__allyPlayer.Creature, PileType.Hand, 1, __allyPlayer)"),
+					"状态链逐玩家");
+				Check("V0.3.187：状态链上「全部友方」不再被校验器拦住",
+					!ProfileValidator.Validate(powProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("队友")), "放行");
+				var powAllyProf = ProfileFactory.Sample();
+				powAllyProf.CustomPowers.Add(new CustomPowerSpec
+				{
+					Name = "自检队友状态2", ClassName = "UiCheckAllyPower2",
+					Triggers =
+					{
+						new PowerTriggerSpec
+						{
+							Kind = "PlayerTurnStart",
+							Effects = { new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Ally" } },
+						},
+					},
+				});
+				Check("V0.3.187：状态链上「指定队友」仍被拦住并说清只能做在卡牌上",
+					ProfileValidator.Validate(powAllyProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("只能做在卡牌上")), "拦住");
 			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
@@ -37326,7 +37393,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					bool expected = EffectFieldPolicy.UsesTargetSide(opt.Kind) && !probe.PetAction
 						// V0.2.306：能量 / 金币的默认档 "Enemy" 等于「没填」—— 行尾和卡面都不写它
 						//（见 EffectSpec.ShowsTargetSideSuffix；它们读作用对象，但只认自己 / 指定队友 / 全部友方）
-						&& !(opt.Kind is "Energy" or "Gold" && probe.TargetSide is not ("Ally" or "AllAllies"));
+						// V0.3.187：抽牌 / 生成卡牌同理（老存档默认 "Enemy" = 没填；只有选了两档队友才写行尾）。
+						&& !(opt.Kind is "Energy" or "Gold" or "Draw" or "GenerateCard" && probe.TargetSide is not ("Ally" or "AllAllies"));
 					if (shows != expected) contradict.Add($"{opt.Kind}(显示={shows}/应={expected})");
 				}
 				Check("V0.2.161：每一种效果的列表行尾「→ 谁」都和「作用对象」那一行的显隐**同进同出**",
