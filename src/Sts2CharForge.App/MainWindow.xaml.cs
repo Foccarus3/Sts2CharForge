@@ -20539,6 +20539,36 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					try { if (Directory.Exists(copyBase)) Directory.Delete(copyBase, recursive: true); } catch { }
 				}
 			}
+			// ===== V0.3.184（用户问「生成卡牌和抽牌、回复能量等效果不能对队友生效吗」）=====
+			// 能量早就能（V0.2.306）；这版给**卡牌上的**抽牌 / 生成卡牌补上「指定队友 / 全部友方」。
+			{
+				var adProf = ProfileFactory.Sample();
+				var ac = new CardSpec { Name = "自检队友抽牌", ClassName = "UiCheckAllyDraw", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				ac.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Ally" });
+				ac.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, TargetSide = "Ally", SpawnCardId = "Strike", SpawnTo = "Hand" });
+				ac.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "AllAllies", AllAlliesIncludeSelf = true });
+				adProf.Cards.Add(ac);
+				Check("V0.3.184：卡牌上「抽牌 / 生成卡牌」选「指定队友」不再被校验器拦住",
+					!ProfileValidator.Validate(adProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("还没有实现队友目标")), "放行");
+				string aSrc = CSharpCodeGen.CardSource(adProf, ac, adProf.Cards.Count - 1);
+				Check("V0.3.184：抽牌真的抽给选中的队友（CardPileCmd.Draw(..., __allyPlayer)）",
+					aSrc.Contains("CardPileCmd.Draw(choiceContext, base.DynamicVars.Cards.BaseValue, __allyPlayer)"), "对");
+				Check("V0.3.184：生成卡牌真的生成到队友（AddToCombatAndPreview(…__allyPlayer.Creature, …__allyPlayer)）",
+					aSrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Strike>(__allyPlayer.Creature, PileType.Hand, 1, __allyPlayer)"), "对");
+				Check("V0.3.184：「全部友方」只遍历玩家（召唤物没有手牌 / 牌堆），卡面写「让你和所有队友抽」",
+					aSrc.Contains("&& c.IsPlayer)") && LocalizationGen.CardsJson(adProf).Contains("让你和所有队友抽"), "对");
+				Check("V0.3.184：卡面写清「让指定队友抽 / 生成…放入其手牌」",
+					LocalizationGen.CardsJson(adProf).Contains("让指定队友抽") && LocalizationGen.CardsJson(adProf).Contains("让指定队友生成"),
+					"有文案");
+				var adRelicProf = ProfileFactory.Sample();
+				adRelicProf.Relics.Add(new RelicSpec
+				{
+					Name = "自检队友遗物", ClassName = "UiCheckAllyRelic", Rarity = "Common", Trigger = "TurnStart",
+					Effects = { new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Ally" } },
+				});
+				Check("V0.3.184：遗物上的「抽牌 → 指定队友」仍被拦住（遗物没有玩家选中的目标）",
+					ProfileValidator.Validate(adRelicProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("还没有实现队友目标")), "拦住");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。
@@ -26398,9 +26428,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				"拦住了");
 			CharacterProfile allyBadProbe = ProfileFactory.Sample();
 			CardSpec allyBadCard = new CardSpec { Name = "自检队友不支持种类", ClassName = "UiCheckAllyBad", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
-			allyBadCard.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Ally" });
+			// V0.3.184：抽牌现在在卡牌上支持队友了，换一个仍然不支持的（预见）当例子。
+			allyBadCard.Effects.Add(new EffectSpec { Kind = "Scry", Amount = 1m, TargetSide = "Ally" });
 			allyBadProbe.Cards.Add(allyBadCard);
-			Check("校验器：还没实现队友目标的种类（例：抽牌）→ 拦住并列出支持名单（不静默成「对自己」）",
+			Check("校验器：还没实现队友目标的种类（例：预见）→ 拦住并列出支持名单（不静默成「对自己」）",
 				ProfileValidator.Validate(allyBadProbe).Any((ValidationIssue i) => i.IsError && i.Message.Contains("还没有实现队友目标")),
 				"拦住了");
 			// ===== V0.2.306（用户要求「让回能和获得金币的对象能指定队友」）=====

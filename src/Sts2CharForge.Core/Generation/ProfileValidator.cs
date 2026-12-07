@@ -3265,12 +3265,16 @@ public static class ProfileValidator
                     || (e.Kind == "PetSacrifice" && e.PetSacrificeGain == "Damage" && ctx is "Card" or "Curse")
                     // V0.2.306（用户要求「让回能和获得金币的对象能指定队友」）：
                     // 这两档作用在**玩家**身上（生成端读 Creature.Player），队友那两档也算支持
-                    || e.Kind is "Energy" or "Gold";
+                    || e.Kind is "Energy" or "Gold"
+                    // V0.3.184（用户问「生成卡牌 / 抽牌能不能对队友生效」）：卡牌链上实现了。
+                    // 「指定队友」要有 cardPlay.Target（只有卡牌有）；「全部友方」在别的链上还没接，统一只放行卡牌链。
+                    || (e.Kind is "Draw" or "GenerateCard" && ctx is "Card" or "Curse");
                 if (!kindOk)
                 {
                     issues.Add(new("错误", $"{owner} 第 {index} 条「{kind.Display}」的作用对象选了「{sideZh}」，"
                         + "但这个效果种类还没有实现队友目标（生成端会把它当成「自己」）—— 目前支持队友目标的只有："
-                        + "造成伤害 / 施加增益减益 / 临时增益 / 获得格挡 / 回复生命 / 失去生命 / 最大生命 / 获得能量 / 获得金币。"));
+                        + "造成伤害 / 施加增益减益 / 临时增益 / 获得格挡 / 回复生命 / 失去生命 / 最大生命 / 获得能量 / 获得金币"
+                        + "（V0.3.184 起还有：抽牌 / 生成卡牌，但只限**卡牌**上）。"));
                 }
                 else if (e.TargetSide == "Ally" && (ctx is "Relic" or "Potion"
                     // V0.2.306：能量 / 金币也一样 —— 遗物 / 药水 / 自定义状态没有「玩家选中的目标」，

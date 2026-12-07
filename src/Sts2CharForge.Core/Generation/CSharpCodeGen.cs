@@ -2496,6 +2496,19 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     internal static void EmitPerPlayer(CodeWriter w, EffectSpec e, string selfPlayerExpr, string selfCreatureExpr,
         string? cardTargetExpr, Func<string, string> body)
+        => EmitPerPlayer(w, e, selfPlayerExpr, selfCreatureExpr, cardTargetExpr, (string player) =>
+        {
+            string line = body(player);
+            if (line.Length > 0) w.Line(line);
+        });
+
+    /// <summary>
+    /// 同一个展开器，但允许 body 直接往 <c>w</c> 里写**多行**（V0.3.184：「抽牌 / 生成卡牌」给队友时
+    /// 不是一句 <c>w.Line</c> 能写完的 —— 抽牌要接住抽到的牌加关键词、生成卡牌有一整段 for 循环）。
+    /// 「自己」那一档仍然逐字不变（body 只调一次、写入同一行）。
+    /// </summary>
+    internal static void EmitPerPlayer(CodeWriter w, EffectSpec e, string selfPlayerExpr, string selfCreatureExpr,
+        string? cardTargetExpr, Action<string> body)
     {
         switch (e.TargetSide)
         {
@@ -2503,28 +2516,26 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 // 和 EmitPerCreature 的「指定队友」同一套守卫：不是自己、和我同一边、而且真的是个玩家
                 w.Open($"if ({cardTargetExpr} is not null && {cardTargetExpr} != {selfCreatureExpr}"
                      + $" && {cardTargetExpr}.Side == {selfCreatureExpr}.Side"
-                     + $" && {cardTargetExpr}.Player is {{ }} __allyPlayer)")
-                 .Line(body("__allyPlayer"))
-                 .Close();
+                     + $" && {cardTargetExpr}.Player is {{ }} __allyPlayer)");
+                body("__allyPlayer");
+                w.Close();
                 break;
 
             case "Ally":
                 // 遗物 / 药水 / 状态触发链没有「玩家选中的目标」→ 退回自己（校验器会报错说清）
-                w.Line(body(selfPlayerExpr));
+                body(selfPlayerExpr);
                 break;
 
             case "AllAllies":
                 w.Open($"if ({selfCreatureExpr}.CombatState is not null)")
                  .Open($"foreach (Creature __allyUnit in {selfCreatureExpr}.CombatState.Allies.Where({AllyLoopWhere(e, selfCreatureExpr)} && c.IsPlayer).ToList())")
-                 .Open("if (__allyUnit.Player is { } __allyPlayer)")
-                 .Line(body("__allyPlayer"))
-                 .Close()
-                 .Close()
-                 .Close();
+                 .Open("if (__allyUnit.Player is { } __allyPlayer)");
+                body("__allyPlayer");
+                w.Close().Close().Close();
                 break;
 
             default:
-                w.Line(body(selfPlayerExpr));
+                body(selfPlayerExpr);
                 break;
         }
     }
@@ -10473,10 +10484,24 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 break;
 
             case "GenerateCard":
-                EmitGenerateCard(w, p, e, useX, CountExprAt(e, varMap, useX),
-                    countInto: capture.HasFlag(CardReadings.Generate) ? ThisCardGenerateField : null,
-                    // V0.3.170：写了「数值公式」→ 张数在打出这一刻现算（amt 就是公式表达式）
-                    liveCountExpr: e.UsesAmountFormula ? amt : null);
+                // V0.3.184（用户问「生成卡牌 / 抽牌能不能对队友生效」）：生成到**队友**的手牌 / 牌堆。
+                // EmitGenerateCard 本来就按 playerExpr / creatureExpr / playerArg 参数化（遗物 / 状态那几条链
+                // 早就在换表达式用了），这里只是把「自己」换成循环里的队友；「自己」那一档文本逐字不变。
+                if (e.TargetSide is "Ally" or "AllAllies")
+                {
+                    EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", "cardPlay.Target",
+                        player => EmitGenerateCard(w, p, e, useX, CountExprAt(e, varMap, useX),
+                            countInto: capture.HasFlag(CardReadings.Generate) ? ThisCardGenerateField : null,
+                            liveCountExpr: e.UsesAmountFormula ? amt : null,
+                            playerExpr: player, creatureExpr: player + ".Creature", playerArg: player));
+                }
+                else
+                {
+                    EmitGenerateCard(w, p, e, useX, CountExprAt(e, varMap, useX),
+                        countInto: capture.HasFlag(CardReadings.Generate) ? ThisCardGenerateField : null,
+                        // V0.3.170：写了「数值公式」→ 张数在打出这一刻现算（amt 就是公式表达式）
+                        liveCountExpr: e.UsesAmountFormula ? amt : null);
+                }
                 break;
 
             // 本回合这张牌自己费用变 0（用户要求）。用本体的 CardModel.SetToFreeThisTurn()：
@@ -10769,8 +10794,21 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 break;
 
             case "Draw":
+                // V0.3.184（用户问「抽牌 / 生成卡牌能不能对队友生效」）：卡牌链上支持「指定队友 / 全部友方」。
+                // 「自己」那一档的输出和以前逐字相同（不会因为多了分支而变文本）。
                 if (e.NextTurn)
-                    w.Line($"await PowerCmd.Apply<DrawCardsNextTurnPower>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
+                {
+                    if (e.TargetSide is "Ally" or "AllAllies")
+                        EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", "cardPlay.Target",
+                            player => w.Line($"await PowerCmd.Apply<DrawCardsNextTurnPower>(choiceContext, {player}.Creature, {amt}, {player}.Creature, this);"));
+                    else
+                        w.Line($"await PowerCmd.Apply<DrawCardsNextTurnPower>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
+                }
+                else if (e.TargetSide is "Ally" or "AllAllies")
+                {
+                    EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", "cardPlay.Target",
+                        player => EmitDraw(w, p, e, amt, player, player + ".Creature", "this"));
+                }
                 else
                     // V0.2.220：填了「为抽到的牌加关键词」时改成接住抽到的牌再加（没填还是老那一句）
                     EmitDraw(w, p, e, amt, "base.Owner", "base.Owner.Creature", "this");

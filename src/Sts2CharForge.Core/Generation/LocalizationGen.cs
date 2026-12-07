@@ -1670,6 +1670,29 @@ public static class LocalizationGen
             forWho = who.Length == 0 ? "" : $"让{who}";
         }
 
+        // V0.3.184（用户问「生成卡牌 / 抽牌能不能对队友生效」）：给队友时卡面要写清「让谁」。
+        // 「自己」那一档 prefix / put 都是空，输出与旧版逐字一致。
+        // 「抽牌 / 生成卡牌」只有玩家能做（召唤物没有手牌 / 牌堆）—— AllAllies 的措辞要按玩家那套，
+        // 不能沿用「队友和所有召唤物」（EmitPerPlayer 的循环里 c.IsPlayer 已经把召唤物滤掉了）。
+        string allyPrefix = e.TargetSide switch
+        {
+            "Ally" => "让指定队友",
+            "AllAllies" => e.AllAlliesIncludeSelf ? "让你和所有队友" : "让所有队友",
+            _ => "",
+        };
+        string allyPut = allyPrefix.Length == 0 ? "放入" : "放入其";
+        string GenText()
+        {
+            string body = e.IsSpawnRandom && e.SpawnChosen
+                ? $"从「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中自己挑一张生成，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
+                : e.IsSpawnRandom && e.SpawnChoice > 1m
+                ? $"从 {Math.Max(2, (int)e.SpawnChoice)} 张「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中选一张生成，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
+                : e.IsSpawnRandom
+                ? $"生成 {amountPhrase}「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
+                : $"生成 {amountPhrase}{CardNameOf(p, e.SpawnCardId)}，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。";
+            return allyPrefix + body;
+        }
+
         string text = e.Kind switch
         {
             // V0.3.16：变量写操作（卡面 / 遗物 / 药水 / 状态描述共用这一句）
@@ -1690,7 +1713,9 @@ public static class LocalizationGen
                 : (who.Length == 0
                     ? $"{repeat}{when}获得 {var} 点格挡。"
                     : $"{repeat}{when}{forWho}获得 {var} 点格挡。"),
-            "Draw" => $"{repeat}{when}抽 {var} 张牌。",
+            "Draw" => allyPrefix.Length > 0
+                ? $"{repeat}{when}{allyPrefix}抽 {var} 张牌。"
+                : $"{repeat}{when}抽 {var} 张牌。",
             // 刮削（本体卡「刮削 Scrape」）：抽 N 张，然后对其中符合条件的牌做选定的操作。
             // 默认那一档必须与旧版逐字一致（「丢弃其中所有非 0 费牌」）—— 卡面描述的回归由 --uicheck 钉死。
             "ScrapeDraw" => $"{repeat}{when}抽 {var} 张牌，{ScrapeTailZh(p, e)}。",
@@ -1741,13 +1766,7 @@ public static class LocalizationGen
             "ExtraTurn" => "本回合结束后，额外获得一个回合。",
             // 生成卡牌：三种取卡方式（指定卡 / 按范围随机 N 张 / 多选1）分别有各自的说法。
             // 多选1 的「数值」是**候选张数**，生成出来永远只有 1 张，所以这里不能写「生成 3 张」。
-            "GenerateCard" => e.IsSpawnRandom && e.SpawnChosen
-                ? $"从「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中自己挑一张生成，放入{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
-                : e.IsSpawnRandom && e.SpawnChoice > 1m
-                ? $"从 {Math.Max(2, (int)e.SpawnChoice)} 张「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中选一张生成，放入{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
-                : e.IsSpawnRandom
-                ? $"生成 {amountPhrase}「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」，放入{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
-                : $"生成 {amountPhrase}{CardNameOf(p, e.SpawnCardId)}，放入{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。",
+            "GenerateCard" => GenText(),
             // 获得药水（需求 ⑨）：指定档写清是哪一瓶（药水名从「目标药水」目录里取中文名），
             // 随机档写「随机一瓶药水」。句尾**必须**写明药水栏满时的行为（用户要求：不要静默）——
             // 本体 TryToProcure 在栏满时返回 success=false，我们什么都不做。
