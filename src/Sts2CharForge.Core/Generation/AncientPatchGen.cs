@@ -135,7 +135,10 @@ public static class AncientDialoguePatch
     /// <summary>有没有配「替换某位先古之民的某个遗物选项」或「额外给他的遗物」。</summary>
     public static bool HasRelicReplacements(CharacterProfile p) =>
         p.Ancients.Any(a => !string.IsNullOrWhiteSpace(a.AncientId)
-                            && EffectCatalog.FindAncient(a.AncientId) is not null
+                            // V0.3.186：效果库没读到（没填解包工程）时 FindAncient 是 null，但「额外给的遗物」
+                            // 只需要一个事件类名 —— 用 id 推（DARV → Darv）也能生成，不能因此整段静默不生成。
+                            && (EffectCatalog.FindAncient(a.AncientId) is not null
+                                || AncientClassName(a.AncientId).Length > 0)
                             && (a.RelicReplacements.Any(r => !string.IsNullOrWhiteSpace(r.RelicId))
                                 || a.HasAnyExtraRelic));
 
@@ -173,13 +176,12 @@ public static class AncientDialoguePatch
         foreach (var talk in p.Ancients)
         {
             if (string.IsNullOrWhiteSpace(talk.AncientId)) continue;
-            var ancient = EffectCatalog.FindAncient(talk.AncientId);
-            if (ancient is null) continue;
-
-            string cls = string.IsNullOrWhiteSpace(ancient.EventClassName)
+            var ancient = EffectCatalog.FindAncient(talk.AncientId);   // 可能为 null（效果库没读到）：额外遗物仍然能生成
+            string cls = ancient is null || string.IsNullOrWhiteSpace(ancient.EventClassName)
                 ? AncientClassName(talk.AncientId)
                 : ancient.EventClassName;
             if (cls.Length == 0) continue;
+            string ancientZh = ancient is null ? talk.AncientId : ancient.Epithet;
 
             var calls = new List<string>();
             var usedFrom = new HashSet<string>(StringComparer.Ordinal);
@@ -217,7 +219,7 @@ public static class AncientDialoguePatch
             if (calls.Count == 0) continue;
 
             patches.Add($$"""
-    /// <summary>{{CustomPowerGen.OneLine(ancient.Epithet)}}（{{talk.AncientId}}）：把他原本会给的某个遗物换成你配的遗物。</summary>
+    /// <summary>{{CustomPowerGen.OneLine(ancientZh)}}（{{talk.AncientId}}）：把他原本会给的某个遗物换成你配的遗物。</summary>
     [HarmonyLib.HarmonyPatch(typeof(MegaCrit.Sts2.Core.Models.Events.{{cls}}), "GenerateInitialOptions")]
     public static class Forge{{cls}}RelicReplacePatch
     {
@@ -258,7 +260,20 @@ internal static class ForgeAncientRelicReplace
 {
     private static System.Reflection.MethodInfo? _relicOption;
 
-    /// <summary>用本体自己的 RelicOption(RelicModel, string, string) 造一个遗物选项。</summary>
+    /// <summary>
+    /// 用本体自己的 <c>AncientEventModel.RelicOption(RelicModel, string pageName)</c> 造一个遗物选项。
+    ///
+    /// <para><b>V0.3.186（用户报「给先古之民添加遗物一次都没见过」）</b>：以前这里找的是
+    /// <c>RelicOption(RelicModel, string, string)</c> —— 本体**根本没有这个重载**（三参数那个在
+    /// <c>EventModel</c> 上，签名是 <c>(RelicModel, Func&lt;Task&gt;?, string)</c>），
+    /// <c>AccessTools.Method</c> 返回 null → 每次 Append 都抛「找不到本体的 RelicOption 方法」→
+    /// 被 catch 掉只写一行日志 → 选项永远加不上（表现就是「配了、测试五六把、一次没见过」）。
+    ///
+    /// <para>现在改用本体这个**两参数**重载：它内部会自己接上「选中 → RelicCmd.Obtain → Done()」，
+    /// 行为和本体遗物选项完全一致；它要求传入的 relic 是 <b>mutable</b>（内部 AssertMutable），
+    /// 所以这里对 canonical 模型先 <c>ToMutable()</c> 再传（本体自己的 <c>RelicOption&lt;T&gt;()</c>
+    /// 也是这么写的）。</para>
+    /// </summary>
     internal static MegaCrit.Sts2.Core.Events.EventOption MakeOption(
         MegaCrit.Sts2.Core.Models.EventModel ancient, MegaCrit.Sts2.Core.Models.RelicModel relic)
     {
@@ -268,9 +283,11 @@ internal static class ForgeAncientRelicReplace
         if (ancient is not MegaCrit.Sts2.Core.Models.AncientEventModel a)
             throw new InvalidOperationException(ancient.GetType().Name + " 不是先古之民事件，没有 RelicOption");
         _relicOption ??= HarmonyLib.AccessTools.Method(typeof(MegaCrit.Sts2.Core.Models.AncientEventModel), "RelicOption",
-            [typeof(MegaCrit.Sts2.Core.Models.RelicModel), typeof(string), typeof(string)]);
-        if (_relicOption is null) throw new InvalidOperationException("找不到本体的 RelicOption 方法");
-        return (MegaCrit.Sts2.Core.Events.EventOption)_relicOption.Invoke(a, [relic, "INITIAL", null])!;
+            [typeof(MegaCrit.Sts2.Core.Models.RelicModel), typeof(string)]);
+        if (_relicOption is null) throw new InvalidOperationException("找不到本体的 RelicOption(RelicModel, string) 方法");
+        // 本体那个重载内部会 AssertMutable；canonical 直接传会被拒（CanonicalModelException）。
+        var mutable = relic.ToMutable();
+        return (MegaCrit.Sts2.Core.Events.EventOption)_relicOption.Invoke(a, [mutable, "INITIAL"])!;
     }
 
     /// <summary>把某个「原本的遗物」选项换成这个遗物。

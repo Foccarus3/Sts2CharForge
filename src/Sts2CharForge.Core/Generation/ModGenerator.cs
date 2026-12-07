@@ -241,6 +241,10 @@ public static class ModGenerator
         // 只要玩的是我们生成的 mod 角色，本体图鉴打开时就会 KeyNotFoundException（表里没有我们的角色），
         // 那个异常抛在 NSubmenuStack.Push 里 → 图鉴卡在打开到一半（用户实测）。
         ProjectFilesGen.WriteText(Path.Combine(cs, CardLibraryGen.File + ".cs"), CardLibraryGen.Source(profile));
+        // V0.3.186（用户报「不入池的卡牌和遗物在百科中一直被锁着无法查看」）：
+        // 百科只认池子里的「已解锁」集合，没进池的自有卡 / 遗物会永远锁着 —— 补两个小补丁把它们在百科里解锁。
+        if (CompendiumGen.Needs(profile))
+            ProjectFilesGen.WriteText(Path.Combine(cs, CompendiumGen.File + ".cs"), CompendiumGen.Source(profile));
         // 逐帧动画的游戏侧两个文件：只有勾了总开关而且待机有素材时才写
         if (animPlan is not null)
         {

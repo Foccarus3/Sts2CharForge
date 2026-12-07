@@ -13954,6 +13954,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("已经在选项里时跳过替换", text6.Contains("本来就有"), "有兜底");
 		Check("整个补丁包在 try/catch 里（改选项失败不能把事件搞崩）", text6.Contains("catch (Exception e)") && text6.Contains("__result = options;"), "有兜底");
 		Check("生成的类名带 Forge 前缀（避免和用户自己的类名撞车 —— 实测踩过）", text6.Contains("ForgeAncientRelicReplace") && text6.Contains("ForgeDarvRelicReplacePatch"), "有前缀");
+		// V0.3.186（用户报「给先古之民添加遗物，测了五六把一次都没见过」）：
+		// 以前这里反射找的是 RelicOption(RelicModel, string, string) —— 本体没有这个重载（三参数那个在 EventModel 上，
+		// 第二参是 Func<Task>）→ AccessTools.Method 返回 null → 每次 Append 都抛「找不到方法」被 catch 掉 → 选项永远加不上。
+		Check("V0.3.186：造选项反射的是本体真实存在的 RelicOption(RelicModel, string) 重载（不是不存在的三 string 重载）",
+			text6.Contains("typeof(MegaCrit.Sts2.Core.Models.RelicModel), typeof(string)]")
+			&& !text6.Contains("typeof(string), typeof(string)]"), "两参数重载");
+		Check("V0.3.186：传给 RelicOption 的 relic 先 ToMutable()（本体内部 AssertMutable，canonical 会被拒）",
+			text6.Contains("var mutable = relic.ToMutable();") && text6.Contains("[mutable, \"INITIAL\"]"), "已转 mutable");
 		// ===== V0.3.163（用户要求「先古之民页加个增加遗物的列表和按钮，点按钮弹下拉选稀有度为先古的自定义遗物」）=====
 		{
 			var ep = ProfileFactory.Sample();
@@ -20624,6 +20632,35 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				scpLib.Contains("StarterCopyGridPatch") && scpLib.Contains("NCardLibraryGrid")
 				&& scpLib.Contains("_allCards") && scpLib.Contains("RemoveAll"), "双保险");
 			string scpDeck = CSharpCodeGen.CharacterSource(scpExpanded);
+			// ===== V0.3.186（用户报「不入池的卡牌和遗物在百科中一直被锁着无法查看」）=====
+			{
+				var cpProf = new CharacterProfile { ModId = "UiCheckCompendium", CharacterClass = "Ucc" };
+				var pooled = new CardSpec { Name = "入池", ClassName = "UccPooled", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+				pooled.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 6m, TargetSide = "Enemy" });
+				cpProf.Cards.Add(pooled);
+				Check("V0.3.186：（对照）全部卡都入池、没有遗物 → 不生成百科解锁补丁（老存档文本不变）",
+					!CompendiumGen.Needs(cpProf) && CompendiumGen.Source(cpProf).Length == 0, "没生成");
+				var unpooled = new CardSpec { Name = "不入池", ClassName = "UccUnpooled", CardType = "Skill", Rarity = "Rare", Cost = 1, InCardPool = false };
+				unpooled.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+				cpProf.Cards.Add(unpooled);
+				var unpooledRelic = new RelicSpec { Name = "不入池遗物", ClassName = "UccRelic", Rarity = "Ancient", InRelicPool = false, Trigger = "CombatStart" };
+				unpooledRelic.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" });
+				cpProf.Relics.Add(unpooledRelic);
+				Check("V0.3.186：有没入池的卡 / 遗物 → 生成百科解锁补丁", CompendiumGen.Needs(cpProf), "算需要");
+				string compSrc = CompendiumGen.Source(cpProf);
+				string compCls = Naming.From(cpProf).CardClassName(cpProf, unpooled);
+				string compRelic = Naming.From(cpProf).RelicClassName(unpooledRelic, 0);
+				Check("V0.3.186：卡牌补丁在 RefreshVisibility 之后把我们自己的卡加进 _unlockedCards / _seenCards",
+					compSrc.Contains("nameof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid.RefreshVisibility)")
+					&& compSrc.Contains("_unlockedCards") && compSrc.Contains("_seenCards")
+					&& compSrc.Contains($"ModelDb.Card<{compCls}>().Id"), "卡补丁");
+				Check("V0.3.186：遗物补丁在 LoadRelicNodes 之前把我们自己的遗物加进 seenRelics / unlockedRelics",
+					compSrc.Contains("NRelicCollectionCategory), \"LoadRelicNodes\"")
+					&& compSrc.Contains("seenRelics.Add(relic)") && compSrc.Contains("unlockedRelics.Add(relic)")
+					&& compSrc.Contains($"ModelDb.Relic<{compRelic}>()"), "遗物补丁");
+				Check("V0.3.186：只影响百科显示（补丁不改卡池 / 奖励）",
+					!compSrc.Contains("FilterThroughEpochs") && !compSrc.Contains("CardFactory"), "不碰池子");
+			}
 			Check("V0.3.83：StartingDeck 用上原卡 + 两个副本类（不再重复同一个 ModelDb.Card<T>()）",
 				scpDeck.Contains("ModelDb.Card<ScpStrike>()")
 				&& scpDeck.Contains("ModelDb.Card<ScpStrikeCopy2>()")
