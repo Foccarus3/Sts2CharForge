@@ -9517,6 +9517,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     public static bool AmountZeroIsSelf(EffectSpec? e) =>
         e is not null && e.Amount <= 0m && !e.AmountIsXEffective
+        // V0.3.189（用户报「自我催眠：消耗诅咒牌和状态牌的效果实际不生效」）：
+        // 「取几张 = 全部」那一档根本不用张数 —— 这时数值 0 不能按「数值 0 = 这张牌自己」处理，
+        // 否则「消耗手牌里所有诅咒 / 状态牌」生成出来只是「消耗这张牌自己」（范围界定整段被忽略）。
+        && !e.CountIsAll
         && (e.Kind is "DiscardCard" or "ExhaustCard"
             // V0.2.205（用户报的「删除牌，数值填 0 不会删除自己」）：全局牌组这三兄弟也算
             //「0 = 这张牌自己」。以前它们落在 IsInertZero 里 → 整条效果被丢掉，所以填 0 毫无反应。
@@ -9531,6 +9535,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
     public static bool IsInertZero(EffectSpec e) =>
         // 「数值 0 = 这张牌自己」的那几档：0 是有意义的档位，绝不能丢
         !AmountZeroIsSelf(e)
+        // V0.3.189：「取几张 = 全部」那一档根本不用数值 —— 0 照样要生成（否则「消耗所有诅咒 / 状态牌」
+        // 会被当成「0 = 没力度」整条丢掉，用户看到的就是「这条效果不生效」）。
+        && !e.CountIsAll
         // V0.3.156（用户问「自定义状态里没有重放卡牌吗」）：重放卡牌「取几张 = 全部」那一档根本不用张数，
         // 数值 0 照样要生成（以前这里把它当「0 = 没力度」整条丢掉，用户填 0 + 全部就什么都不发生）。
         && !(e.Kind == "ReplayCard" && e.Amount == 0m && e.CountIsAll)

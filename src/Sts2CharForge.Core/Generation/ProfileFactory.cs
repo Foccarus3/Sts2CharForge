@@ -390,8 +390,28 @@ public static class ProfileFactory
     ///   3) 老版「初始卡组包含 5 张打击 + 5 张防御（本体占位）」是个勾选框，现在改成卡牌列表里
     ///      两条「本体卡」条目 —— 老存档勾了这个开关的话，自动补上这两条（初始卡组内容完全不变）。
     /// </summary>
+    /// <summary>
+    /// V0.3.189（用户报「打击拳：变化卡牌好像没正常生效」）：老存档里「变化卡牌」的
+    /// 「只变化这张卡」和「目标卡」是同一张时，这条效果等于「把 X 变成 X」——
+    /// 生成出来只筛 X、又变成 X，画面上什么都不会变。这种配置没有任何实际意义，
+    /// 读档 / 生成前直接清掉「只变化这张卡」，让效果按「任选 N 张 → 变成目标卡」工作。
+    /// 读档（<see cref="Normalize"/>）和生成（<c>ModGenerator</c>）都会调，避免「内存里改过、没存盘就生成」漏掉。
+    /// </summary>
+    public static void RepairNoOpTransformScope(CharacterProfile p)
+    {
+        foreach (var e in CSharpCodeGen.AllEffects(p))
+        {
+            if (e is null || e.Kind != "TransformCard" || e.IsSpawnRandom) continue;
+            if (string.IsNullOrWhiteSpace(e.ScopeCardId) || string.IsNullOrWhiteSpace(e.SpawnCardId)) continue;
+            if (string.Equals(e.ScopeCardId!.Trim(), e.SpawnCardId!.Trim(), StringComparison.OrdinalIgnoreCase))
+                e.ScopeCardId = null;
+        }
+    }
+
     public static CharacterProfile Normalize(CharacterProfile p)   // V0.2.297：顺带把「当前存档」记下来（界面上的公式预览要用）
     {
+        RepairNoOpTransformScope(p);
+
         // V0.2.291（用户实测 CS0246「未能找到类型 PercentDamageUp / SparklePercentDamageUpPower」）：
         // 四个内置「百分比」状态：把存档里的 PowerId 就地解析成**生成端的类名**。
         // 这样所有发射点（PowerVar / ForgeFormulaPowerVar / HoverTipFactory.FromPower /

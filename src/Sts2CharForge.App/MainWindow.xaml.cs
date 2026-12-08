@@ -20702,6 +20702,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.187：状态链上「指定队友」仍被拦住并说清只能做在卡牌上",
 					ProfileValidator.Validate(powAllyProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("只能做在卡牌上")), "拦住");
 			}
+			// ===== V0.3.189（用户报「自我催眠：消耗诅咒牌和状态牌的效果实际不生效」/「打击拳：变化卡牌没正常生效」）=====
+			{
+				// ① 「消耗 / 丢弃」：取几张 = 全部 时，数值 0 不是「这张牌自己」
+				var exAll = new EffectSpec { Kind = "ExhaustCard", Amount = 0m, SelectPile = "Hand", CardPick = "All", CountMode = "All", SpawnFilter = "Curse", TargetSide = "Self" };
+				Check("V0.3.189：消耗卡牌「取几张 = 全部」时数值 0 不再被当成「这张牌自己」",
+					!CSharpCodeGen.AmountZeroIsSelf(exAll) && !CSharpCodeGen.IsInertZero(exAll), "全部档");
+				var exProf = ProfileFactory.Sample();
+				var exCard = new CardSpec { Name = "自检消耗诅咒", ClassName = "UiCheckExhaustAll", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				exCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 0m, SelectPile = "Hand", CardPick = "All", CountMode = "All", SpawnFilter = "Curse", TargetSide = "Self" });
+				exCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 0m, SelectPile = "Hand", CardPick = "All", CountMode = "All", SpawnFilter = "Status", TargetSide = "Self" });
+				exProf.Cards.Add(exCard);
+				string exSrc = CSharpCodeGen.CardSource(exProf, exCard, exProf.Cards.Count - 1);
+				Check("V0.3.189：生成的是「把手里符合范围的牌全部消耗」，不再是「消耗这张牌自己」",
+					exSrc.Contains("PileType.Hand.GetPile(base.Owner).Cards.Where(")
+					&& exSrc.Contains("Rarity == CardRarity.Curse")
+					&& exSrc.Contains("Type == CardType.Status")
+					&& !exSrc.Contains("CardCmd.Exhaust(choiceContext, this)"), "按范围全部消耗");
+
+				// ② 变化卡牌：「只变化这张卡」和「目标卡」是同一张 = 把 X 变成 X（永远没变化）→ 读档清掉
+				var tfProf = new CharacterProfile { ModId = "UiCheckTransform", CharacterClass = "Utf" };
+				var tfCard = new CardSpec { Name = "自检变化", ClassName = "UtfCard", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+				tfCard.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, SelectPile = "Hand", CardPick = "Chosen", SpawnCardId = "UtfCard", ScopeCardId = "UtfCard", TargetSide = "Self" });
+				tfProf.Cards.Add(tfCard);
+				ProfileFactory.Normalize(tfProf);
+				Check("V0.3.189：「只变化这张卡」= 「目标卡」的无效配置读档时被清掉（不然是把 X 变成 X）",
+					string.IsNullOrEmpty(tfProf.Cards[0].Effects[0].ScopeCardId), "已清掉");
+				string tfSrc = CSharpCodeGen.CardSource(tfProf, tfProf.Cards[0], 0);
+				Check("V0.3.189：清掉之后生成的是「任选 N 张 → 变成目标卡」，不再带「只变这张」的过滤",
+					tfSrc.Contains("CardSelectCmd.FromHand(") && tfSrc.Contains("CreateCard<UtfCard>(base.Owner)")
+					&& !tfSrc.Contains("c.Id == ModelDb.Card<UtfCard>().Id"), "不过滤来源");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。

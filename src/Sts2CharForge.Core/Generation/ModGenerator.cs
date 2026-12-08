@@ -61,6 +61,8 @@ public static class ModGenerator
         {
             Log("  初始卡份数按本体做法：同一个类重复 N 次（不生成 XxxCopyN 副本类；旧存档里若已有 _COPYn，请勾「初始卡份数拆成独立副本」再重建）");
         }
+        // V0.3.189：变化卡牌「只变化这张卡」=「目标卡」的无效配置（把 X 变成 X）在生成前清掉。
+        ProfileFactory.RepairNoOpTransformScope(profile);
         // 「生成调试日志」（V0.2.142）用的临时变量序号：整次生成从头开始
         //（「同一份存档生成两次文本逐字节相同」是既有红线，见 DebugLogGen._seq；各 Source 生成器里还会各自再归零一次）。
         DebugLogGen.Reset();
