@@ -13006,6 +13006,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.185：公式「…」插入菜单（ContextMenu）深色模式下也是深底浅字",
 					menuStyle is not null && miStyle is not null && menuDark && menuTextLight,
 					$"样式={(menuStyle is not null ? "有" : "无")} 底={(menuDark ? "深" : "浅")} 字={(menuTextLight ? "浅" : "暗")}");
+				// V0.3.188（用户报「鼠标悬浮的提示在深色模式下也看不清」）：
+				// ToolTip 同样是独立弹窗，主窗的深色递归碰不到它 —— 也靠隐式样式绑主题资源。
+				var tipStyle = Application.Current.TryFindResource(typeof(ToolTip)) as Style;
+				var themeTip = new ToolTip { Content = "自检悬浮提示" };
+				if (tipStyle is not null) themeTip.Style = tipStyle;
+				bool tipDark = themeTip.Background is SolidColorBrush tbg && tbg.Color.R < 60;
+				bool tipTextLight = themeTip.Foreground is SolidColorBrush tfg && tfg.Color.R > 100;
+				Check("V0.3.188：悬浮提示（ToolTip）深色模式下也是深底浅字",
+					tipStyle is not null && tipDark && tipTextLight,
+					$"样式={(tipStyle is not null ? "有" : "无")} 底={(tipDark ? "深" : "浅")} 字={(tipTextLight ? "浅" : "暗")}");
 			}
 			finally
 			{
