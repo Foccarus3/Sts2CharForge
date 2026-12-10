@@ -2381,6 +2381,51 @@ public static class ExtraResourceEnergyCounterDiagPatch
         => ApplyPowerLine(e, useX, type, targetExpr, amt, applierExpr, cardSourceExpr: "this");
 
     /// <summary>
+    /// V0.3.190（卡门 mod：目标 = 所有友方 / 所有敌方时逐目标 <c>await</c>，动作被打断后面所有目标全丢，
+    /// 联机两端直接分歧）：能批量就批量 —— 用本体
+    /// <c>PowerCmd.Apply&lt;T&gt;(ctx, IEnumerable&lt;Creature&gt;?, amount, applier, cardSource)</c> 重载
+    /// 一次把整组目标交给本体处理（取消 / 打断由本体统一收尾）。
+    ///
+    /// <para>不批量的情况：调试日志开着（要逐目标打日志）、负层数（走 ModifyAmount 取实例，没有批量重载）、
+    /// 随机敌人（要先按 RNG 挑出目标列表，仍走原来的逐次挑选）。</para>
+    /// </summary>
+    internal static bool TryEmitPowerBatch(CodeWriter w, EffectSpec e, bool useX, string amount, string type,
+        string cardSource, bool temp, string owner = "base.Owner.Creature")
+    {
+        if (DebugLogGen.On || IsNegativeAmount(e, useX)) return false;
+        string combat = owner + ".CombatState";
+        string? targets = e.TargetSide switch
+        {
+            "AllEnemies" => $"{combat}.HittableEnemies",
+            "AllAllies" => $"{combat}.Allies.Where(" + AllyLoopWhere(e, owner) + ").ToList()",
+            "AllUnits" => $"{combat}.Creatures.Where(c => c.IsAlive).ToList()",
+            _ => null,
+        };
+        if (targets is null) return false;
+        bool guard = e.TargetSide is "AllAllies" or "AllUnits";
+        if (guard) w.Open($"if ({combat} is not null)");
+        // ⚠ Open("")：Open("…") 自己会补 " {"，写 Open("{") 会开两个块只关一个（CS1513）。
+        w.Open("");
+        w.Line($"var __powTargets = {targets};");
+        w.Line($"await PowerCmd.Apply<{type}>(choiceContext, __powTargets, {amount}, {owner}, {cardSource});   // 多目标一次批量施加（动作被打断也不会只生效前几个）");
+        if (!temp)
+        {
+            if (IsSlowPercentEffect(e))
+            {
+                w.Open("foreach (Creature __slowTarget in __powTargets)");
+                EmitSlowPercentFix(w, e, "__slowTarget");
+                w.Close();
+            }
+            // 全体单位里包括自己 → 自己那份减益同样清掉「跳过下一次结算」（和原来逐目标时同一套）
+            if (e.TargetSide == "AllUnits" && AppliesToSelfSide(e) && e.Amount >= 0m)
+                EmitSelfDebuffTickFix(w, PowerTypeExprOf(e), owner);
+        }
+        w.Close();
+        if (guard) w.Close();
+        return true;
+    }
+
+    /// <summary>
     /// 同上，但**显式**指定 <c>cardSource</c> 那个实参。
     ///
     /// 为什么必须显式：<c>PowerCmd.Apply</c> / <c>ModifyAmount</c> 的最后一个参数是 <c>CardModel?</c>。
@@ -5253,6 +5298,17 @@ public static class ExtraResourceEnergyCounterDiagPatch
         return w;
     }
 
+    /// <summary>
+    /// V0.3.190（卡门 mod：多目标格挡循环里动作被打断 → 后续目标全丢、联机两端分歧）：
+    /// 对「所有友方 / 所有敌方 / 全体单位 / 随机敌人」这种**循环**里的每一下加 try/catch ——
+    /// 单个目标失败（含动作被 Canceled）时记一行日志、继续下一个，不再让后面所有目标一起丢。
+    /// 「自己 / 单体敌人 / 指定队友」这种只做一次的档不包（生成文本与旧版逐字一致）。
+    /// </summary>
+    internal static string GuardBlockPerTarget(EffectSpec e, string line)
+        => e.TargetSide is "AllEnemies" or "AllAllies" or "AllUnits" or "RandomEnemies"
+            ? $"try {{ {line} }} catch (Exception __fxEx) {{ Log.Warn(\"格挡：对一个目标施加失败（已继续下一个）：\" + __fxEx.Message); }}"
+            : line;
+
     private static void EmitPerCreature(CodeWriter w, EffectSpec e, bool useX,
         string selfExpr, string? cardTargetExpr, string enemiesExpr, Func<string, string> body)
     {
@@ -6025,6 +6081,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (c.Condition.UsesAnyFormula)
                 w.Line("// CET:CardCondFull=" + EscapeMarker(ConditionMarker(c.Condition)));
         }
+        // V0.3.190：两条效果写同一个条件时，注释 / 表达式只输出一次（以前会重复一行一模一样的注释）。
+        var condCommentSeen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in c.Effects)
         {
             if (e.Condition is null || e.Condition.IsNone) continue;
@@ -6043,25 +6101,34 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 glowConds.Add(ConditionExpr(e.Condition, CondCtx.Card));
                 if (e.Condition.UnplayableWhenUnmet) gateConds.Add(ConditionExpr(e.Condition, CondCtx.Card));
             }
-            w.Line($"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{ConditionText(e.Condition)}"
+            string condComment = $"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{ConditionText(e.Condition)}"
                  + (e.Condition.Kind == "Fatal"
                         ? " → 上一次攻击把目标打死才算（写不进「打不出去」，只能包住这条效果）"
                         : needsPlayTarget
                             ? " → 打出的目标满足才算（写不进「打不出去」，只能包住这条效果）"
-                            : e.Condition.UnplayableWhenUnmet ? " → 不满足时这张牌打不出去" : " → 不满足时这条效果不生效"));
+                            : e.Condition.UnplayableWhenUnmet ? " → 不满足时这张牌打不出去" : " → 不满足时这条效果不生效");
+            if (condCommentSeen.Add(condComment)) w.Line(condComment);
         }
         if (glowConds.Count > 0)
         {
-            if (gateConds.Count > 0)
-                w.Line($"protected override bool IsPlayable => {string.Join(" && ", gateConds.Select(x => $"({x})"))};");
+            // V0.3.190（卡门 mod：图鉴 / 牌堆 / 奖励界面必报 CanonicalModelException）：
+            // ShouldGlowGoldInternal 会在**规范实例**（canonical）上被界面读到，而条件表达式里大量用到
+            // base.Owner —— 本体 CardModel.Owner getter 第一行就是 AssertMutable()，规范实例上一读就抛。
+            // 所以整段前面加 IsMutable：规范实例直接 false（不发光），战斗里（可变实例）才真正求值。
+            // 同时把重复条件去重（两条效果写同一个条件时不再生成 (x) && (x)）。
+            var gateExprs = gateConds.Distinct(StringComparer.Ordinal).Select(x => $"({x})").ToList();
+            var glowExprs = glowConds.Distinct(StringComparer.Ordinal).Select(x => $"({x})").ToList();
+            if (gateExprs.Count > 0)
+                w.Line($"protected override bool IsPlayable => {string.Join(" && ", gateExprs)};");
             // 条件都满足时给牌描金边（本体「取回 / 死亡之门」就是这么提示玩家的）
-            w.Line($"protected override bool ShouldGlowGoldInternal => {string.Join(" && ", glowConds.Select(x => $"({x})"))};");
+            w.Line($"protected override bool ShouldGlowGoldInternal => IsMutable && {string.Join(" && ", glowExprs)};");
         }
         // 缺伙伴时描红框提示（本体的 Osty 牌全是这个写法：base.Owner.IsOstyMissing）
         // 只按「真的会卡住打不出」的那些算（petGates）——「替主人承伤」不在此列，不然
         // 「召唤 + 承伤」的牌一上场就是红的（用户实测）。
         if (petGates.Count > 0)
-            w.Line($"protected override bool ShouldGlowRedInternal => {string.Join(" || ", petGates.Select(x => $"!({x})"))};");
+            // V0.3.190：同上 —— 描红框也会在规范实例上被读，必须 IsMutable 挡住 base.Owner。
+            w.Line($"protected override bool ShouldGlowRedInternal => IsMutable && {string.Join(" || ", petGates.Distinct(StringComparer.Ordinal).Select(x => $"!({x})"))};");
 
         // 鼠标悬停卡面描述里的状态 → 弹出本体 powers 表里那条说明（本体状态改写后就是新的名字 + 新的描述）
         // 自定义关键词 + 内置的「临时保留 / 临时奇巧」也走这一段（文本来自我们写进本体 card_keywords 表的键）
@@ -10786,7 +10853,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     // 负数 = 失去 N 点格挡（本体 GainBlock 对非正数什么都不做，得走 LoseBlock；
                     // remover 传我们这边，本体用它记「谁削掉的」）
                     EmitPerCreature(w, e, useX, "base.Owner.Creature", "cardPlay.Target", "base.CombatState.HittableEnemies",
-                        c => $"await CreatureCmd.LoseBlock(choiceContext, {c}, {AbsExpr(amt)}, base.Owner.Creature);   // 负数 = 失去格挡");
+                        c => GuardBlockPerTarget(e, $"await CreatureCmd.LoseBlock(choiceContext, {c}, {AbsExpr(amt)}, base.Owner.Creature);   // 负数 = 失去格挡"));
                 else if (e.NextTurn)
                 {
                     w.Line($"await PowerCmd.Apply<BlockNextTurnPower>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
@@ -10794,10 +10861,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 else if (useX && e.AmountIsXEffective)
                     // 格挡 = X：BlockVar 那条重载只能吃固定值，X 要走 decimal 重载
                     EmitPerCreature(w, e, useX, "base.Owner.Creature", "cardPlay.Target", "base.CombatState.HittableEnemies",
-                        c => $"{blockAcc}await CreatureCmd.GainBlock({c}, x, ValueProp.Move, cardPlay);");
+                        c => GuardBlockPerTarget(e, $"{blockAcc}await CreatureCmd.GainBlock({c}, x, ValueProp.Move, cardPlay);"));
                 else
                     EmitPerCreature(w, e, useX, "base.Owner.Creature", "cardPlay.Target", "base.CombatState.HittableEnemies",
-                        c => $"{blockAcc}await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, cardPlay);");
+                        c => GuardBlockPerTarget(e, $"{blockAcc}await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, cardPlay);"));
                 break;
 
             case "Draw":
@@ -10957,6 +11024,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     w.Line($"await PowerCmd.Apply<{DelayedPowerClassName(e, p)}>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
                     break;
                 }
+                // V0.3.190：多目标（所有敌人 / 所有友方 / 全体单位）用本体的批量重载一次施加；
+                // 「自己 / 单体敌人 / 指定队友」仍然走下面原来的逐条写法（逐字不变）。
+                if (TryEmitPowerBatch(w, e, useX, amt, PowerTypeExprOf(e), "this", temp: false)) break;
                 switch (e.TargetSide)
                 {
                     case "Self":
@@ -11019,6 +11089,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 // V0.2.234：多目标档这一行在 foreach **外面**，不能再引用 ally / unit（否则 CS0103）
                 DebugLogGen.Target(w, e, ChainTargetExpr(e, "cardPlay.Target", "base.Owner.Creature"), amt,
                     groupZh: MultiTargetGroupZh(e) ?? "");
+                // V0.3.190：临时增益的多目标同样批量施加
+                if (TryEmitPowerBatch(w, e, useX, amt, TempPowerClassName(e, p), "this", temp: true)) break;
                 switch (e.TargetSide)
                 {
                     case "Self":
@@ -15161,7 +15233,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 {
                     // Anchor 的写法：不带 context 也能给格挡
                     EmitPerCreature(w, e, useX: false, "base.Owner.Creature", null, "base.Owner.Creature.CombatState.HittableEnemies",
-                        c => $"await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, null);");
+                        c => GuardBlockPerTarget(e, $"await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, null);"));
                 }
                 break;
 
@@ -16768,7 +16840,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 EmitPotionPerCreature(w, potionTarget, allEnemies,
                     c => IsNegativeAmount(e, useX: false)
                         ? $"await CreatureCmd.LoseBlock(choiceContext, {c}, {AbsExpr(amt)}, base.Owner.Creature);   // 负数 = 失去格挡"
-                        : $"await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, null);");
+                        : GuardBlockPerTarget(e, $"await CreatureCmd.GainBlock({c}, {blockAmt}, ValueProp.Move, null);"));
                 break;
             case "Draw":
                 // V0.3.187：非卡牌链也能「全部友方」抽牌

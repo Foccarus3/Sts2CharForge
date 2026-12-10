@@ -2141,9 +2141,10 @@ public static class CustomPowerGen
                     // `GainBlock(base.Owner, -6m, …)`，游戏里一点格挡都不掉。
                     // 卡牌 / 遗物 / 药水 / 锻造节点图四条链早就是「负数 → CreatureCmd.LoseBlock」，
                     // 只有状态链漏了（用户报「还是没生效」就是因为上一轮只修了节点图那条）。
-                    x.Line(CSharpCodeGen.IsNegativeAmount(e, useX: false)
+                    // V0.3.190：多目标循环里每一下都包 try/catch（动作被打断时不再让后面所有目标一起丢）
+                    x.Line(CSharpCodeGen.GuardBlockPerTarget(e, CSharpCodeGen.IsNegativeAmount(e, useX: false)
                         ? $"await CreatureCmd.LoseBlock(choiceContext, {tg}, {CSharpCodeGen.AbsExpr(amt)}, base.Owner);   // 负数 = 失去格挡（本体 GainBlock 对非正数什么都不做）"
-                        : $"await CreatureCmd.GainBlock({tg}, {amt}, ValueProp.Unpowered, null);");
+                        : $"await CreatureCmd.GainBlock({tg}, {amt}, ValueProp.Unpowered, null);"));
                 });
                 break;
 
@@ -2718,6 +2719,11 @@ public static class CustomPowerGen
                 if (e.Amount < 0m && string.Equals(e.PowerId, _powerOwner?.ClassName, StringComparison.Ordinal)
                     && string.Equals(applySide, "Enemy", StringComparison.Ordinal))
                     applySide = "Self";
+                // V0.3.190：多目标用本体批量重载一次施加，不再逐目标 await（动作被打断时不会只生效前几个）。
+                if (!e.NextTurn && applySide == e.TargetSide
+                    && CSharpCodeGen.TryEmitPowerBatch(w, e, useX: false, amt, CSharpCodeGen.PowerTypeExprOf(e),
+                        "null", temp: false, owner: "base.Owner"))
+                    break;
                 switch (applySide)
                 {
                     case "Self":

@@ -47,7 +47,18 @@ public sealed class RecoveryResult
 ///   · 角色：&lt;角色&gt;.cs（血量 / 金币 / 起始卡组 / 起始遗物）+ 卡池（配色）
 /// </summary>
 public static class ProjectRecovery
+
 {
+    /// <summary>把生成的单行 <c>try { 语句 } catch (Exception __fxEx) { … }</c> 拆回里面的语句（回读用）。</summary>
+    private static string UnwrapGuardedBlockLine(string line)
+    {
+        const string open = "try { ";
+        if (!line.StartsWith(open, StringComparison.Ordinal)) return line;
+        int end = line.IndexOf(" } catch", StringComparison.Ordinal);
+        if (end <= open.Length) return line;
+        return line[open.Length..end].Trim();
+    }
+
     // ==================== 入口 ====================
 
     /// <summary>从工程目录恢复配置。<paramref name="template"/> 用来补「环境路径」这类没法从工程反推的字段。</summary>
@@ -1278,6 +1289,9 @@ public static class ProjectRecovery
         {
             string raw = lines[i];
             string line = raw.Trim();
+            // V0.3.190：多目标格挡现在每一下都包在 try/catch 里（防止动作被打断后后续目标全丢）——
+            // 回读时把这一层壳拆掉，里面还是原来那句 await CreatureCmd.GainBlock / LoseBlock。
+            line = UnwrapGuardedBlockLine(line);
             i++;
             if (line.Length == 0) continue;
             // 需求⑩：生成器为「卡牌时机」写的两句**胶水代码**，它们不是效果，回读时整行跳过 ——
@@ -3507,7 +3521,8 @@ public static class ProjectRecovery
     {
         if (string.IsNullOrWhiteSpace(expr)) return null;
         var rest = expr.Split("&&", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(x => !IsPetGuardOnly(x))
+            // V0.3.190：描金边 / 描红框前面新加的 IsMutable 守卫也要摘掉（它不是用户配的条件）
+            .Where(x => !IsPetGuardOnly(x) && !string.Equals(x.Trim(), "IsMutable", StringComparison.Ordinal))
             .ToList();
         return rest.Count == 0 ? null : string.Join(" && ", rest);
     }

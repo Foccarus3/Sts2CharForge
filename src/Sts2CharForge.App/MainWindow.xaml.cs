@@ -20733,6 +20733,31 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					tfSrc.Contains("CardSelectCmd.FromHand(") && tfSrc.Contains("CreateCard<UtfCard>(base.Owner)")
 					&& !tfSrc.Contains("c.Id == ModelDb.Card<UtfCard>().Id"), "不过滤来源");
 			}
+			// ===== V0.3.190（卡门 mod：高亮条件读 base.Owner 在规范实例上抛异常 / 多目标逐 await 丢目标 / 条件与注释重复）=====
+			{
+				var glProf = ProfileFactory.Sample();
+				var glCard = new CardSpec { Name = "自检高亮", ClassName = "UiCheckGlow", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				var glCond = new ConditionSpec { Kind = "HandAtLeast", Amount = 2m, WhenUnmet = "NoEffect" };
+				glCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "AllAllies", AllAlliesIncludeSelf = true, Condition = glCond });
+				glCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "AllAllies", AllAlliesIncludeSelf = true, Condition = glCond });
+				glCard.Effects.Add(new EffectSpec { Kind = "ApplyPower", Amount = 2m, PowerId = "WeakPower", TargetSide = "AllEnemies" });
+				glCard.Effects.Add(new EffectSpec { Kind = "ApplyPower", Amount = 1m, PowerId = "StrengthPower", TargetSide = "AllAllies", AllAlliesIncludeSelf = true });
+				glProf.Cards.Add(glCard);
+				string glSrc = CSharpCodeGen.CardSource(glProf, glCard, glProf.Cards.Count - 1);
+				Check("V0.3.190：高亮条件前面必须有 IsMutable（规范实例上不能读 base.Owner → CanonicalModelException）",
+					glSrc.Contains("ShouldGlowGoldInternal => IsMutable && ")
+					&& !glSrc.Contains("ShouldGlowGoldInternal => (base.Owner"), "有 IsMutable 守卫");
+				Check("V0.3.190：两条效果写同一个条件时，描金边表达式 / 注释都只出现一次（去重）",
+					System.Text.RegularExpressions.Regex.Matches(glSrc, @"ShouldGlowGoldInternal => IsMutable && \(base\.Owner is not null && CardPile\.GetCards\(base\.Owner, PileType\.Hand\)\.Count\(\) >= 2\);").Count == 1
+					&& System.Text.RegularExpressions.Regex.Matches(glSrc, @"// 条件（只对「获得格挡（负数 = 失去）」这条效果）").Count == 1,
+					"条件去重");
+				Check("V0.3.190：多目标格挡循环里每一下都包 try/catch（动作被打断不会让后续目标全丢）",
+					glSrc.Contains("try { await CreatureCmd.GainBlock(") && glSrc.Contains("catch (Exception __fxEx)"), "有兜底");
+				Check("V0.3.190：所有敌人 / 所有友方的施加状态改成批量重载（PowerCmd.Apply<T>(…, __powTargets, …)）",
+					glSrc.Contains("PowerCmd.Apply<WeakPower>(choiceContext, __powTargets,")
+					&& glSrc.Contains("PowerCmd.Apply<StrengthPower>(choiceContext, __powTargets,")
+					&& !glSrc.Contains("foreach (Creature foe in base.CombatState.HittableEnemies)") , "批量施加");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。
@@ -25846,7 +25871,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& maxSrc.Contains(".FromPetAttacker(__uiCheckPet)"), "攻击链对");
 				Check("新效果：没伙伴时这张牌打不出去（IsPlayable）+ 缺伙伴描红框（ShouldGlowRedInternal）",
 					maxSrc.Contains("protected override bool IsPlayable => (UiCheckPetCmd.Get(base.Owner) != null);")
-					&& maxSrc.Contains("protected override bool ShouldGlowRedInternal => !(UiCheckPetCmd.Get(base.Owner) != null);"), "两句守卫都在");
+					// V0.3.190：描红框前面加了 IsMutable（规范实例上不能读 base.Owner，否则 CanonicalModelException）
+					&& maxSrc.Contains("protected override bool ShouldGlowRedInternal => IsMutable && !(UiCheckPetCmd.Get(base.Owner) != null);"), "两句守卫都在");
 				Check("新效果：宠物不在场时那条效果**安全跳过**（if (__uiCheckPet is not null) 包着，不抛异常）",
 					maxSrc.Contains("if (__uiCheckPet is not null)"), "有跳过守卫");
 				Check("新效果：升级增量写在 CalculationBase 上（「按生命值算」的 CalculatedDamage 名字是本体固定死的）",
@@ -28627,7 +28653,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		slowProbe.CustomPowers.Add(slowPower);
 		string slowSrc = CustomPowerGen.Source(slowProbe, slowPower, 0);
 		Check("勾了「数值 = 本状态的层数」时生成的是 base.Amount（填的 30 被忽略）",
-			slowSrc.Contains("PowerCmd.Apply<SlowPower>(choiceContext, other, base.Amount") && !slowSrc.Contains("30m"),
+			// V0.3.190：多目标施加改成本体批量重载（目标集合 __powTargets），数值仍然是 base.Amount
+			slowSrc.Contains("PowerCmd.Apply<SlowPower>(choiceContext, __powTargets, base.Amount") && !slowSrc.Contains("30m"),
 			"用的是 base.Amount");
 		var slowIssues = ProfileValidator.Validate(slowProbe);
 		// V0.3.160：这条警告已经删了 —— 勾上「数值 = 本状态的层数」之后「数值」框会**收起来**，
