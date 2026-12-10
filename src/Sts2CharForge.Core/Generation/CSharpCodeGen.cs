@@ -7906,12 +7906,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
             w.Line($"// 自己从{pileZh}选 {nC} 张放到{toZh}{ScopeZhSuffix(e)}");
-            string prefs = SelectPrefsExpr(e, promptExpr, n);
+            // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
+            string prefs = SelectPrefsExpr(e, promptExpr, n, requireManualConfirmation: true);
             if (e.SelectPile == "Hand")
                 w.Line($"var __place = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {prefs}, filter: {pred ?? "null"}, source: {cardSource ?? "this"})).ToList();");
             else
                 w.Line($"var __place = (await CardSelectCmd.FromCombatPile(choiceContext, {pileExpr}, {playerExpr}, {prefs}{(pred is null ? "" : ", " + pred)})).ToList();");
             w.Line($"if (__place.Count > 0) await CardPileCmd.Add(__place, {toPile}, {pos});");
+            w.Close();
         }
         else
         {
@@ -8251,6 +8254,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
             w.Line($"// 自己从{pileZh}选 {CountZh(e, nC)} 张消耗{ScopeZhSuffix(e)}");
+            // V0.3.194：从战斗牌堆选牌统一加「空堆跳过 + 强制弹窗」（联机选牌要同步；详见 CopyCard）。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e))}.Any())");
             if (e.SelectPile == "Hand")
             {
                 // 「恰好 N 张」那条路**逐字不变**（老存档的回归红线）；只有 UpTo / Any 才多带两个实参
@@ -8260,7 +8265,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line($"var toExhaust = (await CardSelectCmd.FromHand(context: choiceContext, player: base.Owner, prefs: {handPrefs}, filter: {pred ?? "null"}, source: this)).ToList();");
             }
             else
-                w.Line($"var toExhaust = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.ExhaustSelectionPrompt", n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+                w.Line($"var toExhaust = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.ExhaustSelectionPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
             bool batchAll2 = p is not null && GenBatchGen.NeedsExhaustBatch(p);
             if (batchAll2) w.Line(GenBatchGen.BatchBeginLine(p!));
             if (countInto is null)
@@ -8271,6 +8276,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                  .Line($"{countInto} += 1m;")
                  .Close();
             if (batchAll2) w.Line(GenBatchGen.BatchEndLine(p!));
+            w.Close();
         }
         else
         {
@@ -8338,6 +8344,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
             w.Line($"// 自己从{pileZh}选 {CountZh(e, nC)} 张丢弃{ScopeZhSuffix(e)}");
+            // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e))}.Any())");
             if (e.SelectPile == "Hand")
             {
                 // 「恰好 N 张」那条路**逐字不变**；只有 UpTo / Any 才多带两个实参
@@ -8347,8 +8355,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line($"var toDiscard = (await CardSelectCmd.FromHandForDiscard(choiceContext, base.Owner, {handPrefs}, {pred ?? "null"}, this)).ToList();");
             }
             else
-                w.Line($"var toDiscard = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.DiscardSelectionPrompt", n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+                w.Line($"var toDiscard = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.DiscardSelectionPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
             CountMany(w, "await CardCmd.Discard(choiceContext, toDiscard);", "toDiscard", countInto);
+            w.Close();
         }
         else
         {
@@ -8431,14 +8440,17 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line($"// 自己从{pileZh}选（最多 {nC} 张），让它们本场战斗内额外打出 {timesExpr} 次");
             string want = "__replayWant";
             string filterArg = $"c => {replayCond}";
+            // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Where({filterArg}).Any())");
             if (e.SelectPile == "Hand")
-                w.Line($"var __replayFrom = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want)}, filter: {filterArg}, source: {sourceExpr})).ToList();");
+                w.Line($"var __replayFrom = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want, requireManualConfirmation: true)}, filter: {filterArg}, source: {sourceExpr})).ToList();");
             else
-                w.Line($"var __replayFrom = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want)}, {filterArg})).ToList();");
+                w.Line($"var __replayFrom = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want, requireManualConfirmation: true)}, {filterArg})).ToList();");
             w.Open("foreach (CardModel __replayCard in __replayFrom)");
             w.Line($"__replayCard.BaseReplayCount += {timesExpr};   // 本体：重放 N 次 = 打出去时连着打 N+1 次");
             w.Close();
             w.Line("if (__replayFrom.Count > 0) CardCmd.Preview(__replayFrom);   // 一次给整批（本体自己也有这个重载），别一张一张弹");
+            w.Close();
         }
         else
         {
@@ -8504,10 +8516,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
         w.Line($"// 现在先选好 {n} 张{pileZh}里的牌，本回合结束时自动打出它们{ScopeZhSuffix(e)}");
         if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
+            // V0.3.194：空堆不发起选牌（否则队友等不到选牌消息）；只剩 1 张也强制弹窗。
+            w.Line("var __tePicks = new List<CardModel>();   // 空堆时保持空列表（联机两端一起跳过）");
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
             if (e.SelectPile == "Hand")
-                w.Line($"var __tePicks = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
+                w.Line($"__tePicks = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
             else
-                w.Line($"var __tePicks = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+                w.Line($"__tePicks = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            w.Close();
         }
         else
         {
@@ -8706,15 +8722,20 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
             w.Line($"// 自己从{pileZh}选 {nC} 张复制，每张 {copiesExpr} 份，复制出来的放进{destZh}{ScopeZhSuffix(e)}");
+            // V0.3.194（联机实测：复制牌这条分支没跟上 V0.3.192 的选牌模板）：
+            //   · 空堆（按范围筛完也是空）→ 直接跳过，不发起选择（否则队友等不到选牌消息）；
+            //   · 只剩 1 张 → RequireManualConfirmation 强制弹窗，选牌结果才会同步给队友。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
             if (e.SelectPile == "Hand")
-                w.Line($"var __copyFrom = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
             else
-                w.Line($"var __copyFrom = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
             w.Open("foreach (CardModel __src in __copyFrom)");
             w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
             w.Line("CardModel __clone = __src.CreateClone();");
             EmitSpawnModifiers(w, e, "__clone", tempUp, p, playerExpr, creatureExpr);
             w.Line($"await CardPileCmd.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
+            w.Close();
             w.Close();
             w.Close();
         }
@@ -8799,6 +8820,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
             w.Line($"// 自己从{pileZh}选 {CountZh(e, nC)} 张升级（只列能升级的牌）{ScopeZhSuffix(e)}");
+            // V0.3.194：空堆 / 只剩 1 张时的联机选牌同步模板。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e))}.Where(c => {upgradableCond}).Any())");
             if (e.SelectPile == "Hand")
             {
                 // 「恰好 N 张」那条路**逐字不变**；只有 UpTo / Any 才多带两个实参
@@ -8808,8 +8831,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line($"var toUpgrade = (await CardSelectCmd.FromHand(choiceContext, base.Owner, {handPrefs}, c => {upgradableCond}, this)).ToList();");
             }
             else
-                w.Line($"var toUpgrade = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.UpgradeSelectionPrompt", n)}, c => {upgradableCond})).ToList();");
+                w.Line($"var toUpgrade = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.UpgradeSelectionPrompt", n, requireManualConfirmation: true)}, c => {upgradableCond})).ToList();");
             w.Line("foreach (CardModel c in toUpgrade) CardCmd.Upgrade(c);");
+            w.Close();
         }
         else
         {
@@ -9225,14 +9249,20 @@ public static class ExtraResourceEnergyCounterDiagPatch
             else if (e.CardPick == "Chosen" && !IsPileTop(e))
             {
                 w.Line($"// 自己从{pileZh}选（最多 {nC} 张）变成挑中的那一张");
+                // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
+                string trGuard1 = srcFilterArg is null
+                    ? $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Any()"
+                    : $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Where({srcFilterArg}).Any()";
+                w.Open($"if ({trGuard1})");
                 if (e.SelectPile == "Hand")
-                    w.Line($"var toTransform = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n)}, filter: {srcFilterArg ?? "null"}, source: {sourceExpr})).ToList();");
+                    w.Line($"var toTransform = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}, filter: {srcFilterArg ?? "null"}, source: {sourceExpr})).ToList();");
                 else
-                    w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
+                    w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
                 w.Open("foreach (CardModel c in toTransform)");
                 BatchBegin();
                 EmitTransformBody(w, e, "c", null, false, tempUp, p, playerExpr, creatureExpr, combatStateExpr, "__trPick", countInto);
                 BatchEnd();
+                w.Close();
                 w.Close();
             }
             else
@@ -9266,15 +9296,21 @@ public static class ExtraResourceEnergyCounterDiagPatch
         else if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
             w.Line($"// 自己从{pileZh}选 {nC} 张变化");
+            // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
+            string trGuard2 = srcFilterArg is null
+                ? $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Any()"
+                : $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Where({srcFilterArg}).Any()";
+            w.Open($"if ({trGuard2})");
             if (e.SelectPile == "Hand")
-                w.Line($"var toTransform = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n)}, filter: {srcFilterArg ?? "null"}, source: {sourceExpr})).ToList();");
+                w.Line($"var toTransform = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}, filter: {srcFilterArg ?? "null"}, source: {sourceExpr})).ToList();");
             else
-                w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
+                w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
             w.Line("foreach (CardModel c in toTransform)");
             w.Open("");
             BatchBegin();
             EmitTransformBody(w, e, "c", target, randomSpawn, tempUp, p, playerExpr, creatureExpr, combatStateExpr, countInto: countInto);
             BatchEnd();
+            w.Close();
             w.Close();
         }
         else
@@ -15761,13 +15797,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         if (e.CardPick == "Chosen" && !IsPileTop(e))
         {
+            // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
             if (e.SelectPile == "Hand")
                 w.Line($"var __kwCards = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {SelectPrefsExpr(e, promptExpr, n)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
             else
-                w.Line($"var __kwCards = (await CardSelectCmd.FromCombatPile(choiceContext, {pileExpr}, {playerExpr}, {SelectPrefsExpr(e, promptExpr, n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+                w.Line($"var __kwCards = (await CardSelectCmd.FromCombatPile(choiceContext, {pileExpr}, {playerExpr}, {SelectPrefsExpr(e, promptExpr, n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
             w.Line("foreach (CardModel __kwCard in __kwCards)");
             w.Open("");
             EmitGiveKeywordTo(w, e, "__kwCard", creatureExpr, sourceExpr, customKw, kwEnum, customKey, notifyTiming: notifyTiming);
+            w.Close();
             w.Close();
         }
         else

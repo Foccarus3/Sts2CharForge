@@ -20856,6 +20856,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.193：校验器也不再对纯图状态误报「没配任何触发时机」",
 					!ProfileValidator.Validate(fgProf).Any((ValidationIssue i) => i.Message.Contains("没配任何触发时机")), "不误报");
 			}
+			// ===== V0.3.194（用户转来「CopyCard 选牌两处联机适配遗漏」）=====
+			{
+				var ccProf = ProfileFactory.Sample();
+				var ccCard = new CardSpec { Name = "自检复制选牌", ClassName = "UiCheckCopyPick", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				ccCard.Effects.Add(new EffectSpec { Kind = "CopyCard", Amount = 1m, CardPick = "Chosen", SelectPile = "Discard", TargetSide = "Self" });
+				ccProf.Cards.Add(ccCard);
+				string ccSrc = CSharpCodeGen.CardSource(ccProf, ccCard, ccProf.Cards.Count - 1);
+				Check("V0.3.194：复制牌从战斗牌堆选牌前先判空（空堆不发起选牌，联机两端一起跳过）",
+					ccSrc.Contains("if (PileType.Discard.GetPile(base.Owner).Cards.Any())")
+					&& ccSrc.Contains("var __copyFrom ="), "判空");
+				Check("V0.3.194：复制牌的选牌强制 RequireManualConfirmation（只剩 1 张也弹窗，选牌结果才同步）",
+					ccSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 1) { RequireManualConfirmation = true }")
+					&& ccSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Discard.GetPile(base.Owner)"), "强制弹窗");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。
@@ -30715,7 +30729,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		pileProbe.Cards.Add(pileCard);
 		string pileSrc = CSharpCodeGen.CardSource(pileProbe, pileCard, 0);
 		Check("消耗卡牌能选「弃牌堆」（走本体 FromCombatPile，不再是只有手牌）",
-			pileSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Discard.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(CardSelectorPrefs.ExhaustSelectionPrompt, 1))")
+			pileSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Discard.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(CardSelectorPrefs.ExhaustSelectionPrompt, 1) { RequireManualConfirmation = true })")
 			&& !pileSrc.Contains("CardSelectCmd.FromHand"), "弃牌堆消耗");
 		Check("变化卡牌「随机」也能从抽牌堆里挑",
 			pileSrc.Contains("NextItem(PileType.Draw.GetPile(base.Owner).Cards)"), "抽牌堆随机变化");
@@ -31871,7 +31885,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			ugProbe.Cards.Add(ugCard);
 			string ugSrc = CSharpCodeGen.CardSource(ugProbe, ugCard, 0);
 			Check("升级卡牌（战斗内）：从选定的那一摞挑，只列能升级的牌，走本体 CardCmd.Upgrade",
-				ugSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Discard.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, 2), c => c.IsUpgradable)")
+				ugSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Discard.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, 2) { RequireManualConfirmation = true }, c => c.IsUpgradable)")
 				&& ugSrc.Contains("foreach (CardModel c in toUpgrade) CardCmd.Upgrade(c);"), "对");
 			Check("升级卡牌（全局）：走 FromDeckForUpgrade（本体的「香盒 Pomander」写法），改的是牌组",
 				ugSrc.Contains("CardSelectCmd.FromDeckForUpgrade(base.Owner, new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, 1))")
@@ -33357,7 +33371,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			gkProbe.Cards.Add(gkPick);
 			string gkPickSrc = CSharpCodeGen.CardSource(gkProbe, gkPick, 0);
 			Check("自己选 N 张 → CardSelectCmd.FromCombatPile（从抽牌堆挑，张数写进 CardSelectorPrefs）",
-				gkPickSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Draw.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 2))"), "抽牌堆");
+				gkPickSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Draw.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 2) { RequireManualConfirmation = true })"), "抽牌堆");
 			Check("随机 N 张 → 按 RNG 挑，张数 = 循环次数",
 				gkPickSrc.Contains("for (int __kwIdx = 0; __kwIdx < 3; __kwIdx++)")
 				&& gkPickSrc.Contains("NextItem(PileType.Discard.GetPile(base.Owner).Cards)"), "随机挑");
@@ -36929,8 +36943,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				pageProf.Cards.Add(pageCard);
 				string pageSrc = CSharpCodeGen.CardSource(pageProf, pageCard, pageProf.Cards.Count - 1);
 				int pageHits = pageSrc.Split(new[] { "CardTag.Strike" }, StringSplitOptions.None).Length - 1;
-				Check("V0.3.123：卡牌页的消耗 / 丢弃 / 升级 三档都按「初始打击（所有份数）」筛（3 处 CardTag.Strike）",
-					pageHits == 3 && !pageSrc.Contains("ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Strike>().Id"), $"{pageHits} 处");
+				Check("V0.3.123：卡牌页的消耗 / 丢弃 / 升级 三档都按「初始打击（所有份数）」筛（至少 3 处 CardTag.Strike）",
+					// V0.3.194：选牌前的空堆守卫也会复用同一个范围判据，所以处数会 ≥3（不能钉死 ==3）
+					pageHits >= 3 && !pageSrc.Contains("ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Strike>().Id"), $"{pageHits} 处");
 
 				// 校验器：「只对这张卡」填了认不出来的类名（手改存档 / 那张卡被删了 / 换机器类名表没跟过来）
 				// → 报错说清，而不是让生成的工程编译不过（`ModelDb.Card<不存在>()` = CS0246/CS0234）。
@@ -42799,7 +42814,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				teSelfSrc.Contains(".Create(new CardModel[] { this })")
 				&& teSelfSrc.Contains("ForgeTurnEndPlayPower.Create"), "对");
 			Check("数值 ≥ 1 + 自己选：先选好（走本体选牌界面），再把选出来的牌交给那个 Power",
-				tePickSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Exhaust.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 2))")
+				tePickSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Exhaust.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 2) { RequireManualConfirmation = true })")
 				&& tePickSrc.Contains("if (__tePicks.Count > 0) await PowerCmd.Apply(choiceContext,")
 				&& tePickSrc.Contains("ForgeTurnEndPlayPower.Create(__tePicks)"), "对");
 			Check("数值 ≥ 1 + 随机：直接从那一摞随机拿 N 张",
