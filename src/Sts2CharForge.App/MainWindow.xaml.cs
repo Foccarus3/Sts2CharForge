@@ -20783,6 +20783,40 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.191：（对照）无条件的负数「额外资源量」仍然折成费用（老卡不变）",
 					CSharpCodeGen.StarCostOf(scProf, scCost) == 2 && CSharpCodeGen.CardSource(scProf, scCost, 1).Contains("CanonicalStarCost => 2"), "仍是费用");
 			}
+			// ===== V0.3.192（联机实测：状态钩子换成 Blocking 上下文会卡全队；牌堆空 / 只剩 1 张时队友等不到选牌消息）=====
+			{
+				// ① 状态钩子：引擎给了 choiceContext 就必须用引擎的
+				var mpProf = ProfileFactory.Sample();
+				mpProf.CustomPowers.Add(new CustomPowerSpec
+				{
+					Name = "自检联机选牌", ClassName = "UiCheckMpPower",
+					Triggers =
+					{
+						new PowerTriggerSpec
+						{
+							Kind = "PlayerTurnStart",
+							Effects = { new EffectSpec { Kind = "GiveKeyword", Amount = 1m, GivenKeyword = "Retain", TargetSide = "Self", CardPick = "Chosen", SelectPile = "Hand" } },
+						},
+					},
+				});
+				string mpSrc = CustomPowerGen.Source(mpProf, mpProf.CustomPowers[0], 0);
+				Check("V0.3.192：状态钩子里选牌不再把引擎上下文整个换掉（choiceContext ??= …）",
+					mpSrc.Contains("choiceContext ??= new BlockingPlayerChoiceContext();")
+					&& !mpSrc.Contains("choiceContext = new BlockingPlayerChoiceContext();"), "用引擎上下文");
+
+				// ② 从牌堆拿牌：空堆跳过 + 只剩 1 张也强制弹窗（选牌消息才能同步给队友）
+				var tkProf = ProfileFactory.Sample();
+				var tkCard = new CardSpec { Name = "自检拿牌", ClassName = "UiCheckTake", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				tkCard.Effects.Add(new EffectSpec { Kind = "TakeFromDraw", Amount = 1m, TargetSide = "Self" });
+				tkCard.Effects.Add(new EffectSpec { Kind = "TakeFromDiscard", Amount = 1m, TargetSide = "Self" });
+				tkProf.Cards.Add(tkCard);
+				string tkSrc = CSharpCodeGen.CardSource(tkProf, tkCard, tkProf.Cards.Count - 1);
+				Check("V0.3.192：拿牌的选牌前先判空（牌堆空就直接跳过，不发起选择）",
+					tkSrc.Contains("if (PileType.Draw.GetPile(base.Owner).Cards.Any())")
+					&& tkSrc.Contains("if (PileType.Discard.GetPile(base.Owner).Cards.Any())"), "判空");
+				Check("V0.3.192：拿牌的选牌强制 RequireManualConfirmation（只剩 1 张也弹窗，联机才同步）",
+					System.Text.RegularExpressions.Regex.Matches(tkSrc, "RequireManualConfirmation = true").Count == 2, "两处都强制弹窗");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。
@@ -42319,7 +42353,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("从消耗牌堆消耗 / 升级 / 丢弃：都是 PileType.Exhaust.GetPile(base.Owner)",
 				exSrc.Split(new[] { "PileType.Exhaust.GetPile(base.Owner)" }, StringSplitOptions.None).Length - 1 >= 3, "三处");
 			Check("「从消耗牌堆拿牌到手牌」走 FromCombatPile + Add(…, Hand)，描述也写「消耗牌堆」",
-				exSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Exhaust.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 2))")
+				exSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Exhaust.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 2) { RequireManualConfirmation = true })")
 				&& exSrc.Contains("if (__taken.Count > 0) await CardPileCmd.Add(__taken, PileType.Hand);")
 				&& LocalizationGen.CardsJson(exProbe).Contains("从消耗牌堆里选 {Cards4:diff()} 张牌拿到手牌。"), "对");
 			Check("自己选消耗牌堆里的牌 → 也会生成 <卡>.selectionScreenPrompt（不然本体直接抛异常、游戏卡死）",
@@ -43675,7 +43709,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("自己选的那些：谓词当 CardSelectCmd 的 filter 传进去（消耗走 FromHand / 拿牌走 FromCombatPile）",
 				csChosenSrc.Contains("prefs: new CardSelectorPrefs(CardSelectorPrefs.ExhaustSelectionPrompt, 2), filter: c => c.Type == CardType.Attack, source: this)")
 				&& csChosenSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.DiscardSelectionPrompt, 2), c => c.Type == CardType.Attack, this)")
-				&& csChosenSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 2), c => c.Type == CardType.Attack))"),
+				&& csChosenSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 2) { RequireManualConfirmation = true }, c => c.Type == CardType.Attack))"),
 				"filter 传进去了");
 			Check("预见：先取「抽牌堆顶 N 张」，再在那一小撮里按范围筛（只丢符合范围的）",
 				csChosenSrc.Contains("var __scryTop = PileType.Draw.GetPile(base.Owner).Cards.Take(3).Where(c => c.Type == CardType.Attack).ToList();"),
@@ -43707,7 +43741,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				new("升级（自己选）", csOldSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, 1), c => c.IsUpgradable, this)")),
 				new("预见", csOldSrc.Contains("var __scryTop = PileType.Draw.GetPile(base.Owner).Cards.Take(3).ToList();")),
 				new("消耗（随机）", csOldSrc.Contains("CardModel? pick = base.Owner.RunState.Rng.CombatCardSelection.NextItem(PileType.Hand.GetPile(base.Owner).Cards);")),
-				new("从抽牌堆拿牌", csOldSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 2))).ToList();")),
+				new("从抽牌堆拿牌", csOldSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 2) { RequireManualConfirmation = true })).ToList();")),
 				new("复制（随机）", csOldSrc.Contains("CardModel? __src = base.Owner.RunState.Rng.CombatCardSelection.NextItem(PileType.Hand.GetPile(base.Owner).Cards);")),
 				new("回合结束自动打出（随机）", csOldSrc.Contains("TakeRandom(PileType.Hand.GetPile(base.Owner).Cards, 1,")),
 				new("重放（自己选）", csOldSrc.Contains(".Where(c => !c.Keywords.Contains(CardKeyword.Unplayable) && c.GetEnchantedReplayCount() < 1)")),
@@ -43783,7 +43817,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			string csPotionSrc = CSharpCodeGen.PotionSource(csCtx, csPotion, csCtx.Potions.IndexOf(csPotion));
 			Check("遗物触发那一路也接上了（含「从消耗牌堆拿牌到手牌」）",
 				csRelicSrc.Contains("NextItem(PileType.Hand.GetPile(base.Owner).Cards.Where(c => c.Type == CardType.Attack))")
-				&& csRelicSrc.Contains("FromCombatPile(choiceContext, PileType.Exhaust.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 1), c => c.Type == CardType.Attack)"),
+				&& csRelicSrc.Contains("FromCombatPile(choiceContext, PileType.Exhaust.GetPile(base.Owner), base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 1) { RequireManualConfirmation = true }, c => c.Type == CardType.Attack)"),
 				"遗物两处都对");
 			Check("药水那一路也接上了（升级 + 预见）",
 				csPotionSrc.Contains("c => (c.IsUpgradable) && (c.Type == CardType.Attack), this)")
@@ -45239,7 +45273,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					string sPick = CustomPowerGen.Source(bp, pwPick, bp.CustomPowers.IndexOf(pwPick));
 					string sRand = CustomPowerGen.Source(bp, pwRand, bp.CustomPowers.IndexOf(pwRand));
 					Check("V0.2.370：状态钩子里有「自己选牌」时，生成的是 BlockingPlayerChoiceContext（不再让正在结算的牌卡住）",
-						sPick.Contains("choiceContext = new BlockingPlayerChoiceContext();"),
+						sPick.Contains("choiceContext ??= new BlockingPlayerChoiceContext();"),
 						sPick.Split('\n').FirstOrDefault(l => l.Contains("BlockingPlayerChoiceContext"))?.Trim() ?? "(没有)");
 					// V0.2.402：**从三摞拿牌**不管取牌方式都会弹选牌界面（CardSelectCmd.FromCombatPile），
 					// 所以「随机」那档同样要 Blocking —— 旧断言（要求它不出现）已经不符合事实，改成正面断言。

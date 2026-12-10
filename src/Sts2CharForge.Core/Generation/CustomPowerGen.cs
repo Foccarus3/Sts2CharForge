@@ -617,7 +617,9 @@ public static class CustomPowerGen
         // 只有「这条触发时机里真的有选牌」时才写这一句 —— 其它钩子的生成文本一个字都不变。
         var __gateItems = items as IReadOnlyList<PowerTriggerSpec> ?? items.ToList();
         if (OpensCardSelection(__gateItems))
-            w.Line("choiceContext = new BlockingPlayerChoiceContext();   // 钩子里选牌：别让正在结算的牌卡住");
+            // V0.3.192（联机实测：状态钩子里把引擎给的 context 换成 Blocking → 选牌没进同步队列，全队回合卡住）：
+            // 引擎给了 choiceContext 就用引擎的（联机要靠它把「等选牌」排进同步队列）；只有真没有（null）时才造阻塞式。
+            w.Line("choiceContext ??= new BlockingPlayerChoiceContext();   // 钩子里选牌：有引擎上下文就用引擎的（联机要同步），没有才造阻塞式");
 
         // 插件触发时机（别名）：先把清单里那句额外守卫落下来（只落一次，落完就清）
         if (_pendingPluginGuard is { } plugGuard)

@@ -1798,7 +1798,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     ///   · 任意张（<c>Any</c>）→ <c>new CardSelectorPrefs(prompt, 0, 999999999)</c>，本体自己用的就是这个大数。
     /// 提示语只能是**静态**属性（<c>CardSelectorPrefs.Prompt</c> 是实例属性，写了会 CS0120）。
     /// </summary>
-    internal static string SelectPrefsExpr(EffectSpec e, string prompt, string n, bool playerIsBaseOwner = true)
+    internal static string SelectPrefsExpr(EffectSpec e, string prompt, string n, bool playerIsBaseOwner = true,
+        bool requireManualConfirmation = false)
     {
         _ = playerIsBaseOwner;   // 保留参数是为了调用处读起来清楚（玩家是谁由 prompt 那侧决定）
         string count = e.CountMode switch
@@ -1807,7 +1808,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
             CountModes.Any => $"0, {CountModes.AnyMax}",
             _ => n,
         };
-        return $"new CardSelectorPrefs({prompt}, {count})";
+        string prefs = $"new CardSelectorPrefs({prompt}, {count})";
+        // V0.3.192（联机：牌堆里只剩 1 张时引擎会自动拿走、不弹窗 → 没有选牌消息，队友一直等）：
+        // 需要「哪怕只剩 1 张也要点一下」的调用点传 true，强制弹窗，选牌结果才能同步。
+        return requireManualConfirmation ? prefs + " { RequireManualConfirmation = true }" : prefs;
     }
 
     /// <summary>「任意张 / 全部」时没有数字可显示（卡面 / 校验都用它判断）。</summary>
@@ -9442,9 +9446,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string marker = DrawnKeywordMarker(e);
         if (marker.Length > 0) w.Line(marker);
         w.Line($"// 从{pileZh}里自己选 {CountZh(e, nC)} 张拿到手牌{ScopeZhSuffix(e)}");
-        w.Line($"var __taken = (await CardSelectCmd.FromCombatPile(choiceContext, {expr}, base.Owner, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n)}{(pred is null ? "" : ", " + pred)})).ToList();");
+        // V0.3.192（联机实测：牌堆空 / 只剩 1 张时队友一直等选牌消息 → 回合卡住）：
+        //   · 空（按范围筛完也是空）→ 直接跳过，不发起选择；
+        //   · 只剩 1 张 → RequireManualConfirmation 强制弹窗（引擎默认会自动拿走、不发选牌消息，队友就等不到）。
+        w.Open($"if ({CardScopeFiltered(e, p, $"{expr}.Cards")}.Any())");
+        w.Line($"var __taken = (await CardSelectCmd.FromCombatPile(choiceContext, {expr}, base.Owner, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
         w.Line("if (__taken.Count > 0) await CardPileCmd.Add(__taken, PileType.Hand);");
         EmitDrawnKeyword(w, p, e, "__taken", creatureExpr, sourceExpr);
+        w.Close();
     }
 
     private static string PileZh(string pile) => pile switch
