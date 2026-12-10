@@ -10071,6 +10071,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
         foreach (var e in c.Effects)
         {
             if (e.Kind != "ExtraResource" || e.Amount >= 0) continue;
+            // V0.3.191（用户问「诅咒牌新诅咒为什么额外资源量会强制变成 3」）：
+            // **带条件的**负数「额外资源量」不是费用 —— 费用在打出前就扣、根本没机会判条件；
+            // 这种是「条件满足时失去 N 点额外资源量」的效果。以前一律折成 CanonicalStarCost，
+            // 于是诅咒牌（失态：缺少 3 点 + 条件「资源≥3」）凭空多出 3 费、卡面也显示成费用。
+            if (e.Condition is { IsNone: false }) continue;
             need += (-e.Amount) * Math.Max(1, e.Times);
         }
         // 锻造卡（用户报的坑）：布上【能量】模块填的额外资源量消耗也是**这张牌的费用** ——
@@ -10966,6 +10971,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
                         ? XVar
                         : VarAccess(e, varMap);
                     w.Line($"await PlayerCmd.GainStars({gain}, base.Owner);");
+                }
+                else if (e.Amount < 0 && e.Condition is { IsNone: false })
+                {
+                    // V0.3.191：带条件的负数 = 「条件满足时失去 N 点额外资源量」（不是费用，见 StarCostOf）。
+                    string loss = Lit.Dec((-e.Amount) * Math.Max(1, (int)e.Times));
+                    w.Line($"if (base.Owner.PlayerCombatState is not null) await PlayerCmd.SetStars(System.Math.Max(0m, (decimal)base.Owner.PlayerCombatState.Stars - {loss}), base.Owner);   // 失去 {loss} 点额外资源量（带条件的效果，不是费用）");
                 }
                 break;
 

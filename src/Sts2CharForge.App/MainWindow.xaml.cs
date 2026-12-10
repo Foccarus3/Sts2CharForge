@@ -20758,6 +20758,31 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& glSrc.Contains("PowerCmd.Apply<StrengthPower>(choiceContext, __powTargets,")
 					&& !glSrc.Contains("foreach (Creature foe in base.CombatState.HittableEnemies)") , "批量施加");
 			}
+			// ===== V0.3.191（用户问「诅咒牌「新诅咒」为什么额外资源量会强制变成 3」）=====
+			{
+				var scProf = new CharacterProfile { ModId = "UiCheckStarCost", CharacterClass = "Usc" };
+				var scCard = new CardSpec { Name = "自检诅咒", ClassName = "UscCurse", CardType = "Curse", Rarity = "Curse", Cost = -1, InCardPool = false };
+				scCard.Effects.Add(new EffectSpec
+				{
+					Kind = "ExtraResource", Amount = -3m, TargetSide = "Enemy",
+					Condition = new ConditionSpec { Kind = "ExtraResourceAtLeast", Amount = 3m, WhenUnmet = "Unplayable" },
+				});
+				scProf.Cards.Add(scCard);
+				Check("V0.3.191：带条件的负数「额外资源量」不再被折成卡牌费用（否则诅咒牌凭空多出 3 费）",
+					CSharpCodeGen.StarCostOf(scProf, scCard) == 0 && scCard.StarCostText.Length == 0, $"StarCostOf={CSharpCodeGen.StarCostOf(scProf, scCard)}");
+				string scSrc = CSharpCodeGen.CardSource(scProf, scCard, 0);
+				Check("V0.3.191：改成真正的「失去 3 点额外资源量」效果（SetStars 扣，且有 PlayerCombatState 判空）",
+					scSrc.Contains("PlayerCmd.SetStars(System.Math.Max(0m, (decimal)base.Owner.PlayerCombatState.Stars - 3m), base.Owner)")
+					&& !scSrc.Contains("CanonicalStarCost"), "按效果扣资源");
+				Check("V0.3.191：卡面文字写「失去 3 点额外资源量」而不是「需要 3 点」（费用不可能等条件）",
+					LocalizationGen.CardsJson(scProf).Contains("失去 3 点"), "失去 3 点");
+				// 对照：无条件的负数仍然是费用（老行为逐字不变）
+				var scCost = new CardSpec { Name = "自检费用", ClassName = "UscCost", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				scCost.Effects.Add(new EffectSpec { Kind = "ExtraResource", Amount = -2m, TargetSide = "Enemy" });
+				scProf.Cards.Add(scCost);
+				Check("V0.3.191：（对照）无条件的负数「额外资源量」仍然折成费用（老卡不变）",
+					CSharpCodeGen.StarCostOf(scProf, scCost) == 2 && CSharpCodeGen.CardSource(scProf, scCost, 1).Contains("CanonicalStarCost => 2"), "仍是费用");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。

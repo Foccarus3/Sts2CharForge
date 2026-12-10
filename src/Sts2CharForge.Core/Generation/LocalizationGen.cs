@@ -244,7 +244,9 @@ public static class LocalizationGen
     private static string StarCostLeadText(CharacterProfile p, CardSpec c)
     {
         if (string.IsNullOrWhiteSpace(c.StarCostFormula)) return "";
-        if (c.Effects.Any(e => e is not null && e.Kind == "ExtraResource" && e.Amount < 0)) return "";
+        // V0.3.191：只有**无条件**的负数才代表「花费额外资源量」（带条件的是效果，不是费用）
+        if (c.Effects.Any(e => e is not null && e.Kind == "ExtraResource" && e.Amount < 0
+                && e.Condition is not { IsNone: false })) return "";
         var r = Generation.ForgeNumbers.ResolveCost(p, c.StarCostFormula, "Y", allowPlus: false, "额外资源量费用");
         if (!r.Ok) return "";   // 解析不出来由校验器报错，这里不写半句话
         if (r.IsX) return $"需要 X 点{ResourceName(p)}（打出时消耗全部）。";
@@ -1753,7 +1755,8 @@ public static class LocalizationGen
                 : e.AmountIsXEffective && isCard
                 ? $"{(e.Amount < 0 ? "需要" : "获得")} X 点{ResourceName(p)}。"
                 : e.Amount < 0
-                    ? (isCard ? $"需要 {-e.Amount * Math.Max(1, e.Times)} 点{ResourceName(p)}。" : $"失去 {-e.Amount * Math.Max(1, e.Times)} 点{ResourceName(p)}。")
+                    // V0.3.191：带条件的负数 = 效果「失去 N 点」，不是费用「需要 N 点」（费用不可能等条件）
+                    ? (isCard && e.Condition is not { IsNone: false } ? $"需要 {-e.Amount * Math.Max(1, e.Times)} 点{ResourceName(p)}。" : $"失去 {-e.Amount * Math.Max(1, e.Times)} 点{ResourceName(p)}。")
                     : $"{repeat}{when}获得 {var} 点{ResourceName(p)}。",
             "EndTurn" => "结束你的回合。",
             // 将此牌放回手牌（值 = 1 时才生效；值 0 的那条会被 IsInertZero 整条丢掉，卡面上一个字都不写）
