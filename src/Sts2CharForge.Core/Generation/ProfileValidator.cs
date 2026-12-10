@@ -265,8 +265,8 @@ public static class ProfileValidator
                 issues.Add(new("错误", $"{who} 的图标文件不存在：{cp.Icon}"));
             if (cp.RemoveAtTurnEnd && cp.DecayPerTurn > 0)
                 issues.Add(new("警告", $"{who} 同时勾了「回合结束移除」和「每回合衰减」，衰减不会生效（直接移除）。"));
-            if (cp.Triggers.Count == 0)
-            if (cp.Triggers.Count == 0)
+            // V0.3.193：图上的触发时机也算「配了」——以前只数旧 Triggers，纯图做的状态会被误报。
+            if (!cp.HasAnyTrigger)
                 issues.Add(new("警告", $"{who} 没配任何触发时机：这个状态挂上去也不会做事。"));
             // V0.3.2（用户问「自定义参数能不能用在触发次数上」）：触发了却算不出来 = 静默退回常数，
             // 所以公式解析失败要**报错拦住**（不然用户以为「填了没生效」）。

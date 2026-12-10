@@ -1128,6 +1128,16 @@ public static class ForgeGraphGen
             //（CS0111）—— 校验器对这种情况报错拦住（和卡牌 / 遗物一个口径，见 ForgeGraphGen.Issues）。
             // 这里必须去重：不去重的话方法壳里的效果体会被写两遍（正文是整段 Raw 进去的）。
             if (!seenHooks.Add(timing.Hook)) continue;
+            // V0.3.193（用户报「状态2 明明要层数到最大生命，结果 1 层就触发」）：
+            // 图上「到达 N 层」这一栏可以写公式（MyMaxHp / X / 自定义参数…）。以前这里只读 GetNumber
+            // → 公式解析不出数字就退回 fallback 1，而且没有把原文交给 PowerTriggerSpec.TriggerFormula，
+            // 最终生成的是 `power.Amount >= 1m` —— 第一层就跨过阈值。
+            // 现在按和图上正文同一套 ForgeNumbers.Resolve 解析：运行时公式原文存进 TriggerFormula，
+            // 生成守卫时由 TriggerAmountFormulaExpr 内联成 base.Owner.MaxHp 这类表达式。
+            string powerAmountRaw = (trigger.Get("PowerAmount") ?? "").Trim();
+            var powerAmount = string.Equals(timing.Id, ForgeTimings.PowerReached, StringComparison.Ordinal)
+                ? ForgeNumbers.Resolve(p, trigger, "PowerAmount", 1, ForgeNumbers.Place.Inline, playTargetExpr: "null")
+                : new ForgeNumbers.Resolved(true, false, 0m, "", "", "");
             var spec = new PowerTriggerSpec
             {
                 Kind = PowerTriggers.Canonical(timing.Id),
@@ -1136,9 +1146,8 @@ public static class ForgeGraphGen
                 CardFilter = CardFilterOf(trigger),
                 // 图上没有「每累计 N 次触发一次」那一栏 → 0 = 不过滤（老路那个「数值闸门」就套不上）；
                 // 只有「某个状态层数到达 N 层时」用得到图上的「到达 N 层」（PowerAmount）。
-                TriggerAmount = string.Equals(timing.Id, ForgeTimings.PowerReached, StringComparison.Ordinal)
-                    ? (decimal)trigger.GetNumber("PowerAmount", 1)
-                    : 0m,
+                TriggerAmount = powerAmount.Runtime ? (decimal)trigger.GetNumber("PowerAmount", 1) : powerAmount.Value,
+                TriggerFormula = powerAmount.Runtime ? powerAmountRaw : "",
                 TriggerScope = trigger.Get("CountScope", "Turn"),
                 // V0.2.270：图上【触发时机】新加的「层数变化方向」（只在「某个状态层数变化后」有意义）
                 PowerDirection = NormalizeDirection(trigger.Get("PowerDirection")),

@@ -5467,11 +5467,23 @@ public sealed class CustomPowerSpec : SpecBase
         {
             string who = string.IsNullOrWhiteSpace(Name) ? "(还没起名)" : Name;
             string kind = Type == "Debuff" ? "减益" : "增益";
-            string tg = Triggers.Count == 0 ? "还没配触发时机" : string.Join(" + ", Triggers.Select(t => t.Display));
+            // V0.3.193（用户问「图上明明有触发时机，为什么列表显示没配」）：锻造图上的触发时机不写回旧的 Triggers，
+            // 这里以前只数 Triggers → 纯图做的状态永远显示「还没配触发时机」。图优先，旧列表兜底。
+            string tg = Triggers.Count > 0
+                ? string.Join(" + ", Triggers.Select(t => t.Display))
+                : ForgeTriggerCount > 0 ? $"图上已配 {ForgeTriggerCount} 块触发时机" : "还没配触发时机";
             string bar = HasHpBarOverlay ? $"　覆盖血条 {_hpBarColor.Trim().TrimStart('#')}（{HpBarSideZh}）" : "";
             return (Enabled ? "" : "[停用] ") + $"{who}（{kind}）　{tg}{bar}";
         }
     }
+
+    /// <summary>锻造图上的触发时机块数（0 = 不是图做的 / 图里没放触发时机）。</summary>
+    [JsonIgnore]
+    public int ForgeTriggerCount => ForgeGraph?.TriggerNodes.Count ?? 0;
+
+    /// <summary>旧 Triggers 或锻造图里有任意一处触发时机（生成时图优先，见 CustomPowerGen.Source）。</summary>
+    [JsonIgnore]
+    public bool HasAnyTrigger => Triggers.Count > 0 || ForgeTriggerCount > 0;
 }
 
 /// <summary>自定义状态的一条触发时机：什么时候触发 + 触发时做哪些事。</summary>

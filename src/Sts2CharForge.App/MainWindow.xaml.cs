@@ -6094,7 +6094,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		get
 		{
 			if (!(CustomPowerList?.SelectedItem is CustomPowerSpec power)) return "先在上面选一个状态。";
-			if (power.Triggers.Count == 0) return "还没配触发时机 —— 这个状态挂上去不会做任何事。";
+			// V0.3.193：图上的触发时机也算（和 Profile.CustomPowerSpec.Display / 校验器同一套口径）。
+			if (power.Triggers.Count == 0 && power.ForgeTriggerCount > 0)
+				return $"图上已配 {power.ForgeTriggerCount} 块触发时机（到「锻造」页那块布上改；生成时以图为准）。";
+			if (!power.HasAnyTrigger) return "还没配触发时机 —— 这个状态挂上去不会做任何事。";
 			return "这个状态现在的行为：\n" + string.Join("\n", power.Triggers.Select((PowerTriggerSpec t, int i) => $"  {i + 1}. {t.Summary}"));
 		}
 	}
@@ -20816,6 +20819,42 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& tkSrc.Contains("if (PileType.Discard.GetPile(base.Owner).Cards.Any())"), "判空");
 				Check("V0.3.192：拿牌的选牌强制 RequireManualConfirmation（只剩 1 张也弹窗，联机才同步）",
 					System.Text.RegularExpressions.Regex.Matches(tkSrc, "RequireManualConfirmation = true").Count == 2, "两处都强制弹窗");
+			}
+			// ===== V0.3.193（用户报「状态2 要层数到最大生命，结果 1 层就触发」/「图上配了触发时机，列表却说没配」）=====
+			{
+				var fgProf = ProfileFactory.Sample();
+				var fgPow = new CustomPowerSpec { Name = "自检阈值图", ClassName = "UiCheckReachPower" };
+				var fgGraph = new ForgeGraphSpec();
+				var fgTrigger = new ForgeNodeSpec
+				{
+					Kind = "Trigger",
+					Fields = new Dictionary<string, string>
+					{
+						["Timing"] = "PowerReached",
+						["PowerId"] = "UiCheckReachPower",
+						["PowerAmount"] = "MyMaxHp",
+					},
+				};
+				var fgEffect = new ForgeNodeSpec
+				{
+					Kind = "Effect",
+					Fields = new Dictionary<string, string>
+					{
+						["Effect"] = "InstantKill", ["Amount"] = "1", ["Times"] = "1", ["Hits"] = "1", ["Chance"] = "100",
+					},
+				};
+				fgGraph.Nodes.Add(fgTrigger);
+				fgGraph.Nodes.Add(fgEffect);
+				fgGraph.Links.Add(new ForgeLinkSpec { From = fgTrigger.Id, To = fgEffect.Id, FromPort = 0, ToPort = 0 });
+				fgPow.ForgeGraph = fgGraph;
+				fgProf.CustomPowers.Add(fgPow);
+				string fgSrc = CustomPowerGen.Source(fgProf, fgPow, 0);
+				Check("V0.3.193：图里「到达 N 层」填公式（MyMaxHp）时，生成的是 MaxHp 表达式而不是 fallback 1",
+					fgSrc.Contains("base.Owner.MaxHp") && !fgSrc.Contains("power.Amount >= 1m"), "用的是 MaxHp");
+				Check("V0.3.193：图上配了触发时机时，状态列表不再显示「还没配触发时机」",
+					fgPow.Display.Contains("图上已配 1 块触发时机") && !fgPow.Display.Contains("还没配触发时机"), fgPow.Display);
+				Check("V0.3.193：校验器也不再对纯图状态误报「没配任何触发时机」",
+					!ProfileValidator.Validate(fgProf).Any((ValidationIssue i) => i.Message.Contains("没配任何触发时机")), "不误报");
 			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
