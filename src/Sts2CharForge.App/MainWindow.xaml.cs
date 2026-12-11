@@ -20439,6 +20439,27 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				!gbNegSrc.Contains("public override bool GainsBlock => true;", StringComparison.Ordinal), GbWhy(gbNeg, gbNegSrc));
 			Check("V0.2.168（不误报）：格挡只挂在「卡牌时机 = 被消耗时」上 → **不**声明 GainsBlock（打出时并不获得格挡）",
 				!gbHookSrc.Contains("public override bool GainsBlock => true;", StringComparison.Ordinal), GbWhy(gbHook, gbHookSrc));
+			// V0.3.196（用户实测：`TheDemonCard33.cs(25,13) CS1524 应输入 catch 或 finally` +
+			// `(36,6) CS1513 应输入 }`）：「失去格挡」那一句自带行尾注释 `// 负数 = 失去格挡`，
+			// 而「全体目标」会再包一层 try/catch —— 以前直接把整句塞进去，`//` 把 `} catch (…) { … }`
+			// 全吃掉了：try 永远没有 catch、大括号也不配对。修法：把行尾注释摘出来接到整段后面。
+			{
+				var gbAllProf = ProfileFactory.Sample();
+				var gbAll = new CardSpec { Name = "自检全体失去格挡", ClassName = "UiCheckLoseBlockAll", CardType = "Attack", Rarity = "Common", Cost = 1 };
+				gbAll.Effects.Add(new EffectSpec { Kind = "Block", Amount = -13m, TargetSide = "AllEnemies" });
+				gbAllProf.Cards.Add(gbAll);
+				string gbAllSrc = CSharpCodeGen.CardSource(gbAllProf, gbAll, 0);
+				var gbLine = gbAllSrc.Replace("\r\n", "\n").Split('\n')
+					.FirstOrDefault(l => l.Contains("try {") && l.Contains("LoseBlock", StringComparison.Ordinal)) ?? "";
+				int catchAt = gbLine.IndexOf("catch", StringComparison.Ordinal);
+				int cmtAt = gbLine.IndexOf("//", StringComparison.Ordinal);
+				bool catchOk = catchAt > 0 && (cmtAt < 0 || catchAt < cmtAt);
+				int braces = gbAllSrc.Count(ch => ch == '{') - gbAllSrc.Count(ch => ch == '}');
+				Check("V0.3.196：全体「失去格挡」包 try/catch 时，行尾注释不会把 catch 吞掉（不再 CS1524/CS1513）",
+					catchOk && braces == 0, catchOk ? $"catch 在注释之前；大括号差 {braces}" : "catch 被注释吞了");
+				Check("V0.3.196（红线）：那一行原来的说明注释仍然保留（只是挪到了整段后面）",
+					gbLine.Contains("负数 = 失去格挡"), "注释还在");
+			}
 			// 锻造图上「获得格挡」的卡同样算（那种卡的效果全在图上）
 			var gbGraphProf = ProfileFactory.Sample();
 			var gbForge = new CardSpec { Name = "自检锻造格挡卡", ClassName = "UiCheckGainsBlockForge", CardType = "Skill", Rarity = "Common", Cost = 1, IsForged = true };
@@ -20899,6 +20920,47 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					new EffectSpec { Kind = "PlaceCard" }.UsesPlaceTo
 					&& new EffectSpec { Kind = "PlaceCard" }.SelectPileLabel == "从哪里选牌"
 					&& new EffectSpec { Kind = "DiscardCard" }.SelectPileLabel == "从哪里丢弃", "取值对");
+			}
+			// ===== V0.3.196（用户报「升级/局内加上的自定义关键词不触发打关键词牌的时机」+「建筑师三句只显示一句」）=====
+			{
+				var ukProf = ProfileFactory.Sample();
+				var ukCard = new CardSpec
+				{
+					Name = "自检升级关键词", ClassName = "UiCheckUpKw", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true,
+					UpgradeAddedCustomKeywords = new System.Collections.Generic.List<string> { "FATE" },
+				};
+				ukCard.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 6m, TargetSide = "Enemy" });
+				ukProf.Cards.Add(ukCard);
+				var ukPower = new CustomPowerSpec { Name = "自检关键词触发", ClassName = "UiCheckKwTrigger" };
+				ukPower.Triggers.Add(new PowerTriggerSpec
+				{
+					Kind = "CardPlayed", CardFilter = "Keyword:FATE",
+					Effects = { new EffectSpec { Kind = "Block", Amount = 1m, TargetSide = "Self" } },
+				});
+				ukProf.CustomPowers.Add(ukPower);
+				Check("V0.3.196：升级后获得的自定义关键词写进运行时标记（this.AddGivenCustomKeyword）",
+					CSharpCodeGen.CardSource(ukProf, ukCard, ukProf.Cards.Count - 1).Contains("this.AddGivenCustomKeyword(\"FATE\");"), "有 Add");
+				string ukPowSrc = CustomPowerGen.Source(ukProf, ukPower, 0);
+				Check("V0.3.196：「打出关键词牌」的触发条件也认「升级后才有这个关键词」的卡（IsUpgraded + 类型）",
+					ukPowSrc.Contains("IsUpgraded && cardPlay.Card is UiCheckUpKw"), "认升级后的卡");
+
+				// 条件（不是触发时机）里「上一张打出的牌是某自定义关键词」也要认运行时标记
+				var ckCard = new CardSpec { Name = "自检关键词条件", ClassName = "UiCheckKwCond", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				ckCard.Condition = new ConditionSpec { Kind = "LastCardScope", Scope = "Keyword:FATE", WhenUnmet = "NoEffect" };
+				ckCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+				ukProf.Cards.Add(ckCard);
+				string ckSrc = CSharpCodeGen.CardSource(ukProf, ckCard, ukProf.Cards.Count - 1);
+				Check("V0.3.196：「上一张是某自定义关键词」的条件也查 ForgeGivenKeywords（战斗中刚给的关键词才算）",
+					ckSrc.Contains("ForgeGivenKeywords.Get(") && ckSrc.Contains(".Contains(\"FATE\")"), "条件认运行时");
+
+				var arProf = ProfileFactory.Sample();
+				arProf.ArchitectDialogue = "第一句\n第二句\n第三句";
+				string arPatch = PatchesGen.PatchesSource(arProf);
+				Check("V0.3.196：建筑师对话 3 行仍生成 3 个空占位（PopulateLocKeys 填 3 句）",
+					arPatch.Contains("new AncientDialogue(\"\", \"\", \"\")"), "3 行");
+				Check("V0.3.196：不再因为别的模组先塞了通用对话就跳过（去掉 ContainsKey(charKey) 提前 return，并最后跑）",
+					!arPatch.Contains("if (__result.CharacterDialogues.ContainsKey(charKey))")
+					&& arPatch.Contains("HarmonyPriority(HarmonyLib.Priority.Last)"), "覆盖 + 最后跑");
 			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。

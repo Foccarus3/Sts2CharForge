@@ -443,11 +443,13 @@ public static class PatchesGen
          .Line("// ============================================================")
          .Line("[HarmonyLib.HarmonyPatch(typeof(TheArchitect), nameof(TheArchitect.DialogueSet), HarmonyLib.MethodType.Getter)]")
          .Open($"public static class {n.CharClass}ArchitectDialoguePatch")
+         .Line("[HarmonyLib.HarmonyPriority(HarmonyLib.Priority.Last)]   // V0.3.196：比别的模组的通用对话后跑")
          .Open("static void Postfix(AncientDialogueSet __result)")
          .Line($"string charKey = ModelDb.GetId(typeof({n.CharClass})).Entry;")
-         .Open("if (__result.CharacterDialogues.ContainsKey(charKey))")
-         .Line("return;")
-         .Close()
+         // V0.3.196（用户实测「写了三句，每次只有一句」）：不再因为字典里已经有 charKey 就 return ——
+         // BaseLib 之类的模组可能先给自定义角色塞一条**通用一句话**对话；以前这里直接跳过，
+         // 我们自己配置的 3 行永远轮不到。改成每次覆盖成我们的对话（DialogueSet 有缓存，Postfix 只跑一次）。
+         .Line("// 覆盖可能由别的模组先塞进来的通用对话（否则我们的多行对话会被 ContainsKey 挡掉）")
          .Line()
          .Line($"// {lineCount} 行对话；IsRepeating + VisitIndex(null) → 每次通关都有效")
          .Line($"AncientDialogue dialogue = new AncientDialogue({string.Join(", ", Enumerable.Repeat("\"\"", lineCount))}) {{ IsRepeating = true }};")

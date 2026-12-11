@@ -1239,7 +1239,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
             ? "false"
             : $"{lastCardValue}.Keywords.Contains(CardKeyword.{lastKeyword}) == true";
         // 范围：和「范围界定」同一份候选表（含「组」「自定义关键词那一组」）→ 变量名位置直接塞那一长串
-        string? lastScopeCond = ScopeCondForFilter(c.Scope, _formulaOwner ?? EffectCatalog.DisplayProfile, lastCardValue);
+        // V0.3.196：「上一张打出的牌是某关键词」也要认「升级后才有 / 战斗中刚给」的自定义关键词
+        // （以前只有生成期白名单；升级/局内加上的牌不在名单里 → 卡的条件不成立）。
+        string? lastScopeCond = KeywordScopeCond(_formulaOwner ?? EffectCatalog.DisplayProfile, c.Scope, lastCardValue, nullSafe: true);
 
         return c.Kind switch
         {
@@ -4743,7 +4745,73 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string key = (EffectCatalog.KeywordFilterKey(f) ?? "").Trim();
         if (key.Length == 0) return cond?.Replace("c.", cardExpr + ".");
         string runtime = $"{GivenKeywordsClass}.Get({cardExpr}).Contains({Lit.Str(key)})";
+        string baseCond = cond?.Replace("c.", cardExpr + ".");
+
+        // V0.3.196（用户报「升级后获得的自定义关键词不触发打关键词牌的时机」）：
+        // 升级时 OnUpgrade 会往 ForgeGivenKeywords 写标记，但**卡牌进战斗是克隆体**，ConditionalWeakTable
+        // 不会跟着克隆；所以这里再按「类型 + IsUpgraded」判一次（升级状态是卡自己的字段，克隆会带上）。
+        // 同样处理「升级后失去」：基础白名单里的卡升上去之后要排除。
+        var upgradedAdd = UpgradedKeywordClasses(p, key, added: true);
+        var upgradedDel = UpgradedKeywordClasses(p, key, added: false);
+        if (upgradedAdd.Count > 0 || upgradedDel.Count > 0)
+        {
+            string? addExpr = upgradedAdd.Count == 0
+                ? null
+                : $"{cardExpr}.IsUpgraded && {cardExpr} is {string.Join(" or ", upgradedAdd)}";
+            string? delExpr = upgradedDel.Count == 0
+                ? null
+                : $"{cardExpr}.IsUpgraded && {cardExpr} is {string.Join(" or ", upgradedDel)}";
+            var terms = new List<string>();
+            if (baseCond is not null)
+                terms.Add(delExpr is null ? baseCond : $"({baseCond}) && !({delExpr})");
+            if (addExpr is not null) terms.Add(addExpr);
+            terms.Add(runtime);
+            return terms.Count == 1 ? terms[0] : "(" + string.Join(") || (", terms) + ")";
+        }
         return cond is null ? runtime : $"({cond.Replace("c.", cardExpr + ".")}) || {runtime}";
+    }
+
+    /// <summary>配置里「升级后获得 / 失去」了这个自定义关键词的卡类名（生成代码里按 `is` 判）。</summary>
+    private static List<string> UpgradedKeywordClasses(CharacterProfile? p, string key, bool added)
+    {
+        var list = new List<string>();
+        if (p is null || string.IsNullOrWhiteSpace(key)) return list;
+        var n = Naming.From(p);
+        foreach (var c in p.AllCards)
+        {
+            if (c is null) continue;
+            var refs = KeywordGen.NormalizeReferences(p, added ? c.UpgradeAddedCustomKeywords : c.UpgradeRemovedCustomKeywords);
+            if (!refs.Any(x => string.Equals(x, key, StringComparison.OrdinalIgnoreCase))) continue;
+            string cls = n.CardClassName(p, c);
+            if (!list.Contains(cls)) list.Add(cls);
+        }
+        return list;
+    }
+
+    /// <summary>「范围 = 自定义关键词」在条件里的判据：基础白名单 + 运行时标记 + 升级后类型。</summary>
+    private static string? KeywordScopeCond(CharacterProfile? p, string? filterId, string cardExpr, bool nullSafe)
+    {
+        string f = (filterId ?? "").Trim();
+        if (f.Length == 0) return null;
+        string? cond = ScopeCondForFilter(f, p, cardExpr);
+        if (!EffectCatalog.IsKeywordFilter(f)) return cond;
+        string key = (EffectCatalog.KeywordFilterKey(f) ?? "").Trim();
+        if (key.Length == 0) return cond;
+        string runtime = $"{GivenKeywordsClass}.Get({cardExpr}).Contains({Lit.Str(key)})";
+        var add = UpgradedKeywordClasses(p, key, added: true);
+        var del = UpgradedKeywordClasses(p, key, added: false);
+        if (add.Count == 0 && del.Count == 0)
+            return cond is null ? runtime : $"({cond}) || {runtime}";
+        string Case(System.Collections.Generic.IEnumerable<string> classes) => nullSafe
+            ? $"{cardExpr} is {{ IsUpgraded: true }} and ({string.Join(" or ", classes)})"
+            : $"{cardExpr}.IsUpgraded && {cardExpr} is {string.Join(" or ", classes)}";
+        string? addExpr = add.Count == 0 ? null : Case(add);
+        string? delExpr = del.Count == 0 ? null : Case(del);
+        var terms = new List<string>();
+        if (cond is not null) terms.Add(delExpr is null ? cond : $"({cond}) && !({delExpr})");
+        if (addExpr is not null) terms.Add(addExpr);
+        terms.Add(runtime);
+        return terms.Count == 1 ? terms[0] : "(" + string.Join(") || (", terms) + ")";
     }
 
     /// 「给予自定义关键词」那份运行时标记的类名（生成的 GivenKeywords.cs 里的静态类）。
@@ -5309,9 +5377,19 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// 「自己 / 单体敌人 / 指定队友」这种只做一次的档不包（生成文本与旧版逐字一致）。
     /// </summary>
     internal static string GuardBlockPerTarget(EffectSpec e, string line)
-        => e.TargetSide is "AllEnemies" or "AllAllies" or "AllUnits" or "RandomEnemies"
-            ? $"try {{ {line} }} catch (Exception __fxEx) {{ Log.Warn(\"格挡：对一个目标施加失败（已继续下一个）：\" + __fxEx.Message); }}"
-            : line;
+    {
+        if (e.TargetSide is not ("AllEnemies" or "AllAllies" or "AllUnits" or "RandomEnemies")) return line;
+        // ⚠ V0.3.196（用户实测：`TheDemonCard33.cs(25,13) CS1524 应输入 catch 或 finally` +
+        //   `(36,6) CS1513 应输入 }`）：传进来的 line 里可能带**行尾注释**（例如
+        //   `await CreatureCmd.LoseBlock(...);   // 负数 = 失去格挡`）。以前直接把它塞进 `try { … } catch { … }`，
+        //   而 `//` 会一直吃到**行尾** —— 于是 `} catch (…) { … }` 整段被注释掉，
+        //   生成出来的 `try {` 永远没有 catch、大括号也不配对。
+        //   现在把行尾注释**摘出来**，接在整段 try/catch **后面**（语义不变，编译得起来）。
+        int cmt = line.IndexOf("//", StringComparison.Ordinal);
+        string code = cmt >= 0 ? line.Substring(0, cmt).TrimEnd() : line;
+        string comment = cmt >= 0 ? "   " + line.Substring(cmt) : "";
+        return $"try {{ {code} }} catch (Exception __fxEx) {{ Log.Warn(\"格挡：对一个目标施加失败（已继续下一个）：\" + __fxEx.Message); }}{comment}";
+    }
 
     private static void EmitPerCreature(CodeWriter w, EffectSpec e, bool useX,
         string selfExpr, string? cardTargetExpr, string enemiesExpr, Func<string, string> body)
@@ -6475,7 +6553,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
         bool starCostChange = targetStar is not null && targetStar.Value != starCostNow && !starCostIsX;
         var kwAdd = c.UpgradeKeywords?.Added ?? (IReadOnlyList<string>)Array.Empty<string>();
         var kwDel = c.UpgradeKeywords?.Removed ?? (IReadOnlyList<string>)Array.Empty<string>();
-        if (upgradeable.Count > 0 || costChange || starCostChange || kwAdd.Count > 0 || kwDel.Count > 0)
+        // V0.3.196（用户报「升级后获得的自定义关键词不生效，打关键词牌的效果不触发」）：
+        // 自定义关键词没有本体 CardKeyword 那样的 AddKeyword/RemoveKeyword —— 它们走 ForgeGivenKeywords
+        // 那套运行时标记（TriggerCardFilterCond 会查它）。以前只写了回读标记（CET:UpgradeKeywordAdd），
+        // 生成代码里一行都没加，于是升级后拿到的关键词在运行时根本不存在。
+        var customKwAdd = KeywordGen.NormalizeReferences(p, c.UpgradeAddedCustomKeywords);
+        var customKwDel = KeywordGen.NormalizeReferences(p, c.UpgradeRemovedCustomKeywords);
+        if (upgradeable.Count > 0 || costChange || starCostChange || kwAdd.Count > 0 || kwDel.Count > 0
+            || customKwAdd.Count > 0 || customKwDel.Count > 0)
         {
             w.Line()
              .Open("protected override void OnUpgrade()");
@@ -6505,6 +6590,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line($"AddKeyword(CardKeyword.{kw});   // 升级后获得「{Profile.KeywordUpgradeSpec.Zh(kw)}」");
             foreach (string kw in kwDel)
                 w.Line($"RemoveKeyword(CardKeyword.{kw});   // 升级后失去「{Profile.KeywordUpgradeSpec.Zh(kw)}」");
+            // V0.3.196：升级后获得 / 失去的**自定义关键词**（ForgeGivenKeywords 运行时标记）
+            foreach (string kw in customKwAdd)
+                w.Line($"this.AddGivenCustomKeyword({Lit.Str(kw)});   // 升级后获得自定义关键词（运行时标记，触发时机按它筛牌）");
+            foreach (string kw in customKwDel)
+                w.Line($"this.RemoveGivenCustomKeyword({Lit.Str(kw)});   // 升级后失去自定义关键词（运行时标记）");
             w.Close();
         }
         // 锻造节点图（「锻造」页那块布）：图和效果是**两套**，各写各的 ——
@@ -16003,7 +16093,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
         || DrawnKeywordEffects(p).Any(e => !EffectCatalog.IsVanillaKeywordName(e.DrawnKeyword))
         // V0.2.207：触发时机的「只对哪类牌生效 = 关键词：XXX」在运行时查 ForgeGivenKeywords 标记
         //（见 TriggerCardFilterCond）—— 这时候也必须生成那个类，否则编译不过。
-        || AllTriggerCardFilters(p).Any(EffectCatalog.IsKeywordFilter);
+        || AllTriggerCardFilters(p).Any(EffectCatalog.IsKeywordFilter)
+        // V0.3.196：升级后获得 / 失去自定义关键词也用 ForgeGivenKeywords（OnUpgrade 里调扩展方法）——
+        // 只有这一项时同样必须生成注册表，否则生成代码 CS1061。
+        || p.AllCards.Any(c => c is not null
+            && ((c.UpgradeAddedCustomKeywords?.Count ?? 0) > 0 || (c.UpgradeRemovedCustomKeywords?.Count ?? 0) > 0))
+        // V0.3.196：「上一张牌是某自定义关键词」这类**条件**也会查 ForgeGivenKeywords，
+        // 只配条件、没配给关键词效果时同样要生成注册表（否则 CS0103）。
+        || p.AllCards.Any(c => c?.Condition is not null && EffectCatalog.IsKeywordFilter(c.Condition.Scope))
+        || AllEffects(p).Any(e => e?.Condition is not null && EffectCatalog.IsKeywordFilter(e.Condition.Scope));
+
 
     /// <summary>
     /// 全份配置里所有「触发时机」上的「只对哪类牌生效」（遗物 / 自定义状态的 Triggers + 它们锻造图上的
