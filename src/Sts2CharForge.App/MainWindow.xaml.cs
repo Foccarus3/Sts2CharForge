@@ -20870,6 +20870,36 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					ccSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 1) { RequireManualConfirmation = true }")
 					&& ccSrc.Contains("CardSelectCmd.FromCombatPile(choiceContext, PileType.Discard.GetPile(base.Owner)"), "强制弹窗");
 			}
+			// ===== V0.3.195（待修清单：延迟体「丢弃这张牌自己」生成 null 二义；界面切换种类漏通知）=====
+			{
+				// ① 延迟体：DiscardCard 数值 0 + 下回合生效 → 整条跳过，不能生成 Discard(choiceContext, null)
+				var ddProf = ProfileFactory.Sample();
+				var ddCard = new CardSpec { Name = "自检延迟丢弃", ClassName = "UiCheckDelayDiscard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				ddCard.Effects.Add(new EffectSpec { Kind = "DiscardCard", Amount = 0m, SelectPile = "Hand", CardPick = "Chosen", NextTurn = true, TargetSide = "Self" });
+				ddProf.Cards.Add(ddCard);
+				string ddDelayed = CSharpCodeGen.DelayedPowersSource(ddProf);
+				Check("V0.3.195：延迟体里「丢弃这张牌自己」整条跳过（不再生成 CardCmd.Discard(choiceContext, null) 的 CS0121）",
+					!ddDelayed.Contains("CardCmd.Discard(choiceContext, null)") && !ddDelayed.Contains("CardCmd.Discard")
+					&& ddDelayed.Contains("延迟生效（下回合）"), "跳过");
+				// 红线：不勾「下回合生效」时，卡牌本体仍然丢自己
+				var ddNow = new CardSpec { Name = "自检立即丢弃", ClassName = "UiCheckNowDiscard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				ddNow.Effects.Add(new EffectSpec { Kind = "DiscardCard", Amount = 0m, SelectPile = "Hand", CardPick = "Chosen", TargetSide = "Self" });
+				ddProf.Cards.Add(ddNow);
+				Check("V0.3.195：（红线）不勾下回合时仍然生成 CardCmd.Discard(choiceContext, this)",
+					CSharpCodeGen.CardSource(ddProf, ddNow, ddProf.Cards.Count - 1).Contains("CardCmd.Discard(choiceContext, this);"), "this");
+
+				// ② 界面：换效果种类时 UsesPlaceTo / SelectPileLabel 必须发通知（并核对两个取值）
+				var kd = new EffectSpec { Kind = "DiscardCard" };
+				var kdEvents = new System.Collections.Generic.List<string>();
+				kd.PropertyChanged += (_, e) => kdEvents.Add(e.PropertyName ?? "");
+				kd.Kind = "PlaceCard";
+				Check("V0.3.195：换成「放置卡牌」时通知 UsesPlaceTo + SelectPileLabel（行出现、标题刷新）",
+					kdEvents.Contains("UsesPlaceTo") && kdEvents.Contains("SelectPileLabel"), string.Join("/", kdEvents.Distinct()));
+				Check("V0.3.195：「放置卡牌」显示「放到哪一摞」、标题「从哪里选牌」；「丢弃卡牌」标题「从哪里丢弃」",
+					new EffectSpec { Kind = "PlaceCard" }.UsesPlaceTo
+					&& new EffectSpec { Kind = "PlaceCard" }.SelectPileLabel == "从哪里选牌"
+					&& new EffectSpec { Kind = "DiscardCard" }.SelectPileLabel == "从哪里丢弃", "取值对");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。

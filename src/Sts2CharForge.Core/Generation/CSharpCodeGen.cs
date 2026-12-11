@@ -8215,8 +8215,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 内部照常派发 AfterCardExhausted（别的盯「被消耗」的效果照常触发）。
         // ⚠ 只有卡牌链传得进 selfExpr —— 遗物 / 药水 / 状态上没有「这张牌」（那几条链不传，见各自的调用点）。
         // V0.2.241：countInto = 「本张牌这一次打出消耗的卡牌数」那个属性名（null = 不记账，老文本逐字不变）。
-        if (AmountZeroIsSelf(e) && selfExpr is not null)
+        if (AmountZeroIsSelf(e))
         {
+            if (string.IsNullOrWhiteSpace(selfExpr) || string.Equals(selfExpr.Trim(), "null", StringComparison.Ordinal))
+            {
+                Warn(w, e, "（数值 0 = 这张牌自己：延迟生效（下回合）/ 遗物 / 药水 / 状态里没有「这张牌」—— 请把数值填 ≥ 1）");
+                return;
+            }
             w.Line(SelfContainedMarker(e));
             w.Line("// 数值 0 = 这张牌自己：把这张牌本身消耗掉");
             EmitCounted(w, $"await CardCmd.Exhaust(choiceContext, {selfExpr});", countInto);
@@ -8307,17 +8312,25 @@ public static class ExtraResourceEnergyCounterDiagPatch
     ///         抽牌堆走 <c>CardSelectCmd.FromCombatPile</c>；随机：Rng.CombatCardSelection 抓。
     /// </summary>
     private static void EmitDiscardCard(CodeWriter w, CharacterProfile? p, EffectSpec e, bool useX = false, string? countExpr = null,
-        string? countInto = null)
+        string? selfExpr = null, string? countInto = null)
     {
         // 数值 0 = 这张牌自己（用户要求）：把手牌里**这张牌本身**丢进弃牌堆。
         // 走本体的 CardCmd.Discard（和丢别的牌同一个 API：内部派发 AfterCardDiscarded，「奇巧」照常触发）。
         // 一条标记行写全（回读靠它还原，见 ProjectRecovery 的 CET:Effect 分支）—— 这一档没有张数变量。
         // V0.2.241：countInto = 「本张牌这一次打出丢弃的卡牌数」那个属性名（null = 不记账）。
+        // V0.3.195（用户报「下回合生效 + 丢弃这张牌自己 → CardCmd.Discard(choiceContext, null) CS0121」）：
+        // 和 EmitExhaustCard 一样，只有**卡牌链**传得进 selfExpr；延迟体 / 遗物 / 药水 / 状态没有「这张牌」，
+        // 传 null → 这里写说明并整条跳过（不能再把 `this` 留给延迟体替换成 `null`，那会二义）。
         if (AmountZeroIsSelf(e))
         {
+            if (string.IsNullOrWhiteSpace(selfExpr) || string.Equals(selfExpr.Trim(), "null", StringComparison.Ordinal))
+            {
+                Warn(w, e, "（数值 0 = 这张牌自己：延迟生效（下回合）/ 遗物 / 药水 / 状态里没有「这张牌」—— 请把数值填 ≥ 1）");
+                return;
+            }
             w.Line(SelfContainedMarker(e));
             w.Line("// 数值 0 = 这张牌自己：把这张牌本身丢进弃牌堆");
-            EmitCounted(w, "await CardCmd.Discard(choiceContext, this);", countInto);
+            EmitCounted(w, $"await CardCmd.Discard(choiceContext, {selfExpr});", countInto);
             return;
         }
         string n = countExpr ?? (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
@@ -10665,18 +10678,23 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 break;
 
             case "ExhaustCard":
-                // selfExpr: "this" —— 只有**卡牌**链有「这张牌」（数值 0 = 这张牌自己）
-                EmitExhaustCard(w, p, e, useX, CountExprAt(e, varMap, useX), selfExpr: "this",
+                // selfExpr: "this" —— 只有**卡牌**链有「这张牌」（数值 0 = 这张牌自己）；
+                // 延迟体里没有「这张牌」，传 null 让发射器写说明并跳过。
+                EmitExhaustCard(w, p, e, useX, CountExprAt(e, varMap, useX),
+                    selfExpr: inDelayedBody ? null : "this",
                     countInto: capture.HasFlag(CardReadings.Exhaust) ? ThisCardExhaustField : null);
                 break;
 
             case "DiscardCard":
                 EmitDiscardCard(w, p, e, useX, CountExprAt(e, varMap, useX),
+                    selfExpr: inDelayedBody ? null : "this",
                     countInto: capture.HasFlag(CardReadings.Discard) ? ThisCardDiscardField : null);
                 break;
 
             case "TransformCard":
-                EmitTransformCard(w, e, useX, p, countExpr: CountExprAt(e, varMap, useX),
+                EmitTransformCard(w, e, useX, p, cardSource: inDelayedBody ? "null" : "this",
+                    countExpr: CountExprAt(e, varMap, useX),
+                    sourceExpr: inDelayedBody ? "null" : "this",
                     countInto: capture.HasFlag(CardReadings.Transform) ? ThisCardTransformField : null);
                 break;
 
@@ -10741,7 +10759,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // 复制卡牌：选/随机拿 N 张，每张复制「复制的份数」份（本体「二刀流」的官方做法）
             case "CopyCard":
-                EmitCopyCard(w, p, e, useX, CountExprAt(e, varMap, useX));
+                EmitCopyCard(w, p, e, useX, CountExprAt(e, varMap, useX),
+                    sourceExpr: inDelayedBody ? "null" : "this");
                 break;
 
             // 重放卡牌：给选中的牌加上「重放 N 次」（本体 CardModel.BaseReplayCount）
@@ -10760,7 +10779,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // 回合结束时自动打出：数值 0 = 这张牌自己；≥ 1 = 先选好 N 张，回合结束时打出去
             case "TurnEndPlay":
-                EmitTurnEndPlay(w, e, p, useX, selfExpr: "this");
+                EmitTurnEndPlay(w, e, p, useX, selfExpr: inDelayedBody ? null : "this",
+                    cardSource: inDelayedBody ? "null" : "this");
                 break;
 
             case "AddCardGlobal":

@@ -485,6 +485,16 @@ public sealed class EffectSpec : SpecBase
             {
                 Raise(nameof(Display));
                 Raise(nameof(UsesSelectPile));
+                // V0.3.195（用户报「换成放置卡牌后没有『放到哪几摞』、标题还停在丢弃」）：
+                // 这两项都只由 Kind 决定，换种类时必须通知；否则行不出现 / 标题不刷新。
+                Raise(nameof(UsesPlaceTo));
+                Raise(nameof(SelectPileLabel));
+                // 「费用降低」那一行也只由 Kind 决定（App.xaml 绑 IsCostDown）—— 漏了同样是「换种类行不出来」
+                Raise(nameof(IsCostDown));
+                // 「数值」固定框的 Normal 变体（卡牌链 vs 普通链）也依赖 Kind
+                Raise(nameof(ShowAmountBoxNormal));
+                // 「生成卡牌」的「指定哪一张」/「提示」两行都依赖 ShowSpawnPickRow 再按 Kind 细分
+                Raise(nameof(ShowSpawnChosen));
                 // 换效果种类会让「这条效果做的是不是宠物」跟着变 —— 界面上的「召唤物（哪一只）」下拉、
                 // 列表里的中文名、牺牲伙伴的「倍率」栏都按它显示，不通知的话界面会停在旧状态。
                 Raise(nameof(PetAction));
