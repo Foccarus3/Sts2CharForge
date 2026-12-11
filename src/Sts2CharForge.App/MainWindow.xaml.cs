@@ -20962,6 +20962,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					!arPatch.Contains("if (__result.CharacterDialogues.ContainsKey(charKey))")
 					&& arPatch.Contains("HarmonyPriority(HarmonyLib.Priority.Last)"), "覆盖 + 最后跑");
 			}
+			// ===== V0.3.198（用户报「费用 = 消耗全部额外资源量」的卡打不出伤害）=====
+			{
+				var scProf = ProfileFactory.Sample();
+				var scCard = new CardSpec { Name = "自检资源花费", ClassName = "UiCheckStarCostDmg", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true, StarCostIsX = true };
+				scCard.Effects.Add(new EffectSpec
+				{
+					Kind = "Damage", Amount = 10m, AmountFormula = "15", TargetSide = "Enemy",
+					Condition = new ConditionSpec { Kind = "ExtraResourceAtLeast", Amount = 1m, WhenUnmet = "Unplayable" },
+				});
+				scProf.Cards.Add(scCard);
+				string scSrc = CSharpCodeGen.CardSource(scProf, scCard, scProf.Cards.Count - 1);
+				int starRefs = System.Text.RegularExpressions.Regex.Matches(scSrc, "PlayerCombatState\\?\\.Stars").Count;
+				Check("V0.3.198：费用 X（消耗全部资源）时，「资源≥1」只做 IsPlayable，不再包住伤害（否则扣完资源就跳过）",
+					starRefs == 2 && scSrc.Contains("await DamageCmd.Attack("), $"引用 {starRefs} 次");
+				Check("V0.3.198：IsPlayable 仍然要求至少 1 点资源（没资源时打不出去）",
+					scSrc.Contains("protected override bool IsPlayable => (((base.Owner?.PlayerCombatState?.Stars) ?? 0) >= 1);"), "有门");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。

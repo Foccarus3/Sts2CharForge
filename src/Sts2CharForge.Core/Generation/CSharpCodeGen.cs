@@ -1404,7 +1404,18 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         string player = ctx == CondCtx.Power ? "base.Owner.Player" : "base.Owner";
         var parts = new List<string>();
-        if (e.Condition is not null && !e.Condition.IsNone) parts.Add(ConditionExpr(e.Condition, ctx, inOnPlay, fatalExprOverride));
+        // V0.3.198（用户报「费用是「消耗全部额外资源量」的卡，明明有资源却打不出伤害」）：
+        // WhenUnmet = 不满足时打不出去 的**卡牌**条件已经写进 IsPlayable（打出前判），效果层再判一次是错的 ——
+        // 费用 X（Y）会在 OnPlay 之前把资源扣光，于是「拥有额外资源量至少 1」在效果里变成 false，
+        // 整条伤害被跳过。这类条件只要能在 IsPlayable 里判（不需要 cardPlay 目标 / 不是 Fatal），
+        // 效果层就不再重复包 if；不能进 IsPlayable 的（指定敌人、Fatal、公式用到目标）仍然包。
+        bool gatedByPlayable = ctx == CondCtx.Card && e.Condition is { UnplayableWhenUnmet: true }
+            && string.Equals(e.Condition.Kind, "ExtraResourceAtLeast", StringComparison.Ordinal)
+            && !(e.Condition.NeedsTarget && string.Equals(e.Condition.Target, "Enemy", StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(e.Condition.Kind, "Fatal", StringComparison.Ordinal)
+            && !ConditionFormulaNeedsPlayTarget(_formulaOwner, e.Condition);
+        if (e.Condition is not null && !e.Condition.IsNone && !gatedByPlayable)
+            parts.Add(ConditionExpr(e.Condition, ctx, inOnPlay, fatalExprOverride));
         // 概率生效：本体自己也是这么掷的（例：Orobas 的 base.Rng.NextFloat() < 0.333f）。
         // 这里用 run 的通用随机数（Rng.Niche），保证同一局里可复现、也不跟抽牌/选目标抢随机序列。
         // 写了「概率公式」的那条（用户要求⑦ 批次 3）：百分比现算 → **自己独立判一次**
