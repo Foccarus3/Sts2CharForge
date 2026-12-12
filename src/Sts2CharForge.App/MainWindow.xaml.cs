@@ -28377,12 +28377,35 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			}
 			takeProf.CustomPowers.Add(takePow);
 			string takeSrc = CustomPowerGen.Source(takeProf, takePow, 0);
-			Check("状态里「从某一摞拿牌」的提示语用的是静态 members（Prompt 是实例属性，写它会 CS0120）",
-				!takeSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.Prompt")
-				&& takeSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt")
-				&& takeSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.DiscardSelectionPrompt")
-				&& takeSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.ExhaustSelectionPrompt"),
+			Check("状态里「从某一摞拿牌」用状态自己的 selectionScreenPrompt（不再借「选择丢弃的牌」这类静态提示）",
+				!takeSrc.Contains("CardSelectorPrefs.DiscardSelectionPrompt")
+				&& !takeSrc.Contains("CardSelectorPrefs.RemoveSelectionPrompt")
+				&& !takeSrc.Contains("CardSelectorPrefs.ExhaustSelectionPrompt")
+				&& takeSrc.Contains("new MegaCrit.Sts2.Core.Localization.LocString(\"powers\", base.Id.Entry + \".selectionScreenPrompt\")"),
 				string.Join(" / ", takeSrc.Split('\n').Where(l => l.Contains("CardSelectorPrefs(")).Select(l => l.Trim()).Take(3)));
+			Check("状态里「从某一摞拿牌」的本地化键确实写进了 powers.json",
+				LocalizationGen.PowersJson(takeProf).Contains("selectionScreenPrompt"), "有键");
+			var disProf = ProfileFactory.Sample();
+			var disPow = new CustomPowerSpec { Name = "探针取弃牌", Type = "Buff" };
+			var disTrig = new PowerTriggerSpec { Kind = "TurnStart" };
+			disTrig.Effects.Add(new EffectSpec { Kind = "TakeFromDiscard", Amount = 1m, CardPick = "Chosen", SelectPile = "Discard" });
+			disPow.Triggers.Add(disTrig);
+			disProf.CustomPowers.Add(disPow);
+			string disSrc = CustomPowerGen.Source(disProf, disPow, 0);
+			Check("V0.3.201：状态「从弃牌堆拿牌」选牌提示是「从弃牌堆选择要拿到手牌的牌」，不是「选择丢弃的牌」",
+				disSrc.Contains("base.Id.Entry + \".selectionScreenPrompt\"")
+				&& LocalizationGen.PowersJson(disProf).Contains("从弃牌堆选择要拿到手牌的牌"), "文案对");
+			var ancientProf = ProfileFactory.Sample();
+			ancientProf.Relics.Clear();
+			var ancientRelic = new RelicSpec { Name = "探针先古遗物", ClassName = "ProbeAncientRelic", Rarity = "Ancient", InRelicPool = true };
+			ancientProf.Relics.Add(ancientRelic);
+			string ancientRelicId = Naming.From(ancientProf).RelicClassName(ancientRelic, 0);
+			var ancientTalk = new AncientTalkSpec { AncientId = "NEOW" };
+			ancientTalk.ExtraRelicIds.Add(ancientRelicId);
+			ancientProf.Ancients.Add(ancientTalk);
+			string ancientSrc = AncientPatchGen.RelicReplacementSource(ancientProf);
+			Check("V0.3.201：先古之民的额外遗物只对本体角色生效（原版角色看不到）",
+				ancientSrc.Contains("__instance.Owner?.Character is not Seven") && ancientSrc.Contains("Append<" + ancientRelicId + ">"), "有角色门");
 		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",
@@ -30518,13 +30541,13 @@ public sealed record TriggerScopeOption(string Id, string Display);
 							string anySrc = TakeSrc("Any", false);
 							string allSrc = TakeSrc("All", false);
 							Check("V0.3.160：「最多 N 张」在状态链上真的生成下限 0（本体「净化」那种，可以少选/不选）",
-								upToSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 0, (int)(1m))")
+								upToSrc.Contains("new CardSelectorPrefs(new MegaCrit.Sts2.Core.Localization.LocString(\"powers\", base.Id.Entry + \".selectionScreenPrompt\"), 0, (int)(1m))")
 								&& !upToSrc.Contains("Math.Min"),
 								upToSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("__fgTake ="))?.Trim() ?? "(没生成)");
 							Check("V0.3.160：「最多 N 张」+「数值 = 本状态的层数」→ 上限是 base.Amount、下限 0",
-								upToStackSrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 0, (int)(base.Amount))"), "对");
+								upToStackSrc.Contains("new CardSelectorPrefs(new MegaCrit.Sts2.Core.Localization.LocString(\"powers\", base.Id.Entry + \".selectionScreenPrompt\"), 0, (int)(base.Amount))"), "对");
 							Check("V0.3.160：「任意张」上限用本体那个大数（0, 999999999）",
-								anySrc.Contains("new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 0, 999999999)"), "对");
+								anySrc.Contains("new CardSelectorPrefs(new MegaCrit.Sts2.Core.Localization.LocString(\"powers\", base.Id.Entry + \".selectionScreenPrompt\"), 0, 999999999)"), "对");
 							Check("V0.3.160：「全部」不弹选牌界面，直接全拿",
 								allSrc.Contains("var __fgTake = PileType.Draw.GetPile(base.Owner.Player).Cards")
 								&& allSrc.Contains("if (__fgTake.Count > 0) await CardPileCmd.Add(__fgTake, PileType.Hand);")

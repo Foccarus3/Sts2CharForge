@@ -2632,12 +2632,11 @@ public static class CustomPowerGen
                 // 写 CardSelectorPrefs.Prompt 会得到 CS0120「对象引用对于非静态的字段、方法或属性…是必需的」
                 // —— 别人的构建日志里就是这么炸的（SerenPower2.cs: error CS0120）。
                 // 拿的是「从哪一摞拿」这一档，所以用那一档语义最接近的静态提示。
-                string prompt = e.Kind switch
-                {
-                    "TakeFromDiscard" => "CardSelectorPrefs.DiscardSelectionPrompt",
-                    "TakeFromExhaust" => "CardSelectorPrefs.ExhaustSelectionPrompt",
-                    _ => "CardSelectorPrefs.RemoveSelectionPrompt",
-                };
+                // V0.3.201（用户报「从弃牌堆拿牌回手」实际弹「选择丢弃的牌」）：
+                // 状态链以前借用 CardSelectorPrefs 的**静态**提示，语义全错（弃牌堆拿牌却显示「选择丢弃的牌」）。
+                // 状态自身没有 base.SelectionScreenPrompt，但 PowersJson 已经写了 <状态>.selectionScreenPrompt；
+                // 这里用运行时 Id.Entry 拼出同一条本地化键，文案就和卡牌 / 遗物一致。
+                string prompt = "new MegaCrit.Sts2.Core.Localization.LocString(\"powers\", base.Id.Entry + \".selectionScreenPrompt\")";
                 // V0.2.220：「为拿到的牌加关键词」的回读标记（要写在这条效果的识别行 `var __fgTake = …` 前面）
                 string kwMark = CSharpCodeGen.DrawnKeywordMarker(e);
                 if (kwMark.Length > 0) w.Line(kwMark);

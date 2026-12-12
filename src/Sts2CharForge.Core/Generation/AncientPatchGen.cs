@@ -229,6 +229,9 @@ public static class AncientDialoguePatch
         {
             try
             {
+                // V0.3.201（用户报「原版角色也能刷到天子的先古遗物」）：先古之民的选项是**全局**事件，
+                // 这个补丁必须只对**本模组角色**生效；原版角色走原版选项，不能看到这里追加 / 替换的遗物。
+                if (__instance.Owner?.Character is not {{n.CharClass}}) return;
                 if (__result is null || __result.Count == 0) return;
                 var options = __result.ToList();
 {{string.Join("\n", calls)}}
