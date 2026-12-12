@@ -28446,6 +28446,27 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("V0.3.202：锻造【效果】支持播放原版特效",
 				ForgeGraphGen.SupportedEffectKinds.Contains("PlayVanillaVfx"), "支持");
 		}
+		// ===== V0.3.203：节点图【条件】里的「上一张牌的关键词」也要生成 ForgeGivenKeywords =====
+		{
+			var gkProf = ProfileFactory.Sample();
+			var gkCard = new CardSpec { Name = "自检图条件关键词", ClassName = "UiCheckGraphKeyword", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+			var gkGraph = new ForgeGraphSpec();
+			gkGraph.Nodes.Add(new ForgeNodeSpec
+			{
+				Kind = "Condition",
+				Fields = new System.Collections.Generic.Dictionary<string, string>
+				{
+					["Cond"] = "LastCardScope",
+					["Scope"] = "Keyword:CARMENSCAR",
+				},
+			});
+			gkCard.ForgeGraph = gkGraph;
+			gkProf.Cards.Add(gkCard);
+			Check("V0.3.203：节点图【条件】引用关键词 → 判定要生成 ForgeGivenKeywords",
+				CSharpCodeGen.UsesGivenCustomKeyword(gkProf), "判定命中");
+			Check("V0.3.203：生成的 GivenKeywords.cs 里确实有 ForgeGivenKeywords 注册表",
+				CSharpCodeGen.GivenKeywordPatchSource(gkProf).Contains("public static class ForgeGivenKeywords"), "有注册表");
+		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",
 			text39.Contains("AfterPowerAmountChanged") && text39.Contains("(power is StrengthPower)"), "按状态过滤");

@@ -16344,7 +16344,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // V0.3.196：「上一张牌是某自定义关键词」这类**条件**也会查 ForgeGivenKeywords，
         // 只配条件、没配给关键词效果时同样要生成注册表（否则 CS0103）。
         || p.AllCards.Any(c => c?.Condition is not null && EffectCatalog.IsKeywordFilter(c.Condition.Scope))
-        || AllEffects(p).Any(e => e?.Condition is not null && EffectCatalog.IsKeywordFilter(e.Condition.Scope));
+        || AllEffects(p).Any(e => e?.Condition is not null && EffectCatalog.IsKeywordFilter(e.Condition.Scope))
+        // V0.3.203（用户报 Carmenmod 编译失败：CS0103 ForgeGivenKeywords）：节点图上的
+        // 【条件】模块（如「上一张牌的关键词 = CARMENSCAR」）也会生成 ForgeGivenKeywords.Get(...)，
+        // 但它既不是 EffectSpec.Condition、也不是卡牌的 c.Condition —— 以前漏扫，注册表没生成。
+        || ForgeEffectBridge.GraphsOf(p)
+            .SelectMany(g => g.Nodes ?? new List<ForgeNodeSpec>())
+            .Any(n => n is not null && new[] { "Scope", "CardFilter", "SpawnFilter", "Filter" }
+                .Any(k => EffectCatalog.IsKeywordFilter(n.Get(k))));
 
 
     /// <summary>
