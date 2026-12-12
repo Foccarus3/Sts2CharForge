@@ -247,6 +247,9 @@ public static class ModGenerator
         // 百科只认池子里的「已解锁」集合，没进池的自有卡 / 遗物会永远锁着 —— 补两个小补丁把它们在百科里解锁。
         if (CompendiumGen.Needs(profile))
             ProjectFilesGen.WriteText(Path.Combine(cs, CompendiumGen.File + ".cs"), CompendiumGen.Source(profile));
+        // V0.3.199（用户报「无色牌没勾加入卡池，商店还是能拿到」）：无色卡池的 GetUnlockedCards 里摘掉它们。
+        if (ColorlessPoolFilterGen.Needs(profile))
+            ProjectFilesGen.WriteText(Path.Combine(cs, ColorlessPoolFilterGen.File + ".cs"), ColorlessPoolFilterGen.Source(profile));
         // 逐帧动画的游戏侧两个文件：只有勾了总开关而且待机有素材时才写
         if (animPlan is not null)
         {

@@ -20979,6 +20979,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.198：IsPlayable 仍然要求至少 1 点资源（没资源时打不出去）",
 					scSrc.Contains("protected override bool IsPlayable => (((base.Owner?.PlayerCombatState?.Stars) ?? 0) >= 1);"), "有门");
 			}
+			// ===== V0.3.199（用户报「无色牌没勾加入卡池，商店等地方还是能获得」）=====
+			{
+				var clp = ProfileFactory.Sample();
+				var clNo = new CardSpec { Name = "自检无色不进池", ClassName = "UiCheckColorlessNoPool", CardType = "Skill", Rarity = "Rare", Cost = 1, IsColorless = true, InCardPool = false };
+				clp.Cards.Add(clNo);
+				Check("V0.3.199：无色 + 不加入卡池 → 会生成无色卡池过滤器（商店/奖励取牌时摘掉）",
+					ColorlessPoolFilterGen.Needs(clp) && ColorlessPoolFilterGen.Source(clp).Contains("GetUnlockedCards")
+					&& ColorlessPoolFilterGen.Source(clp).Contains("UiCheckColorlessNoPool"), "有过滤器");
+				var clYes = new CardSpec { Name = "自检无色进池", ClassName = "UiCheckColorlessInPool", CardType = "Skill", Rarity = "Rare", Cost = 1, IsColorless = true, InCardPool = true };
+				var clp2 = ProfileFactory.Sample();
+				clp2.Cards.Add(clYes);
+				Check("V0.3.199：（红线）无色但勾了加入卡池 → 不生成过滤器，商店仍可获得",
+					!ColorlessPoolFilterGen.Needs(clp2), "不生成");
+			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
 			// getter 补丁在某些情况下会被 JIT 内联掉，所以在**列表建好之后**再按同样的判据删一次。
