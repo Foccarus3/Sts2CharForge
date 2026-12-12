@@ -28467,6 +28467,27 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("V0.3.203：生成的 GivenKeywords.cs 里确实有 ForgeGivenKeywords 注册表",
 				CSharpCodeGen.GivenKeywordPatchSource(gkProf).Contains("public static class ForgeGivenKeywords"), "有注册表");
 		}
+		// ===== V0.3.204：自定义音频循环 + 战斗/对局结束时停止 =====
+		{
+			Check("V0.3.204：自定义音频默认不循环", !new EffectSpec { Kind = "PlaySoundFile" }.SfxLoop, "默认关");
+			var sfxProf = ProfileFactory.Sample();
+			sfxProf.Cards.Clear();
+			var sfxCard = new CardSpec { Name = "自检循环", ClassName = "UiCheckSfxLoop", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			sfxCard.Effects.Add(new EffectSpec { Kind = "PlaySoundFile", Sfx = "x.ogg", SfxLoop = true, Amount = 50m });
+			sfxProf.Cards.Add(sfxCard);
+			string sfxSrc = CSharpCodeGen.CardSource(sfxProf, sfxCard, 0);
+			Check("V0.3.204：勾了循环 → ForgeSfx.Play(..., loop: true)",
+				sfxSrc.Contains("loop: true") && sfxSrc.Contains("CET:SfxLoop=1"), "循环参数在");
+			string sfxHelper = CSharpCodeGen.SfxRegistrySource(sfxProf);
+			Check("V0.3.204：音频小助手含 StopAll + 战斗结束 / 对局结束补丁",
+				sfxHelper.Contains("public static void StopAll()")
+				&& sfxHelper.Contains("CombatManager.Reset")
+				&& sfxHelper.Contains("RunManager.OnEnded")
+				&& sfxHelper.Contains("RunManager.Abandon"), "补丁在");
+			Check("V0.3.204：循环按 Godot 音频格式设置（Ogg / MP3 / Wav）",
+				sfxHelper.Contains("AudioStreamOggVorbis") && sfxHelper.Contains("AudioStreamMP3")
+				&& sfxHelper.Contains("AudioStreamWav"), "三种格式都覆盖");
+		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",
 			text39.Contains("AfterPowerAmountChanged") && text39.Contains("(power is StrengthPower)"), "按状态过滤");
@@ -38535,14 +38556,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				auCard.Effects.Add(new EffectSpec { Kind = "PlaySoundFile", Sfx = auKey, Amount = 80m });
 				auProfile.Cards.Add(auCard);
 				string auSrc = CSharpCodeGen.CardSource(auProfile, auCard, 0);
-				Check("V0.2.155：卡牌上生成的是 Godot 播放器那一段（GD.Load + 挂场景根 + 放完回收 + VolumeDb 按音量）",
-					auSrc.Contains("new AudioStreamPlayer()")
-					&& auSrc.Contains($"GD.Load<AudioStream>(\"res://audio/{auKey}\")")
-					&& auSrc.Contains("((SceneTree)Engine.GetMainLoop()).Root.AddChild(")
-					&& auSrc.Contains(".Finished += ")
-					&& auSrc.Contains(".VolumeDb = Mathf.LinearToDb(0.8f)")
-					&& auSrc.Contains(".Play();"),
-					(auSrc.Split('\n').FirstOrDefault((string l) => l.Contains("AudioStreamPlayer()", StringComparison.Ordinal)) ?? "(没生成)").Trim());
+				Check("V0.2.155：卡牌上生成的是自定义音频播放器调用（音量按百分比；循环/停止由 ForgeSfx 统一管）",
+					auSrc.Contains($".Play(\"res://audio/{auKey}\", Mathf.LinearToDb(0.8f)")
+					&& auSrc.Contains("loop: false")
+					&& CSharpCodeGen.SfxRegistrySource(auProfile).Contains("new AudioStreamPlayer()"),
+					(auSrc.Split('\n').FirstOrDefault((string l) => l.Contains(".Play(\"res://audio/", StringComparison.Ordinal)) ?? "(没生成)").Trim());
 				Check("V0.2.155：没选音频时只写一句注释、不生成半截代码",
 					AudioCardSource(auProfile, "UiCheckAudioEmpty", "").Contains("没选音频"), "写了注释");
 				Check("V0.2.155：卡面描述写「播放音频：<你给它起的名字>（音量 80%）」",
@@ -38553,19 +38571,19 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				auRelic.Effects.Add(new EffectSpec { Kind = "PlaySoundFile", Sfx = auKey });
 				auProfile.Relics.Add(auRelic);
 				Check("V0.2.155：遗物上也能放上传的音频",
-					CSharpCodeGen.RelicSource(auProfile, auRelic, 0).Contains("new AudioStreamPlayer()"), "生成了");
+					CSharpCodeGen.RelicSource(auProfile, auRelic, 0).Contains($".Play(\"res://audio/{auKey}\""), "生成了");
 				var auPotion = new PotionSpec { Name = "自检音频药水", ClassName = "UiCheckAudioPotion", Rarity = "Common", Usage = "CombatOnly", TargetType = "AllEnemies" };
 				auPotion.Effects.Add(new EffectSpec { Kind = "PlaySoundFile", Sfx = auKey });
 				auProfile.Potions.Add(auPotion);
 				Check("V0.2.155：药水上也能放",
-					CSharpCodeGen.PotionSource(auProfile, auPotion, 0).Contains("new AudioStreamPlayer()"), "生成了");
+					CSharpCodeGen.PotionSource(auProfile, auPotion, 0).Contains($".Play(\"res://audio/{auKey}\""), "生成了");
 				var auPower = new CustomPowerSpec { Name = "自检音频状态", ClassName = "UiCheckAudioPower", Enabled = true };
 				var auTrigger = new PowerTriggerSpec { Kind = "TurnStart" };
 				auTrigger.Effects.Add(new EffectSpec { Kind = "PlaySoundFile", Sfx = auKey });
 				auPower.Triggers.Add(auTrigger);
 				auProfile.CustomPowers.Add(auPower);
 				Check("V0.2.155：自定义状态的触发时机里也能放",
-					CustomPowerGen.Source(auProfile, auPower, 0).Contains("new AudioStreamPlayer()"), "生成了");
+					CustomPowerGen.Source(auProfile, auPower, 0).Contains($".Play(\"res://audio/{auKey}\""), "生成了");
 				Check("V0.2.155：状态描述里写的是音频文件名",
 					PowerTriggers.AutoDescription(auPower).Contains("播放音频："), PowerTriggers.AutoDescription(auPower));
 
@@ -38683,10 +38701,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.2.231：没勾时 UsesSfxReplace = false（不会白生成文件）",
 						!CSharpCodeGen.UsesSfxReplace(sfxOff), "没有");
 					string sfxOffSrc = CSharpCodeGen.CardSource(sfxOff, sfxOffCard, 0);
-					Check("V0.2.231：（红线）没勾时播放代码和以前**逐字一致**（还是内联的 __sfx 那几句，没有 ForgeSfx）",
-						sfxOffSrc.Contains("var __sfx = new AudioStreamPlayer();")
-						&& !sfxOffSrc.Contains("ForgeSfx")
-						&& !sfxOffSrc.Contains("CET:SfxReplace=1"), "逐字不变");
+					Check("V0.2.231：没勾「顶替」时也走 ForgeSfx（为了战斗 / 对局结束时能统一停止）",
+						sfxOffSrc.Contains(".Play(\"res://audio/")
+						&& sfxOffSrc.Contains("replaceable: false")
+						&& !sfxOffSrc.Contains("CET:SfxReplace=1"), "走小助手");
 
 					// ② 勾上 → 生成小助手 + 走它；同一条卡上再放一条「不勾」的，两种 replaceable 都要对
 					CharacterProfile sfxOn = ProfileFactory.Sample();
@@ -38705,15 +38723,15 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						CSharpCodeGen.UsesSfxReplace(sfxOn), "有");
 					string sfxOnSrc = CSharpCodeGen.CardSource(sfxOn, sfxOnCard, 0);
 					Check("V0.2.231：勾了的那条生成 ForgeSfx.Play(…, replaceable: true)（音量照旧按百分比）",
-						sfxOnSrc.Contains($".Play(\"res://audio/{sfxKey}\", Mathf.LinearToDb(0.8f), replaceable: true);"),
+						sfxOnSrc.Contains($".Play(\"res://audio/{sfxKey}\", Mathf.LinearToDb(0.8f), replaceable: true, loop: false);"),
 						(sfxOnSrc.Split('\n').FirstOrDefault((string l) => l.Contains("ForgeSfx.Play(", StringComparison.Ordinal)) ?? "(没生成)").Trim());
 					Check("V0.2.231：同一份存档里**不勾**的那条 → replaceable: false（可以和别的叠着响）",
-						sfxOnSrc.Contains("replaceable: false);"), "有 false");
+						sfxOnSrc.Contains("replaceable: false, loop: false);"), "有 false");
 					Check("V0.2.231：标记行带上 CET:SfxReplace=1（回读靠它）",
 						sfxOnSrc.Contains("CET:SfxReplace=1"), "标记在");
 					Check("V0.2.231：小助手源码讲清了它是干什么的（Replaceable 列表 + 新的开始前先停旧的）",
 						CSharpCodeGen.SfxRegistrySource(sfxOn).Contains("Replaceable")
-						&& CSharpCodeGen.SfxRegistrySource(sfxOn).Contains("bool replaceable")
+						&& CSharpCodeGen.SfxRegistrySource(sfxOn).Contains("bool replaceable, bool loop")
 						// V0.2.265：列表元素从 AudioStreamPlayer 换成 Playing（要记 key 才能判同组）
 						&& CSharpCodeGen.SfxRegistrySource(sfxOn).Contains("old.Player.Stop();"), "写得对");
 
@@ -38728,10 +38746,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						sfxOffGen.Success ? sfxOnGen.ProjectRoot : string.Join(" ｜ ", sfxOffGen.Issues.Where((ValidationIssue x) => x.IsError).Select((ValidationIssue x) => x.Message)));
 					if (sfxOffGen.Success && sfxOnGen.Success)
 					{
-						Check("V0.2.231：没勾 → 工程里没有 cs/ForgeSfx.cs；勾了 → 有",
-							!File.Exists(Path.Combine(sfxOffGen.ProjectRoot!, "cs", "ForgeSfx.cs"))
+						Check("V0.2.231：只要有自定义音频，工程里就有 cs/ForgeSfx.cs（停止 / 循环都要用）",
+							File.Exists(Path.Combine(sfxOffGen.ProjectRoot!, "cs", "ForgeSfx.cs"))
 							&& File.Exists(Path.Combine(sfxOnGen.ProjectRoot!, "cs", "ForgeSfx.cs")),
-							File.Exists(Path.Combine(sfxOnGen.ProjectRoot!, "cs", "ForgeSfx.cs")) ? "只在勾了的那份里有" : "(勾了也没生成)");
+							File.Exists(Path.Combine(sfxOffGen.ProjectRoot!, "cs", "ForgeSfx.cs")) ? "两份都有" : "(没生成)");
 						var sfxRec = ProjectRecovery.FromProject(sfxOnGen.ProjectRoot!);
 						var sfxRecCard = sfxRec.Profile.Cards.FirstOrDefault((CardSpec c) => c.ClassName == "UiCheckSfxNew");
 						Check("V0.2.231：回读：「顶替」那一档认得回来（勾的那条 true / 没勾的 false）",

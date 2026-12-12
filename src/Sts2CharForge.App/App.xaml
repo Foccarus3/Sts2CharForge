@@ -1004,6 +1004,13 @@
                                    Text="只是视觉效果，不造成伤害 / 不加状态。想「先播动画、再造成伤害」就把它放在伤害效果前面；「屏幕中央」会整屏播放。"/>
                     </StackPanel>
 
+                    <!-- V0.3.204：自定义音频循环播放（默认不勾；战斗 / 对局结束时统一停） -->
+                    <CheckBox Margin="6,2,0,0" Style="{StaticResource Check}"
+                              Visibility="{Binding IsPlaySoundFile, Converter={StaticResource BoolToVis}}"
+                              Content="循环播放（战斗 / 对局结束时自动停止）"
+                              IsChecked="{Binding SfxLoop, Mode=TwoWay}"
+                              ToolTip="不勾（默认）：音频放完就结束。&#10;勾上：这段音频会一直循环，直到战斗结束 / 对局结束（由生成的 ForgeSfx.StopAll() 统一停掉）。适合背景音乐 / 持续音效。"/>
+
                     <!-- V0.2.231（用户要求「音频效果底下增加音频是否被下一个自定义音频顶替」）：
                          不勾（默认）= 每次播放各开一个播放器，几段音频叠着响；
                          勾上 = 这段还在放的时候，只要又播放另一个「我上传的音频」，这段就立刻停掉。 -->

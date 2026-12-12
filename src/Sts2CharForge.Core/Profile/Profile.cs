@@ -2342,6 +2342,18 @@ public sealed class EffectSpec : SpecBase
     [JsonIgnore]
     public bool IsPlaySoundFile => Kind == "PlaySoundFile";
 
+    private bool _sfxLoop;
+
+    /// <summary>
+    /// V0.3.204：自定义音频是否循环播放（默认不勾）。循环的播放器不会自己结束，
+    /// 由 ForgeSfx.StopAll() 在战斗结束 / 对局结束时统一停掉。
+    /// </summary>
+    public bool SfxLoop
+    {
+        get => _sfxLoop;
+        set { if (Set(ref _sfxLoop, value)) Raise(nameof(Display)); }
+    }
+
     private bool _sfxReplace;
 
     /// <summary>

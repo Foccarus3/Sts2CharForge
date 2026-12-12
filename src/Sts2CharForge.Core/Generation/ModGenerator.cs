@@ -406,10 +406,10 @@ public static class ModGenerator
         // 「获得的能量（本回合 / 本场战斗）」——本体没有这个读数（只有当前能量），用到才生成那个小运行时 + 补丁
         // V0.2.231「我上传的音频会被下一个自定义音频顶替」：只有勾了才有这个小助手
         //（没勾时播放代码还是原来那几句内联的 AudioStreamPlayer，一个字都不变）
-        if (CSharpCodeGen.UsesSfxReplace(profile))
+        if (CSharpCodeGen.UsesSfxRegistry(profile))
         {
             ProjectFilesGen.WriteText(Path.Combine(cs, "ForgeSfx.cs"), CSharpCodeGen.SfxRegistrySource(profile));
-            Log("  已生成自定义音频播放器（「被下一个自定义音频顶替」用）");
+            Log("  已生成自定义音频播放器（循环 / 顶替 / 战斗或对局结束时停止）");
         }
 
         if (CSharpCodeGen.UsesEnergyGainTracker(profile))
