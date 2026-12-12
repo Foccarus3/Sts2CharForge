@@ -4234,6 +4234,9 @@ public static class ForgeGraphGen
                 ? "this.SetToFreeThisTurn();   // 本回合这张牌自己费用变 0（本体 CardModel.SetToFreeThisTurn：能量费 + 额外资源量费一起）"
                 : null,
             "PlaySfx" => ViaCodeWriter(w => CSharpCodeGen.EmitPlaySfx(w, EffectFromNode(node))),
+            // V0.3.202：原版 VFX 场景（华丽收场出场动画等）
+            "PlayVanillaVfx" => ViaCodeWriter(w => CSharpCodeGen.EmitVanillaVfx(w, EffectFromNode(node),
+                "__fgSelf", "__fgTarget", "__fgSelf.CombatState.HittableEnemies")),
             // V0.3.16：变量写操作（数值入口 / 本模块的数字都能用，amount 已是公式或字面量）
             "VarWrite" => ViaCodeWriter(w => CSharpCodeGen.EmitVarWriteForge(w, p, EffectFromNode(node), amount,
                 "__fgSelf", "__fgTarget", "__fgSelf.CombatState.HittableEnemies")),
@@ -4952,7 +4955,7 @@ public static class ForgeGraphGen
         "GenerateCard", "GainPotion", "ExhaustCard", "DiscardCard", "TransformCard", "UpgradeCard",
         // V0.2.168：卡牌页 / 状态页早就支持、节点图以前没接的这几档（用户截图报的「删除卡牌（全局：从牌组删牌）」）
         "AddCardGlobal", "TransformCardGlobal", "RemoveCardGlobal", "UpgradeCardGlobal",
-        "Outbreak", "PlaySfx", "PlaySoundFile", "BoostCard",
+        "Outbreak", "PlaySfx", "PlaySoundFile", "PlayVanillaVfx", "BoostCard",
         // V0.3.16：变量写操作（+ / - / = / 清零）—— 四张布都能用，数值入口 / 本模块数字都行
         "VarWrite",
         "CopyCard", "Scry", "TakeFromDraw", "TakeFromDiscard", "TakeFromExhaust",

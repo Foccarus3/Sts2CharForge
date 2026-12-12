@@ -10011,6 +10011,86 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// <para>⚠ 三条链（卡牌 / 遗物 / 药水）和自定义状态的触发时机**共用这一份**：
     /// <c>SfxCmd</c> 是静态的、不需要 choiceContext / 目标，所以哪里有「效果」哪里就能放。</para>
     /// </summary>
+    /// <summary>
+    /// V0.3.202：「播放原版特效」—— 直接实例化本体的 VFX 场景（如华丽收场的出场动画）。
+    /// 只做视觉，不造成伤害 / 不加状态；播放位置和等待秒数由效果自己的两栏决定。
+    /// </summary>
+    internal static void EmitVanillaVfx(CodeWriter w, EffectSpec e, string selfExpr, string? targetExpr, string enemiesExpr)
+    {
+        string path = (e.VfxPath ?? "").Trim();
+        if (path.Length == 0)
+        {
+            w.Line("// ⚠「播放原版特效」没有选特效路径：这一条什么都不做（校验器也会提示）。");
+            return;
+        }
+        if (!EffectCatalog.LooksLikeVfxPath(path))
+        {
+            w.Line($"// ⚠ 特效路径「{path}」不是 vfx/ 开头：这一条不生成（校验器也会报错）。");
+            return;
+        }
+        string anchor = string.IsNullOrWhiteSpace(e.VfxAnchor) ? "Self" : e.VfxAnchor.Trim();
+        w.Line($"// CET:Vfx={path} CET:VfxAnchor={anchor} CET:VfxWait={e.VfxWait.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}");
+        string lit = Lit.Str(path);
+        void WaitAfter() 
+        {
+            if (e.VfxWait > 0m)
+                w.Line($"await MegaCrit.Sts2.Core.Commands.Cmd.Wait({e.VfxWait.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}f);   // 等原版特效播完");
+        }
+        switch (anchor)
+        {
+            case "Target":
+                if (string.IsNullOrWhiteSpace(targetExpr))
+                {
+                    w.Line("// ⚠ 这条链没有「指定目标」，特效退回自己。");
+                    w.Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter({selfExpr}, {lit});");
+                }
+                else if (targetExpr.StartsWith("cardPlay.", StringComparison.Ordinal))
+                {
+                    w.Open($"if (cardPlay is not null && {targetExpr} is not null)")
+                     .Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter({targetExpr}, {lit});")
+                     .Close();
+                }
+                else
+                {
+                    w.Open($"if ({targetExpr} is not null)")
+                     .Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter({targetExpr}, {lit});")
+                     .Close();
+                }
+                WaitAfter();
+                break;
+            case "AllEnemies":
+                w.Open($"foreach (Creature __vfxUnit in {enemiesExpr})")
+                 .Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter(__vfxUnit, {lit});")
+                 .Close();
+                WaitAfter();
+                break;
+            case "AllAllies":
+                w.Open($"if ({selfExpr}.CombatState is not null)")
+                 .Open($"foreach (Creature __vfxUnit in {selfExpr}.CombatState.Allies.Where(c => c.IsAlive).ToList())")
+                 .Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter(__vfxUnit, {lit});")
+                 .Close()
+                 .Close();
+                WaitAfter();
+                break;
+            case "AllUnits":
+                w.Open($"if ({selfExpr}.CombatState is not null)")
+                 .Open($"foreach (Creature __vfxUnit in {selfExpr}.CombatState.Creatures.Where(c => c.IsAlive).ToList())")
+                 .Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter(__vfxUnit, {lit});")
+                 .Close()
+                 .Close();
+                WaitAfter();
+                break;
+            case "Screen":
+                w.Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayFullScreenInCombat({lit}, {selfExpr});");
+                WaitAfter();
+                break;
+            default:
+                w.Line($"MegaCrit.Sts2.Core.Commands.VfxCmd.PlayOnCreatureCenter({selfExpr}, {lit});");
+                WaitAfter();
+                break;
+        }
+    }
+
     internal static void EmitPlaySfx(CodeWriter w, EffectSpec e)
     {
         string path = (e.Sfx ?? "").Trim();
@@ -10897,6 +10977,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 播放音效（V0.2.154）：一句 SfxCmd.Play 就完事（三条链共用同一个发射器）
             case "PlaySfx":
                 EmitPlaySfx(w, e);
+                break;
+
+            // V0.3.202：播放原版 VFX 场景（如华丽收场的出场动画）
+            case "PlayVanillaVfx":
+                EmitVanillaVfx(w, e, "base.Owner.Creature", "cardPlay.Target", "base.CombatState.HittableEnemies");
                 break;
 
             // V0.3.16：变量写操作（卡牌链 —— 值走 amt，公式已在 EmitCardEffectOnce 里算好）
@@ -15286,6 +15371,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 EmitPlaySfx(w, e);
                 break;
 
+            // V0.3.202：原版 VFX（遗物没有「玩家选中的目标」→ 指定目标退回第一个敌人）
+            case "PlayVanillaVfx":
+                EmitVanillaVfx(w, e, "base.Owner.Creature", "base.Owner.Creature.CombatState.HittableEnemies.FirstOrDefault()", "base.Owner.Creature.CombatState.HittableEnemies");
+                break;
+
             // V0.3.16：变量写操作（遗物链 —— amt 已是内联公式 / 固定值）
             case "VarWrite":
                 EmitVarWritePlain(w, p, e, amt, "base.Owner.Creature", "base.Owner.Creature.CombatState.HittableEnemies");
@@ -17031,6 +17121,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 播放音效（V0.2.154）：药水上也能放（SfxCmd 静态，不需要 choiceContext / 目标）
             case "PlaySfx":
                 EmitPlaySfx(w, e);
+                break;
+
+            // V0.3.202：原版 VFX（药水链）
+            case "PlayVanillaVfx":
+                EmitVanillaVfx(w, e, "base.Owner.Creature", "base.Owner.Creature.CombatState.HittableEnemies.FirstOrDefault()", "base.Owner.Creature.CombatState.HittableEnemies");
                 break;
 
             // V0.3.16：变量写操作（药水链 —— 同遗物链，amt 是内联公式 / 固定值）

@@ -199,6 +199,11 @@ public static class ForgeEffectBridge
             WriteVar = node.Get("WriteVar").Trim(),
             WriteOp = EffectSpec.NormalizeVarOp(node.Get("WriteOp")),
             VarTarget = node.Get("VarTarget", "Self").Trim(),
+            // V0.3.202：原版 VFX
+            VfxPath = node.Get("VfxPath").Trim(),
+            VfxAnchor = node.Get("VfxAnchor", "Self").Trim(),
+            VfxWait = decimal.TryParse(node.Get("VfxWait", "0.8").Trim(), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out decimal vfxWait) ? vfxWait : 0.8m,
         };
 
         // ---- 数值（老图的默认值是 6，见 ForgeGraphGen.EmitEffect 里的 Resolve(..., "Amount", 6)）----
@@ -260,6 +265,9 @@ public static class ForgeEffectBridge
         if (e is null) return;
         node.SetField("Effect", e.Kind);
         node.SetField("VarTarget", e.VarTarget);
+        node.SetField("VfxPath", e.VfxPath);
+        node.SetField("VfxAnchor", e.VfxAnchor);
+        node.SetField("VfxWait", e.VfxWait.ToString("0.###", CultureInfo.InvariantCulture));
         node.SetField("PowerId", (e.PowerId ?? "").Trim());
         node.SetField("Amount", AmountTextOf(e));
         node.SetField("Times", CountText(e.TimesFormula, e.Times));

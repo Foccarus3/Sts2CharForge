@@ -695,6 +695,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// <summary>「播放音效」那一栏的候选（V0.2.154：本体源码里真实用过的 FMOD 事件 + 中文名）。</summary>
 	public IReadOnlyList<SfxChoiceOption> SfxChoices => EffectCatalog.SfxChoices;
 
+	/// <summary>V0.3.202：「播放原版特效」那一栏的候选（原版 VFX 场景 + 中文名）。</summary>
+	public IReadOnlyList<VfxChoiceOption> VfxChoices => EffectCatalog.VfxChoices;
+
+	/// <summary>V0.3.202：「播放原版特效」的播放位置候选。</summary>
+	public IReadOnlyList<VfxAnchorOption> VfxAnchors => EffectCatalog.VfxAnchorChoices;
+
 	/// <summary>
 	/// 「播放音频文件（我上传的）」那一栏的候选（V0.2.155）：你在「美术资源」页上传的音频。
 	/// Id = <see cref="AudioAssetSpec.Key"/>（生成出来的文件名），Display = 你给它起的名字。
@@ -28084,8 +28090,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			&& PowerTriggers.Supports("ReplayCard")
 			&& !PowerTriggers.Supports("CopyCard") && PowerTriggers.Supports("EndTurn"),
 			$"{PowerTriggers.SupportedEffectKinds.Count} 种可用");
-		Check("V0.3.57：状态可用效果补齐到 66 种（V0.3.156 补上「重放卡牌」；只留 5 个真正需要「这张牌」的种类）",
-			PowerTriggers.SupportedEffectKinds.Count == 66
+		Check("V0.3.57：状态可用效果补齐到 67 种（V0.3.202 补上「播放原版特效」；只留 5 个真正需要「这张牌」的种类）",
+			PowerTriggers.SupportedEffectKinds.Count == 67
 			&& PowerTriggers.Supports("Scry") && PowerTriggers.Supports("ScrapeDraw")
 			&& PowerTriggers.Supports("TransformCard") && PowerTriggers.Supports("PlaceCard")
 			&& PowerTriggers.Supports("FillHand") && PowerTriggers.Supports("CostDown")
@@ -28406,6 +28412,39 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			string ancientSrc = AncientPatchGen.RelicReplacementSource(ancientProf);
 			Check("V0.3.201：先古之民的额外遗物只对本体角色生效（原版角色看不到）",
 				ancientSrc.Contains("__instance.Owner?.Character is not Seven") && ancientSrc.Contains("Append<" + ancientRelicId + ">"), "有角色门");
+		}
+		// ===== V0.3.202：播放原版特效（原版 VFX 场景） =====
+		{
+			Check("V0.3.202：效果种类里有「播放原版特效」，状态链也支持",
+				EffectCatalog.AllEffectKinds.Any(k => k.Kind == "PlayVanillaVfx")
+				&& PowerTriggers.Supports("PlayVanillaVfx"), "有");
+			Check("V0.3.202：特效候选里有「华丽收场」出场 / 命中动画",
+				EffectCatalog.VfxChoices.Any(v => v.Id == "vfx/vfx_grand_finale")
+				&& EffectCatalog.VfxChoices.Any(v => v.Id == "vfx/vfx_grand_finale_impact"), "有");
+			var vfxProf = ProfileFactory.Sample();
+			var vfxCard = new CardSpec { Name = "自检特效卡", ClassName = "UiCheckVfxCard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			vfxCard.Effects.Add(new EffectSpec { Kind = "PlayVanillaVfx", VfxPath = "vfx/vfx_grand_finale", VfxAnchor = "Self", VfxWait = 1.625m });
+			vfxCard.Effects.Add(new EffectSpec { Kind = "PlayVanillaVfx", VfxPath = "vfx/vfx_grand_finale_impact", VfxAnchor = "AllEnemies", VfxWait = 1.625m });
+			vfxProf.Cards.Add(vfxCard);
+			string vfxSrc = CSharpCodeGen.CardSource(vfxProf, vfxCard, vfxProf.Cards.Count - 1);
+			Check("V0.3.202：卡牌链生成原版特效调用 + 等待（华丽收场 1.625 秒）",
+				vfxSrc.Contains("VfxCmd.PlayOnCreatureCenter(base.Owner.Creature, \"vfx/vfx_grand_finale\")")
+				&& vfxSrc.Contains("Cmd.Wait(1.625f)")
+				&& vfxSrc.Contains("foreach (Creature __vfxUnit in base.CombatState.HittableEnemies)"), "调用了");
+			var vfxBad = new CardSpec { Name = "自检特效空", ClassName = "UiCheckVfxBad", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			vfxBad.Effects.Add(new EffectSpec { Kind = "PlayVanillaVfx", VfxPath = "", VfxWait = 0.8m });
+			vfxProf.Cards.Add(vfxBad);
+			Check("V0.3.202：没选特效路径 → 校验器报错",
+				ProfileValidator.Validate(vfxProf).Any((ValidationIssue i) => i.Message.Contains("没有选特效路径")), "有错");
+			var vfxPow = new CustomPowerSpec { Name = "自检特效状态", ClassName = "UiCheckVfxPower", Type = "Buff", Enabled = true };
+			var vfxTrig = new PowerTriggerSpec { Kind = "PlayerTurnStart" };
+			vfxTrig.Effects.Add(new EffectSpec { Kind = "PlayVanillaVfx", VfxPath = "vfx/vfx_grand_finale", VfxAnchor = "Screen", VfxWait = 1.625m });
+			vfxPow.Triggers.Add(vfxTrig);
+			vfxProf.CustomPowers.Add(vfxPow);
+			Check("V0.3.202：状态链生成原版特效调用",
+				CustomPowerGen.Source(vfxProf, vfxPow, vfxProf.CustomPowers.Count - 1).Contains("VfxCmd.PlayFullScreenInCombat(\"vfx/vfx_grand_finale\", base.Owner)"), "生成了");
+			Check("V0.3.202：锻造【效果】支持播放原版特效",
+				ForgeGraphGen.SupportedEffectKinds.Contains("PlayVanillaVfx"), "支持");
 		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",

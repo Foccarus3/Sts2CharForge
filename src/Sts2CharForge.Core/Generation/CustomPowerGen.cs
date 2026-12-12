@@ -2344,6 +2344,13 @@ public static class CustomPowerGen
                 CSharpCodeGen.EmitPlaySfx(w, e);
                 break;
 
+            // V0.3.202：状态链也能播原版 VFX（「指定目标」取当前钩子自带的目标 / 第一个敌人）
+            case "PlayVanillaVfx":
+                CSharpCodeGen.EmitVanillaVfx(w, e, "base.Owner",
+                    foeFrom ?? "base.Owner.CombatState.HittableEnemies.FirstOrDefault()",
+                    "base.Owner.CombatState.HittableEnemies");
+                break;
+
             // V0.3.16：变量写操作（状态链 —— amt 已按「数值公式 / 层数 / 固定值」算好）
             case "VarWrite":
                 if (p is not null) CSharpCodeGen.EmitVarWritePower(w, p, e, amt);

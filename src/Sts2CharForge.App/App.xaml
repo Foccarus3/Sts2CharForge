@@ -963,6 +963,47 @@
                     <TextBlock Margin="6,2,0,0" TextWrapping="Wrap" Foreground="#888" FontSize="11"
                                Visibility="{Binding IsPlaySoundFile, Converter={StaticResource BoolToVis}}"
                                Text="「数值」那一栏在这一条上是**音量**（100 = 正常音量）。列表是空的？先去「美术资源」页的「音效 / 音频」区点「上传音频…」。"/>
+                    <!-- V0.3.202（用户要求「效果种类加个使用原版角色的特效」）：播放原版 VFX 场景动画。
+                         例：华丽收场 = vfx/vfx_grand_finale（出场动画）+ 1.625 秒；命中动画另加一条
+                         vfx/vfx_grand_finale_impact。 -->
+                    <StackPanel Visibility="{Binding IsPlayVfx, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="原版特效" Style="{StaticResource Label}" MinWidth="96"/>
+                            <local:SearchComboBox Grid.Column="1" SearchPath="Display"
+                                                  ItemsSource="{Binding VfxChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  SelectedValuePath="Id" SelectedValue="{Binding VfxPath, Mode=TwoWay}"
+                                                  ToolTip="原版 VFX 场景（vfx/…）。&#10;华丽收场：出场动画 vfx/vfx_grand_finale，命中动画 vfx/vfx_grand_finale_impact。&#10;没列到的路径也可以直接打字填，但必须以 vfx/ 开头。">
+                                <local:SearchComboBox.ItemTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Display}"/></DataTemplate>
+                                </local:SearchComboBox.ItemTemplate>
+                            </local:SearchComboBox>
+                        </Grid>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="播放位置" Style="{StaticResource Label}" MinWidth="96"/>
+                            <ComboBox Grid.Column="1" Style="{StaticResource Pick}"
+                                      ItemsSource="{Binding VfxAnchors, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                      SelectedValue="{Binding VfxAnchor, Mode=TwoWay}"/>
+                        </Grid>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="等待秒数" Style="{StaticResource Label}" MinWidth="96"/>
+                            <TextBox Grid.Column="1" Style="{StaticResource Field}"
+                                     Text="{Binding VfxWaitText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="动画播放后等几秒再继续后面的效果。华丽收场本体等 1.625 秒；普通命中 0.2～0.5 秒；0 = 不等待。"/>
+                        </Grid>
+                        <TextBlock Margin="6,2,0,0" TextWrapping="Wrap" Foreground="#888" FontSize="11"
+                                   Text="只是视觉效果，不造成伤害 / 不加状态。想「先播动画、再造成伤害」就把它放在伤害效果前面；「屏幕中央」会整屏播放。"/>
+                    </StackPanel>
+
                     <!-- V0.2.231（用户要求「音频效果底下增加音频是否被下一个自定义音频顶替」）：
                          不勾（默认）= 每次播放各开一个播放器，几段音频叠着响；
                          勾上 = 这段还在放的时候，只要又播放另一个「我上传的音频」，这段就立刻停掉。 -->

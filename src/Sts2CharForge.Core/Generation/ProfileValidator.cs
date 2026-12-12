@@ -3617,8 +3617,22 @@ public static class ProfileValidator
                 // 别报「选项将被忽略」
                 && e.Kind != "AncientTranscend" && e.Kind != "AncientRelicSwap"
                 // V0.3.16：变量写操作固定改的是自己的计数器，没有「作用对象」这一栏
-                && e.Kind != "VarWrite")
+                && e.Kind != "VarWrite"
+                // V0.3.202：「播放原版特效」的播放位置走自己的 VfxAnchor，不是 TargetSide
+                && e.Kind != "PlayVanillaVfx")
                 issues.Add(new("警告", $"{owner} 的「{kind.Display}」作用对象固定为自己，选项将被忽略。"));
+            if (e.Kind == "PlayVanillaVfx")
+            {
+                string vfxPath = (e.VfxPath ?? "").Trim();
+                if (vfxPath.Length == 0)
+                    issues.Add(new("错误", $"{owner} 的「播放原版特效」没有选特效路径。"));
+                else if (!EffectCatalog.LooksLikeVfxPath(vfxPath))
+                    issues.Add(new("错误", $"{owner} 的「播放原版特效」路径「{vfxPath}」不是 vfx/ 开头，游戏里加载不到。"));
+                else if (!EffectCatalog.VfxChoices.Any(v => string.Equals(v.Id, vfxPath, StringComparison.Ordinal)))
+                    issues.Add(new("提示", $"{owner} 的「播放原版特效」路径「{vfxPath}」不在候选表里：确认路径没打错（vfx/…）。"));
+                if (e.VfxWait is < 0m or > 10m)
+                    issues.Add(new("错误", $"{owner} 的「播放原版特效」等待秒数 {e.VfxWait:0.###} 超出范围（0~10）。"));
+            }
             if (e.RepeatCount is < 1 or > 20)
                 issues.Add(new("错误", $"{owner} 的重复次数 {e.RepeatCount} 超出范围（1~20）。"));
             if (e.ChanceEnabled && e.ChancePercent is < 1 or > 100)

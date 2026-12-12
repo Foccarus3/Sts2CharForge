@@ -120,6 +120,12 @@ public sealed record SpawnFilterOption(string Id, string Display, string Zh);
 
 /// <summary>「播放音效」那一栏的候选：本体 FMOD 事件路径 + 中文名（V0.2.154）。</summary>
 public sealed record SfxChoiceOption(string Id, string Display);
+
+    /// <summary>V0.3.202：原版 VFX 场景下拉的一项（Id = res:// 场景路径，Display = 中文名）。</summary>
+    public sealed record VfxChoiceOption(string Id, string Display);
+
+    /// <summary>V0.3.202：VFX 播放位置的一档。</summary>
+    public sealed record VfxAnchorOption(string Id, string Display);
 /// <summary>
 /// 遗物稀有度下拉的一项：<c>Id</c> = 存进存档的英文档位（Starter / Common / …），
 /// <c>Display</c> = 界面上显示的中文（初始 / 常见 / …）。
@@ -1245,6 +1251,9 @@ public static class EffectCatalog
         //     运行时用 Godot 的 AudioStreamPlayer + GD.Load<AudioStream>("res://audio/…") 播。
         // 「音效」那一栏换成「音频文件」（下拉列出「美术资源」页上传的那些）；数值同样是音量%。
         new EffectKindOption(Kind: "PlaySoundFile", Display: "播放音频文件（我上传的）", Unit: "%音量", Min: 0, Max: 200, NeedsTarget: false),
+        // V0.3.202（用户要求「效果种类加个使用原版角色的特效」）：原版 VFX 场景动画
+        //（如「华丽收场」出场动画）。播放位置 / 等待秒数走效果自己的两栏；「数值」不参与。
+        new EffectKindOption(Kind: "PlayVanillaVfx", Display: "播放原版特效（动画）", Unit: "—", Min: 0, Max: 0, NeedsTarget: false),
         // ===== 变量页（V0.3.16，用户要求）=====
         // 计数器写操作：+ / - / = / 清零。数值走「数值（公式）」那一栏（可引用别的变量 / 参数 / X、Y / 内置读数），
         // 生成一句 `<角色>Vars.<变量> += (int)(…);` —— 夹取（允许负数 / 上限）由变量属性的 setter 负责。
@@ -1324,6 +1333,74 @@ public static class EffectCatalog
         new SfxChoiceOption("event:/music/act2_a1_v2", "音乐：第二幕"),
         new SfxChoiceOption("event:/music/act3_a1_v1", "音乐：第三幕"),
     };
+
+    /// <summary>
+    /// V0.3.202（用户要求「效果种类加使用原版角色特效」）：原版 VFX 场景候选。
+    /// <para>含「华丽收场」出场动画 / 命中动画；其余是本体常用的攻击、受击、治疗、飞刀、闪电等场景。
+    /// 这一栏是 SearchComboBox，没列到的路径也可以直接打字填（必须以 <c>vfx/</c> 开头）。</para>
+    /// </summary>
+    public static IReadOnlyList<VfxChoiceOption> VfxChoices { get; } = new[]
+    {
+        new VfxChoiceOption("vfx/vfx_grand_finale", "华丽收场 · 出场动画"),
+        new VfxChoiceOption("vfx/vfx_grand_finale_impact", "华丽收场 · 命中动画"),
+        new VfxChoiceOption("vfx/vfx_attack_slash", "斩击"),
+        new VfxChoiceOption("vfx/vfx_attack_blunt", "钝击"),
+        new VfxChoiceOption("vfx/vfx_heavy_blunt", "重击"),
+        new VfxChoiceOption("vfx/vfx_bloody_impact", "血腥冲击"),
+        new VfxChoiceOption("vfx/vfx_attack_lightning", "闪电"),
+        new VfxChoiceOption("vfx/vfx_dramatic_stab", "突刺"),
+        new VfxChoiceOption("vfx/vfx_flying_slash", "飞斩"),
+        new VfxChoiceOption("vfx/vfx_giant_horizontal_slash", "巨型横斩"),
+        new VfxChoiceOption("vfx/vfx_dagger_throw", "飞刀"),
+        new VfxChoiceOption("vfx/vfx_dagger_spray", "飞刀连发"),
+        new VfxChoiceOption("vfx/vfx_block", "格挡"),
+        new VfxChoiceOption("vfx/vfx_cross_heal", "治疗"),
+        new VfxChoiceOption("vfx/vfx_adrenaline", "肾上腺素（全屏）"),
+        new VfxChoiceOption("vfx/vfx_scream", "尖叫"),
+        new VfxChoiceOption("vfx/vfx_spooky_scream", "诡异尖叫"),
+        new VfxChoiceOption("vfx/vfx_starry_impact", "星辉冲击"),
+        new VfxChoiceOption("vfx/vfx_rock_shatter", "岩石碎裂"),
+        new VfxChoiceOption("vfx/vfx_thrash", "鞭打"),
+        new VfxChoiceOption("vfx/vfx_bite", "撕咬"),
+        new VfxChoiceOption("vfx/vfx_chain", "锁链"),
+        new VfxChoiceOption("vfx/vfx_gaze", "凝视"),
+        new VfxChoiceOption("vfx/vfx_scratch", "抓挠"),
+        new VfxChoiceOption("vfx/vfx_sandy_impact", "沙尘冲击"),
+        new VfxChoiceOption("vfx/vfx_slime_impact", "黏液冲击"),
+        new VfxChoiceOption("vfx/vfx_coin_explosion_small", "金币爆开（小）"),
+        new VfxChoiceOption("vfx/vfx_coin_explosion_regular", "金币爆开（中）"),
+        new VfxChoiceOption("vfx/vfx_coin_explosion_jumbo", "金币爆开（大）"),
+    };
+
+    /// <summary>VFX 播放位置：自己 / 指定目标 / 所有敌人 / 所有友方 / 全体单位 / 屏幕中央。</summary>
+    public static IReadOnlyList<VfxAnchorOption> VfxAnchorChoices { get; } = new[]
+    {
+        new VfxAnchorOption("Self", "自己"),
+        new VfxAnchorOption("Target", "指定目标"),
+        new VfxAnchorOption("AllEnemies", "所有敌人"),
+        new VfxAnchorOption("AllAllies", "所有友方"),
+        new VfxAnchorOption("AllUnits", "全体单位"),
+        new VfxAnchorOption("Screen", "屏幕中央"),
+    };
+
+    /// <summary>VFX 路径 → 中文名（不在候选表里就原样返回路径本身）。</summary>
+    public static string VfxDisplay(string? id)
+    {
+        string v = (id ?? "").Trim();
+        if (v.Length == 0) return "（没选特效）";
+        return VfxChoices.FirstOrDefault(x => string.Equals(x.Id, v, StringComparison.Ordinal))?.Display ?? v;
+    }
+
+    /// <summary>VFX 播放位置 → 中文名。</summary>
+    public static string VfxAnchorZh(string? id)
+    {
+        string v = (id ?? "Self").Trim();
+        return VfxAnchorChoices.FirstOrDefault(x => string.Equals(x.Id, v, StringComparison.Ordinal))?.Display ?? v;
+    }
+
+    /// <summary>这条路径像不像一个 VFX 场景路径。</summary>
+    public static bool LooksLikeVfxPath(string? id) =>
+        (id ?? "").Trim().StartsWith("vfx/", StringComparison.Ordinal);
 
     /// <summary>音效路径 → 中文名（不在候选表里就原样返回路径本身）。</summary>
     public static string SfxDisplay(string? id)

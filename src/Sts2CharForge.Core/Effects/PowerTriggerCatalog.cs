@@ -232,7 +232,7 @@ public static class PowerTriggers
         //（SfxCmd.Play 是静态的；AudioStreamPlayer 挂场景根），状态触发器里当然也能放。
         // ⚠ 以前漏了这一条：生成端（CustomPowerGen）其实**已经**实现了，但这份清单没写上 →
         // 校验器会把「状态里放声音」直接拦成错误（用户根本用不了）。
-        "PlaySfx", "PlaySoundFile",
+        "PlaySfx", "PlaySoundFile", "PlayVanillaVfx",
         // V0.3.16：变量写操作（只改生成的容器类静态属性，一个上下文都不需要）
         "VarWrite",
         // 「升级卡牌（全局）」= 直接改牌组（本体「香盒 Pomander」那种），不需要卡牌上下文，状态里也能用
@@ -452,6 +452,8 @@ public static class PowerTriggers
             // 播放上传的音频文件（V0.2.155）：这里拿不到配置（没有 profile 参数），直接用文件名
             "PlaySoundFile" => $"播放音频：{(string.IsNullOrWhiteSpace(e.Sfx) ? "（没选音频）" : e.Sfx.Trim())}"
                 + (e.SfxVolumePercent == 100m ? "" : $"（音量 {e.SfxVolumePercent:0.##}%）"),
+            // V0.3.202：原版 VFX（只写视觉，不写伤害/状态）
+            "PlayVanillaVfx" => $"播放原版特效：{e.VfxZh}（{e.VfxAnchorZh}，等 {e.VfxWait:0.###} 秒）",
             // V0.3.16：变量写操作（状态描述里也要写清是哪个变量、怎么改）
             "VarWrite" => $"变量「{(string.IsNullOrWhiteSpace(e.WriteVar) ? "（没选）" : e.WriteVar)}」{e.VarWriteOpZh}"
                 + (e.WriteOp == "Clear" ? "" : $" [blue]{n}[/blue]"),

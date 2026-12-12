@@ -577,6 +577,9 @@ public sealed class EffectSpec : SpecBase
                 Raise(nameof(DrawnKeywordZh));
                 // V0.2.154：「音效」那一行（播放音效）—— 换种类要当场出现 / 收起
                 Raise(nameof(IsPlaySfx));
+            Raise(nameof(IsPlayVfx));
+            Raise(nameof(VfxZh));
+            Raise(nameof(VfxAnchorZh));
                 Raise(nameof(SfxZh));
                 // V0.2.155：「音频文件」那一行（播放上传的音频）
                 Raise(nameof(IsPlaySoundFile));
@@ -753,7 +756,8 @@ public sealed class EffectSpec : SpecBase
     //（老存档里那一栏填的是数字、没有公式；把框收起来会让人改不了那个数）。
     // 其余种类保持原样：那 5 种打开存档时会把固定值自动折成公式，框照旧收起。
     public bool ShowAmountBox => !(FormulaSupports(Kind) && IsCardChain
-        && !(Kind is "CheapenSelfOnDraw" or "GenerateCard" && string.IsNullOrWhiteSpace(_amountFormula))) && !AmountIsStack;
+        && !(Kind is "CheapenSelfOnDraw" or "GenerateCard" && string.IsNullOrWhiteSpace(_amountFormula))) && !AmountIsStack
+        && Kind != "PlayVanillaVfx";
 
 
     private bool _isCardChain;
@@ -2249,6 +2253,74 @@ public sealed class EffectSpec : SpecBase
         kind is "PlaceCard" or "CopyCard";
 
     // ===== 播放音效（V0.2.154，用户要求「能不能加一个播放音频的效果在效果种类里」）=====
+    private string _vfxPath = "";
+    private string _vfxAnchor = "Self";
+    private decimal _vfxWait = 0.8m;
+
+    /// <summary>V0.3.202：要播放的原版 VFX 场景路径（形如 <c>vfx/vfx_grand_finale</c>）。</summary>
+    public string VfxPath
+    {
+        get => _vfxPath;
+        set
+        {
+            if (!Set(ref _vfxPath, (value ?? "").Trim())) return;
+            Raise(nameof(Display));
+            Raise(nameof(VfxZh));
+        }
+    }
+
+    /// <summary>VFX 播放位置：Self / Target / AllEnemies / AllAllies / AllUnits / Screen。</summary>
+    public string VfxAnchor
+    {
+        get => _vfxAnchor;
+        set
+        {
+            if (!Set(ref _vfxAnchor, string.IsNullOrWhiteSpace(value) ? "Self" : value.Trim())) return;
+            Raise(nameof(Display));
+            Raise(nameof(VfxAnchorZh));
+        }
+    }
+
+    /// <summary>播放后等待几秒（默认 0.8；华丽收场本体是 1.625 秒）。0 = 不等待。</summary>
+    public decimal VfxWait
+    {
+        get => _vfxWait;
+        set
+        {
+            decimal v = value < 0m ? 0m : (value > 10m ? 10m : value);
+            if (!Set(ref _vfxWait, v)) return;
+            Raise(nameof(VfxWaitText));
+            Raise(nameof(Display));
+        }
+    }
+
+    /// <summary>界面用：等待秒数的文本形式（空 = 0，解析失败保持原值）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string VfxWaitText
+    {
+        get => _vfxWait.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        set
+        {
+            string s = (value ?? "").Trim();
+            if (s.Length == 0) { VfxWait = 0m; return; }
+            if (decimal.TryParse(s, System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out decimal d))
+                VfxWait = d;
+        }
+    }
+
+    /// <summary>界面用：「特效」那几行只在「播放原版特效」这一档显示。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsPlayVfx => Kind == "PlayVanillaVfx";
+
+    /// <summary>界面 / 描述用：特效的中文名。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string VfxZh => EffectCatalog.VfxDisplay(VfxPath);
+
+    /// <summary>界面用：播放位置的中文名。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string VfxAnchorZh => EffectCatalog.VfxAnchorZh(VfxAnchor);
+
     private string _sfx = "";
 
     /// <summary>
