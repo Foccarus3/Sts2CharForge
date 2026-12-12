@@ -1142,7 +1142,10 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>「作用对象」那一行要不要显示（只有生成端真的会读它的种类才摆）。</summary>
     [JsonIgnore]
-    public bool ShowTargetSideRow => IsForgeChain || UsesTargetSideEffective;
+    // V0.3.205（用户截图：锻造【效果】里「变量」的「作用对象」和新的「变量对象」两行叠在一起）：
+    // 锻造链以前对所有种类都强制显示 TargetSide；变量 / 原版特效有自己的对象栏，
+    // 这两档不能再叠一行旧的「作用对象」。
+    public bool ShowTargetSideRow => (IsForgeChain && Kind is not ("VarWrite" or "PlayVanillaVfx")) || UsesTargetSideEffective;
 
     /// <summary>
     /// 这一条效果的「作用对象」到底有没有意义。

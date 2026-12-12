@@ -21031,6 +21031,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				var forgeVarNode = new ForgeNodeSpec { Kind = "Effect", Fields = new System.Collections.Generic.Dictionary<string, string> { ["Effect"] = "VarWrite", ["WriteVar"] = "priv", ["VarTarget"] = "AllEnemies" } };
 				Check("V0.3.200：锻造【变量】效果的对象也会同步到 VarTarget",
 					ForgeEffectBridge.Ensure(forgeVarNode).VarTarget == "AllEnemies", "同步了");
+				var forgeVarSpec = new EffectSpec { Kind = "VarWrite", IsForgeChain = true, VarTarget = "AllEnemies" };
+				Check("V0.3.205：锻造【变量】不再显示旧的「作用对象」行（否则和「变量对象」叠在一起）",
+					!forgeVarSpec.ShowTargetSideRow && forgeVarSpec.IsVarWrite, "只留变量对象");
+				var forgeVfxSpec = new EffectSpec { Kind = "PlayVanillaVfx", IsForgeChain = true, VfxPath = "vfx/vfx_grand_finale" };
+				Check("V0.3.205：锻造【播放原版特效】也不显示旧的「作用对象」行",
+					!forgeVfxSpec.ShowTargetSideRow && forgeVfxSpec.IsPlayVfx, "只留特效栏");
 			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
