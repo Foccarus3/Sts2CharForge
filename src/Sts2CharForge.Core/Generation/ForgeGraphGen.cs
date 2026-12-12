@@ -4235,7 +4235,8 @@ public static class ForgeGraphGen
                 : null,
             "PlaySfx" => ViaCodeWriter(w => CSharpCodeGen.EmitPlaySfx(w, EffectFromNode(node))),
             // V0.3.16：变量写操作（数值入口 / 本模块的数字都能用，amount 已是公式或字面量）
-            "VarWrite" => ViaCodeWriter(w => w.Line(CSharpCodeGen.VarWriteLine(p, EffectFromNode(node), amount))),
+            "VarWrite" => ViaCodeWriter(w => CSharpCodeGen.EmitVarWriteForge(w, p, EffectFromNode(node), amount,
+                "__fgSelf", "__fgTarget", "__fgSelf.CombatState.HittableEnemies")),
             // V0.2.231：「会被下一个自定义音频顶替」在锻造图上同样生效（把 p 传下去才知道要不要走小助手）
             "PlaySoundFile" => ViaCodeWriter(w => CSharpCodeGen.EmitPlaySoundFile(w, EffectFromNode(node), p)),
             "Outbreak" => ViaCodeWriter(w => CSharpCodeGen.EmitOutbreak(w, EffectFromNode(node), amount,

@@ -658,6 +658,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
 	public IReadOnlyList<string> TargetSides => EffectCatalog.TargetSides;
 
+	/// <summary>V0.3.200：「变量」效果的对象（含「对公共变量」）。</summary>
+	public IReadOnlyList<string> VarTargetChoices => EffectCatalog.TargetSidesFor("VarWrite");
+
 	/// <summary>下拉里能选的效果种类 = 自带 65 种 + 插件贡献的（V0.2.315）。</summary>
 	public IReadOnlyList<EffectKindOption> Kinds => EffectCatalog.AllEffectKinds;
 
@@ -20992,6 +20995,36 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				clp2.Cards.Add(clYes);
 				Check("V0.3.199：（红线）无色但勾了加入卡池 → 不生成过滤器，商店仍可获得",
 					!ColorlessPoolFilterGen.Needs(clp2), "不生成");
+			}
+			// ===== V0.3.200：私有变量默认 / 变量效果对象 / 公共变量目标 =====
+			{
+				Check("V0.3.200：变量默认是私有（每个单位独立）", new VarSpec().Private, "默认私有");
+				var pvProf = ProfileFactory.Sample();
+				pvProf.Variables.Clear();
+				pvProf.Variables.Add(new VarSpec { Name = "priv", Formula = "0", AllowNegative = true });
+				pvProf.Variables.Add(new VarSpec { Name = "pubv", Formula = "0", Private = false, AllowNegative = true });
+				var pvCard = new CardSpec { Name = "自检私有变量", ClassName = "UiCheckVarPriv", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				pvCard.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "priv", WriteOp = "Add", Amount = 2m, VarTarget = "Self" });
+				pvCard.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "priv", WriteOp = "Add", Amount = 1m, VarTarget = "AllEnemies" });
+				pvCard.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "pubv", WriteOp = "Add", Amount = 1m, VarTarget = "PublicVar" });
+				pvProf.Cards.Add(pvCard);
+				string pvSrc = CSharpCodeGen.CardSource(pvProf, pvCard, pvProf.Cards.Count - 1);
+				Check("V0.3.200：私有变量生成 Get_/Set_，多目标逐目标写；公共变量仍用静态属性",
+					pvSrc.Contains("Set_priv(base.Owner.Creature") && pvSrc.Contains("Set_priv(__varUnit") && pvSrc.Contains("pubv += "), "写法对");
+				string pvVars = ForgeVarsGen.Source(pvProf, Naming.From(pvProf));
+				Check("V0.3.200：私有变量没有公共静态属性，生成 Get/Set；公共变量有属性",
+					pvVars.Contains("public static int Get_priv(") && pvVars.Contains("public static void Set_priv(")
+					&& !pvVars.Contains("public static int priv {") && pvVars.Contains("public static int pubv {"), "类结构对");
+
+				var badPriv = new CardSpec { Name = "自检私有错配", ClassName = "UiCheckVarBadPriv", Cost = 1, InCardPool = true };
+				badPriv.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "priv", WriteOp = "Add", Amount = 1m, VarTarget = "PublicVar" });
+				pvProf.Cards.Add(badPriv);
+				Check("V0.3.200：私有变量选「对公共变量」→ 校验器报错",
+					ProfileValidator.Validate(pvProf).Any((ValidationIssue i) => i.Message.Contains("私有变量")), "有错");
+
+				var forgeVarNode = new ForgeNodeSpec { Kind = "Effect", Fields = new System.Collections.Generic.Dictionary<string, string> { ["Effect"] = "VarWrite", ["WriteVar"] = "priv", ["VarTarget"] = "AllEnemies" } };
+				Check("V0.3.200：锻造【变量】效果的对象也会同步到 VarTarget",
+					ForgeEffectBridge.Ensure(forgeVarNode).VarTarget == "AllEnemies", "同步了");
 			}
 			// V0.3.181（用户报「别人的图鉴还是多张初始打防」）：
 			// 图鉴格子是 NCardLibraryGrid._Ready 里按 ShouldShowInCardLibrary 过一遍 ModelDb.AllCards 建的。
@@ -46794,8 +46827,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& VarNames.Check("abcdefghijklm") is not null,
 						$"X={VarNames.Check("X")} ATK_2={VarNames.Check("ATK_2") ?? "ok"} 1abc={VarNames.Check("1abc")} 13位={VarNames.Check("abcdefghijklm")}");
 					var varProf = ProfileFactory.Sample();
-					varProf.Variables.Add(new VarSpec { Name = "cnt", Formula = "0", Global = true, AllowNegative = true });
-					varProf.Variables.Add(new VarSpec { Name = "atk", Formula = "cnt + 1" });
+					varProf.Variables.Add(new VarSpec { Private = false, Name = "cnt", Formula = "0", Global = true, AllowNegative = true });
+					varProf.Variables.Add(new VarSpec { Private = false, Name = "atk", Formula = "cnt + 1" });
 					Check("V0.3.12：变量集合能存进 profile（名字 / 公式 / 全局 / 允许负数）",
 						varProf.Variables.Count == 2 && varProf.Variables[0].Global && varProf.Variables[0].AllowNegative
 						&& varProf.Variables[1].Formula == "cnt + 1",
@@ -46812,8 +46845,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					var vgP = ProfileFactory.Sample();
 					vgP.Variables.Clear();
-					vgP.Variables.Add(new VarSpec { Name = "cnt", Global = false, AllowNegative = false, Max = 10, Note = "本场计数" });
-					vgP.Variables.Add(new VarSpec { Name = "run_pts", Global = true, AllowNegative = true, Note = "本局累计" });
+					vgP.Variables.Add(new VarSpec { Private = false, Name = "cnt", Global = false, AllowNegative = false, Max = 10, Note = "本场计数" });
+					vgP.Variables.Add(new VarSpec { Private = false, Name = "run_pts", Global = true, AllowNegative = true, Note = "本局累计" });
 					string vgSrc = ForgeVarsGen.Source(vgP, Naming.From(vgP));
 					Check("V0.3.13：变量容器类生成 —— 两个变量、各自作用域的分组重置、负数开关生效",
 						vgSrc.Contains("public static int cnt") && vgSrc.Contains("public static int run_pts")
@@ -46833,7 +46866,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					var vfP = ProfileFactory.Sample();
 					vfP.Variables.Clear();
-					vfP.Variables.Add(new VarSpec { Name = "cnt" });
+					vfP.Variables.Add(new VarSpec { Private = false, Name = "cnt" });
 					string? vfExpr = ForgeFormula.InlineResolver(vfP, "base.Owner", "base.Owner.Creature", "null")("cnt");
 					Check("V0.3.14：公式里的变量名解析成 <角色>Vars.名字",
 						vfExpr is not null && vfExpr.Contains("SevenVars.cnt"), vfExpr ?? "(null)");
@@ -46852,10 +46885,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					var vv = ProfileFactory.Sample();
 					vv.Variables.Clear();
-					vv.Variables.Add(new VarSpec { Name = "cnt" });
-					vv.Variables.Add(new VarSpec { Name = "cnt" });
-					vv.Variables.Add(new VarSpec { Name = "a", Formula = "b + 1" });
-					vv.Variables.Add(new VarSpec { Name = "b", Formula = "a + 1" });
+					vv.Variables.Add(new VarSpec { Private = false, Name = "cnt" });
+					vv.Variables.Add(new VarSpec { Private = false, Name = "cnt" });
+					vv.Variables.Add(new VarSpec { Private = false, Name = "a", Formula = "b + 1" });
+					vv.Variables.Add(new VarSpec { Private = false, Name = "b", Formula = "a + 1" });
 					var vvIssues = ProfileValidator.Validate(vv);
 					Check("V0.3.15：变量重名 / 循环引用都会报「错误」",
 						vvIssues.Any(x => x.Message.Contains("变量名重复")) && vvIssues.Any(x => x.Message.Contains("循环引用")),
@@ -46870,8 +46903,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					var vw = ProfileFactory.Sample();
 					vw.Variables.Clear();
-					vw.Variables.Add(new VarSpec { Name = "cnt", Formula = "2", Max = 10, Note = "本场计数" });
-					vw.Variables.Add(new VarSpec { Name = "run_pts", Formula = "cnt + 1", Global = true, AllowNegative = true, Note = "本局累计" });
+					vw.Variables.Add(new VarSpec { Private = false, Name = "cnt", Formula = "2", Max = 10, Note = "本场计数" });
+					vw.Variables.Add(new VarSpec { Private = false, Name = "run_pts", Formula = "cnt + 1", Global = true, AllowNegative = true, Note = "本局累计" });
 					var vwN = Naming.From(vw);
 					string vwVars = ForgeVarsGen.Source(vw, vwN);
 					bool vwInit0 = ForgeVarsGen.TryInitialValue(vw, vw.Variables[0], out int iv0);
@@ -46952,7 +46985,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 
 					var vwBad = ProfileFactory.Sample();
 					vwBad.Variables.Clear();
-					vwBad.Variables.Add(new VarSpec { Name = "cnt" });
+					vwBad.Variables.Add(new VarSpec { Private = false, Name = "cnt" });
 					var vwBadCard = new CardSpec { Name = "变量写坏探针", ClassName = "SevenVarWriteBad", Cost = 1 };
 					vwBadCard.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "nope", WriteOp = "Add", Amount = 1m });
 					vwBad.Cards.Add(vwBadCard);
@@ -46994,7 +47027,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						vTplTexts.Any(t => t.Contains("变量（变量页）")) && vTplTexts.Any(t => t.Contains("怎么改")),
 						$"模板里 {vTplTexts.Length} 个文本");
 
-					var vm = new VarSpec { Max = 10 };
+					var vm = new VarSpec { Private = false, Max = 10 };
 					Check("V0.3.17：上限用文本绑定（填得进、清得掉；乱写保持原值）",
 						vm.MaxText == "10" && (vm.MaxText = "") == "" && vm.Max == int.MaxValue
 						&& (vm.MaxText = "5") == "5" && vm.Max == 5
@@ -47002,8 +47035,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						$"Max={vm.Max} Text=「{vm.MaxText}」");
 
 					var ve = new CharacterProfile { ModId = "UiCheckVarsEval", CharacterClass = "UiCheckVarsEval" };
-					ve.Variables.Add(new VarSpec { Name = "cnt", Formula = "2" });
-					ve.Variables.Add(new VarSpec { Name = "run", Formula = "cnt + 1", Global = true });
+					ve.Variables.Add(new VarSpec { Private = false, Name = "cnt", Formula = "2" });
+					ve.Variables.Add(new VarSpec { Private = false, Name = "run", Formula = "cnt + 1", Global = true });
 					bool vEvalOk = ForgeVarsGen.TryEvalFormula(ve, "cnt*3", out decimal ev1, out _);
 					bool vEvalBad = !ForgeVarsGen.TryEvalFormula(ve, "X + 1", out _, out string evWhy);
 					Check("V0.3.17：试算按当前初值算（cnt*3 = 6）；含 X 的算式明确说「算不出来」",
@@ -47011,7 +47044,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						$"cnt*3={ev1} X+1={evWhy}");
 					Check("V0.3.17：重置说明按初值 / 折不出常数时说清按 0",
 						ForgeVarsGen.ResetPreview(ve, ve.Variables[0]).Contains("复位为 2")
-						&& ForgeVarsGen.ResetPreview(ve, new VarSpec { Name = "z", Formula = "X" }).Contains("复位为 0"),
+						&& ForgeVarsGen.ResetPreview(ve, new VarSpec { Private = false, Name = "z", Formula = "X" }).Contains("复位为 0"),
 						ForgeVarsGen.ResetPreview(ve, ve.Variables[0]));
 
 					// 行内校验 / 试算按钮：临时改当前存档的变量集合，跑完恢复（不留下自检数据）
@@ -47021,8 +47054,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					try
 					{
 						vLive.Variables.Clear();
-						vLive.Variables.Add(new VarSpec { Name = "cnt", Formula = "2" });
-						vLive.Variables.Add(new VarSpec { Name = "cnt", Formula = "3" });
+						vLive.Variables.Add(new VarSpec { Private = false, Name = "cnt", Formula = "2" });
+						vLive.Variables.Add(new VarSpec { Private = false, Name = "cnt", Formula = "3" });
 						HookVariables();
 						RaiseVariablesChanged();
 						VarList.SelectedItem = vLive.Variables[1];
@@ -47098,7 +47131,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					var v19Prof = new CharacterProfile { ModId = "UiCheckVarParam", CharacterClass = "UiCheckVarParam" };
 					v19Prof.CustomParams.Add(new ParamSpec { Name = "A", Source = ParamSources.Value, Value = 3m });
-					v19Prof.Variables.Add(new VarSpec { Name = "a", Formula = "A + 3" });
+					v19Prof.Variables.Add(new VarSpec { Private = false, Name = "a", Formula = "A + 3" });
 					bool vpOk = ForgeVarsGen.TryInitialValue(v19Prof, v19Prof.Variables[0], out int vpInit);
 					Check("V0.3.19：初值公式里的「固定数值」参数能折（A=3 → a 复位 6）",
 						vpOk && vpInit == 6 && ForgeVarsGen.ResetPreview(v19Prof, v19Prof.Variables[0]).Contains("复位为 6"),
@@ -47116,8 +47149,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					try
 					{
 						vLive.Variables.Clear();
-						var vCnt = new VarSpec { Name = "cnt", Formula = "2" };
-						var vA = new VarSpec { Name = "a", Formula = "0" };
+						var vCnt = new VarSpec { Private = false, Name = "cnt", Formula = "2" };
+						var vA = new VarSpec { Private = false, Name = "a", Formula = "0" };
 						vLive.Variables.Add(vCnt);
 						vLive.Variables.Add(vA);
 						HookVariables();
@@ -47151,7 +47184,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				try
 				{
 					var v20 = ProfileFactory.Sample();
-					v20.Variables.Add(new VarSpec { Name = "a", Formula = "0" });
+					v20.Variables.Add(new VarSpec { Private = false, Name = "a", Formula = "0" });
 					var v20Card = new CardSpec { Name = "变量伤害卡", ClassName = "UiCheckVarDamage", Cost = 1, CardType = "Attack", Rarity = "Common", InCardPool = true };
 					v20Card.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 0m, AmountFormula = "a", TargetSide = "Enemy" });
 					v20Card.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "a", WriteOp = "Add", Amount = 1m });
@@ -47172,7 +47205,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						new EffectSpec { Kind = "VarWrite", WriteVar = "a", WriteOp = "Add" }.AmountFormulaHint.Contains("不是整条不生效"));
 
 					var v20Zero = ProfileFactory.Sample();
-					v20Zero.Variables.Add(new VarSpec { Name = "a" });
+					v20Zero.Variables.Add(new VarSpec { Private = false, Name = "a" });
 					var v20ZeroCard = new CardSpec { Name = "变量加零卡", ClassName = "UiCheckVarZero", Cost = 1, CardType = "Skill", Rarity = "Common" };
 					v20ZeroCard.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "a", WriteOp = "Add", Amount = 0m });
 					v20Zero.Cards.Add(v20ZeroCard);
@@ -47189,7 +47222,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				{
 					var v21 = ProfileFactory.Sample();
 					v21.Variables.Clear();
-					v21.Variables.Add(new VarSpec { Name = "a", Formula = "0" });
+					v21.Variables.Add(new VarSpec { Private = false, Name = "a", Formula = "0" });
 					v21.CustomParams.Add(new ParamSpec { Name = "A", Source = ParamSources.Value, Value = 7m });
 					var v21Card = new CardSpec { Name = "小写变量伤害卡", ClassName = "UiCheckVarLowerA", Cost = 1, CardType = "Attack", Rarity = "Common", InCardPool = true };
 					v21Card.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 0m, AmountFormula = "a", TargetSide = "Enemy" });

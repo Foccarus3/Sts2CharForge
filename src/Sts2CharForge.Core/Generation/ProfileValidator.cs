@@ -203,6 +203,17 @@ public static class ProfileValidator
                         + "生成出来会引用一个不存在的变量。请重新选一个变量，或把变量页里那个名字改回来。"));
                 if (e.WriteOp is not ("Add" or "Sub" or "Mul" or "Div" or "Set" or "Clear"))
                     issues.Add(new("错误", $"「变量」效果的写操作「{e.WriteOp}」不认识（只能是 + / - / × / ÷ / = / 清零）。"));
+                var vdef = p.Variables.FirstOrDefault(v => v is not null && string.Equals(v.Name, name, StringComparison.Ordinal));
+                if (vdef is not null)
+                {
+                    string vt = string.IsNullOrWhiteSpace(e.VarTarget) ? "Self" : e.VarTarget.Trim();
+                    if (vdef.Private && string.Equals(vt, EffectCatalog.PublicVarTarget, StringComparison.Ordinal))
+                        issues.Add(new("错误", $"「变量」效果选的是私有变量「{name}」，对象却是「对公共变量」—— 私有变量必须选一个单位（自己 / 友方 / 敌人…）。"));
+                    if (!vdef.Private && !string.Equals(vt, EffectCatalog.PublicVarTarget, StringComparison.Ordinal))
+                        issues.Add(new("错误", $"「变量」效果选的是公共变量「{name}」，对象必须选「对公共变量」（公共变量全角色一份，不是某个单位）。"));
+                    if (vdef.Private && (e.WriteOp is "Add" or "Sub" or "Mul" or "Div") && !e.UsesAmountFormula && e.Amount == 0m)
+                        issues.Add(new("提示", $"私有变量「{name}」的这条效果值是 0：+0 / -0 不会改变该单位的值。"));
+                }
                 // V0.3.20（用户截图：+ 的值是 0，变量一直不变，伤害一直 0）：
                 // 「变量」效果的 0 **不是「整条不生效」**，而是按操作解释 —— 但 +0 / -0 确实什么都没改，
                 // 不提示的话用户会以为「+1 已经填了」。这里给一条提示，说清 0 的含义。

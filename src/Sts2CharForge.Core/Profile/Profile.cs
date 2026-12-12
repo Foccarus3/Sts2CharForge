@@ -341,6 +341,7 @@ public sealed class EffectSpec : SpecBase
     private string _kind = "Damage";
     private decimal _amount;
     private decimal _upgradeAmount;
+    private string _varTarget = "Self";
     private string _targetSide = "Enemy";
     private int _repeatCount = 1;
     private int _times = 1;
@@ -1858,6 +1859,20 @@ public sealed class EffectSpec : SpecBase
     ///（只有「随机敌人」会用到那个数字，见 <see cref="UsesRepeatCount"/>），以及「全部友方」
     /// 那条「不包括召唤物」的子选项要不要显示（见 <see cref="ShowAllyNoPetsOption"/>）。
     /// </summary>
+    /// <summary>V0.3.200：「变量」效果的对象（私有变量按它写；公共变量选「对公共变量」）。</summary>
+    public string VarTarget
+    {
+        get => _varTarget;
+        set
+        {
+            if (!Set(ref _varTarget, string.IsNullOrWhiteSpace(value) ? "Self" : value.Trim())) return;
+            Raise(nameof(Display));
+            Raise(nameof(ShowAllyNoPetsOption));
+            Raise(nameof(ShowAllAlliesIncludeSelfRow));
+            Raise(nameof(ShowAllowDuplicatesRow));
+        }
+    }
+
     public string TargetSide
     {
         get => _targetSide;
@@ -1913,7 +1928,7 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>界面 XAML 直接绑：「全部友方」的子选项那一行只在选了「全部友方」时显示。</summary>
     [JsonIgnore]
-    public bool ShowAllyNoPetsOption => string.Equals(_targetSide, "AllAllies", StringComparison.Ordinal);
+    public bool ShowAllyNoPetsOption => string.Equals(IsVarWrite ? _varTarget : _targetSide, "AllAllies", StringComparison.Ordinal);
 
     private bool _allAlliesIncludeSelf;
 
@@ -1941,7 +1956,7 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>界面 XAML 直接绑：「全部友方 · 包括自己」那一行只在选了「全部友方」时显示。</summary>
     [JsonIgnore]
-    public bool ShowAllAlliesIncludeSelfRow => string.Equals(_targetSide, "AllAllies", StringComparison.Ordinal);
+    public bool ShowAllAlliesIncludeSelfRow => string.Equals(IsVarWrite ? _varTarget : _targetSide, "AllAllies", StringComparison.Ordinal);
 
     /// <summary>
     /// 「随机目标允许攻击同个敌人」那一行要不要显示（V0.2.150）：
@@ -1949,7 +1964,7 @@ public sealed class EffectSpec : SpecBase
     /// 生成代码里的 <c>foes.Remove(foe)</c>）—— 别的档它不参与生成，所以不摆。
     /// </summary>
     [JsonIgnore]
-    public bool ShowAllowDuplicatesRow => EffectFieldPolicy.UsesAllowDuplicates(_targetSide);
+    public bool ShowAllowDuplicatesRow => EffectFieldPolicy.UsesAllowDuplicates(IsVarWrite ? _varTarget : _targetSide);
 
     public int RepeatCount { get => _repeatCount; set => Set(ref _repeatCount, value); }
     /// <summary>生效次数：整条效果重复执行几遍（1~20，1 = 只执行一次）</summary>

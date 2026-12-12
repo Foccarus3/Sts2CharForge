@@ -1424,6 +1424,10 @@
                                                Text="初值在战斗开始时折算成常数；折不出来（用到 X / Y / 内置读数 / 参数）就按 0 复位。"/>
 
                                     <CheckBox Style="{StaticResource Check}" Margin="0,10,0,0"
+                                              Content="私有（每个单位一份独立值；不勾 = 全角色一份公共变量）"
+                                              IsChecked="{Binding Private}"
+                                              ToolTip="默认勾选：每个单位（玩家 / 召唤物 / 敌人）各有一份，改变时必须选对象。&#10;不勾：全角色一份，所有单位共享（原来的变量行为）。"/>
+                                    <CheckBox Style="{StaticResource Check}" Margin="0,10,0,0"
                                               Content="全局（本局内跨战斗保留，新开一局清零）"
                                               IsChecked="{Binding Global}"
                                               ToolTip="不勾 = 每场战斗开始时复位；勾上 = 这一局里跨战斗保留（换一局才清零）。不是跨局存档。"/>

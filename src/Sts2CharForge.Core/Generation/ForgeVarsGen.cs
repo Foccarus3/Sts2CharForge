@@ -34,9 +34,11 @@ public static class ForgeVarsGen
          .Open($"public static class {cls}");
 
         var vars = p.Variables.Where(v => v is not null && v.Name.Length > 0).ToList();
+        var publicVars = vars.Where(v => !v.Private).ToList();
+        var privateVars = vars.Where(v => v.Private).ToList();
 
-        // 字段 + 属性（字段初值 = 初值公式能折成常数时那个数；折不出来 = 0，见 TryInitialValue）
-        foreach (var v in vars)
+        // 公共变量：和以前一样，一个静态字段 + 属性（全角色一份）。
+        foreach (var v in publicVars)
         {
             int init = TryInitialValue(p, v, out int iv) ? iv : 0;
             w.Line($"private static int _{v.Name} = {init.ToString(CultureInfo.InvariantCulture)};")
@@ -49,15 +51,66 @@ public static class ForgeVarsGen
              .Line();
         }
 
-        // 重置：初值公式能折成常数就用它，否则 0（UI / 校验器会说清）
-        var combat = vars.Where(v => !v.Global).ToList();
-        var run = vars.Where(v => v.Global).ToList();
+        // 私有变量：每个 Creature 一份。Global 的按「玩家 / 召唤物」稳定键跨战斗保留；
+        // 敌人没有跨战斗身份 → 每场战斗一份（见 __PrivateKey 返回 null）。
+        if (privateVars.Count > 0)
+        {
+            w.Line("private static System.Runtime.CompilerServices.ConditionalWeakTable<Creature, Dictionary<string, int>> __privateValues = new();")
+             .Line("private static readonly Dictionary<string, Dictionary<string, int>> __privateGlobal = new();")
+             .Line()
+             .Open("private static string? __PrivateKey(Creature? owner)")
+             .Line("if (owner is null) return null;")
+             .Line("if (owner.Player is { } p) return \"P:\" + p.NetId;")
+             .Line("if (owner.PetOwner is { } po) return \"Pet:\" + po.NetId + \":\" + owner.GetType().Name;")
+             .Line("return null;")
+             .Close()
+             .Line()
+             .Open("private static Dictionary<string, int> __PrivateBag(Creature? owner, bool global)")
+             .Line("if (owner is null) return new Dictionary<string, int>();")
+             .Line("if (!global) return __privateValues.GetOrCreateValue(owner);")
+             .Line("string? key = __PrivateKey(owner);")
+             .Line("if (key is null) return __privateValues.GetOrCreateValue(owner);")
+             .Open("if (!__privateGlobal.TryGetValue(key, out Dictionary<string, int>? bag))")
+             .Line("bag = new Dictionary<string, int>();")
+             .Line("__privateGlobal[key] = bag;")
+             .Close()
+             .Line("return bag;")
+             .Close()
+             .Line();
+
+            foreach (var v in privateVars)
+            {
+                int init = TryInitialValue(p, v, out int iv) ? iv : 0;
+                string key = Lit.Str(v.Name);
+                w.Open($"public static int Get_{v.Name}(Creature? owner)")
+                 .Line("if (owner is null) return 0;")
+                 .Line($"Dictionary<string, int> bag = __PrivateBag(owner, {(v.Global ? "true" : "false")});")
+                 .Line($"if (!bag.TryGetValue({key}, out int value)) {{ value = {init.ToString(CultureInfo.InvariantCulture)}; bag[{key}] = value; }}")
+                 .Line("return value;")
+                 .Close()
+                 .Line()
+                 .Open($"public static void Set_{v.Name}(Creature? owner, int value)")
+                 .Line("if (owner is null) return;")
+                 .Line($"value = {ClampExpr(v)};")
+                 .Line($"__PrivateBag(owner, {(v.Global ? "true" : "false")})[{key}] = value;")
+                 .Close()
+                 .Line();
+            }
+        }
+
+        // 重置：公共非全局 / 私有非全局每场战斗复位；全局的跨战斗保留，新开一局清空。
+        var publicCombat = publicVars.Where(v => !v.Global).ToList();
+        var privateCombat = privateVars.Where(v => !v.Global).ToList();
         w.Line("/// <summary>战斗开始时调用：把「本场战斗」作用域的变量复位（全局的不动）。</summary>")
-         .Open("public static void ResetCombat()")
-         .Line(combat.Count == 0 ? "// 没有「本场战斗」作用域的变量" : string.Join(" ", combat.Select(ResetLine)))
-         .Close()
-         .Line();
-        if (run.Count > 0)
+         .Open("public static void ResetCombat()");
+        if (privateCombat.Count > 0)
+            w.Line("__privateValues = new System.Runtime.CompilerServices.ConditionalWeakTable<Creature, Dictionary<string, int>>();");
+        foreach (var v in publicCombat) w.Line(ResetLine(v));
+        if (publicCombat.Count == 0 && privateCombat.Count == 0) w.Line("// 没有「本场战斗」作用域的变量");
+        w.Close().Line();
+
+        bool hasGlobal = vars.Any(v => v.Global);
+        if (hasGlobal)
         {
             w.Line("private static string __runKey = \"\";")
              .Line()
@@ -69,11 +122,12 @@ public static class ForgeVarsGen
              .Line("if (string.IsNullOrEmpty(key) || !string.Equals(__runKey, key, StringComparison.Ordinal)) ResetRun(key);")
              .Close()
              .Line()
-             .Open("public static void ResetRun(string key)")
-             .Line(run.Count == 0
-                 ? "ResetCombat();"
-                 : string.Join(" ", run.Select(ResetLine)) + (combat.Count == 0 ? "" : " " + string.Join(" ", combat.Select(ResetLine))))
-             .Line("__runKey = key;")
+             .Open("public static void ResetRun(string key)");
+            if (privateVars.Count > 0)
+                w.Line("__privateValues = new System.Runtime.CompilerServices.ConditionalWeakTable<Creature, Dictionary<string, int>>();")
+                 .Line("__privateGlobal.Clear();");
+            foreach (var v in publicVars) w.Line(ResetLine(v));
+            w.Line("__runKey = key;")
              .Close()
              .Close();
         }
@@ -85,7 +139,6 @@ public static class ForgeVarsGen
              .Close()
              .Close();
         }
-
         return w.ToString();
 
         string ResetLine(VarSpec v) =>
@@ -209,9 +262,10 @@ public static class ForgeVarsGen
     public static string ResetPreview(CharacterProfile p, VarSpec v)
     {
         string where = v.Global ? "新开一局时" : "每场战斗开始时";
+        string who = v.Private ? "（每个单位各自）" : "（全角色一份）";
         if (TryInitialValue(p, v, out int n))
-            return $"{where}复位为 {n.ToString(CultureInfo.InvariantCulture)}。";
-        return $"{where}复位为 0（初值公式里有 X / Y / 内置读数 / 非固定值参数，生成时折不出常数）。";
+            return $"{where}{who}复位为 {n.ToString(CultureInfo.InvariantCulture)}。";
+        return $"{where}{who}复位为 0（初值公式里有 X / Y / 内置读数 / 非固定值参数，生成时折不出常数）。";
     }
 
     /// <summary>

@@ -198,6 +198,7 @@ public static class ForgeEffectBridge
             // V0.3.16：变量写操作（没有这两个键的老图 = 没选变量 / 加）
             WriteVar = node.Get("WriteVar").Trim(),
             WriteOp = EffectSpec.NormalizeVarOp(node.Get("WriteOp")),
+            VarTarget = node.Get("VarTarget", "Self").Trim(),
         };
 
         // ---- 数值（老图的默认值是 6，见 ForgeGraphGen.EmitEffect 里的 Resolve(..., "Amount", 6)）----
@@ -258,6 +259,7 @@ public static class ForgeEffectBridge
         var e = node.EffectSpec;
         if (e is null) return;
         node.SetField("Effect", e.Kind);
+        node.SetField("VarTarget", e.VarTarget);
         node.SetField("PowerId", (e.PowerId ?? "").Trim());
         node.SetField("Amount", AmountTextOf(e));
         node.SetField("Times", CountText(e.TimesFormula, e.Times));

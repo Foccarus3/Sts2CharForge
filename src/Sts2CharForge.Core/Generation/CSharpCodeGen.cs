@@ -9837,27 +9837,169 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// <c>+= / -= / = 0</c> 四种写法。值一律先转 <c>int</c>（小数截断）。</para>
     /// <para>变量名在变量页里找不到时只写一行注释、不生成编译不过的代码；这个组合由校验器**报错**拦住。</para>
     /// </summary>
-    public static string VarWriteLine(CharacterProfile p, EffectSpec e, string amountExpr)
+    public static string VarWriteLine(CharacterProfile p, EffectSpec e, string amountExpr, string? ownerExpr = null)
     {
         string cls = ForgeVarsGen.ClassName(Naming.From(p));
         string name = (e.WriteVar ?? "").Trim();
         if (name.Length == 0)
             return "// ⚠「变量」效果没有选变量（变量页里的名字）：这一条不生成（校验器会报错）";
-        if (!p.Variables.Any(v => v is not null && string.Equals(v.Name, name, StringComparison.Ordinal)))
+        var vr = p.Variables.FirstOrDefault(v => v is not null && string.Equals(v.Name, name, StringComparison.Ordinal));
+        if (vr is null)
             return $"// ⚠ 变量「{name}」不在变量页里（可能改名 / 删除了）：这一条不生成（校验器会报错）";
         string val = $"(int)({amountExpr})";
         string shown = e.UsesAmountFormula ? e.AmountFormulaText : e.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        if (!vr.Private)
+        {
+            // 公共变量：全角色一份，和旧行为一致（对象栏对它没有意义，校验器会提醒）。
+            return e.WriteOp switch
+            {
+                "Sub" => $"{cls}.{name} -= {val};   // 公共变量 {name} 减 {shown}",
+                "Mul" => $"{cls}.{name} *= {val};   // 公共变量 {name} 乘 {shown}",
+                "Div" => $"{cls}.{name} = ({val}) == 0 ? {cls}.{name} : {cls}.{name} / ({val});   // 公共变量 {name} 除以 {shown}（除数为 0 时不变）",
+                "Set" => $"{cls}.{name} = {val};   // 公共变量 {name} 设为 {shown}",
+                "Clear" => $"{cls}.{name} = 0;   // 公共变量 {name} 清零",
+                _ => $"{cls}.{name} += {val};   // 公共变量 {name} 加 {shown}",
+            };
+        }
+        if (string.IsNullOrWhiteSpace(ownerExpr))
+            return "// ⚠「变量」是私有变量，但这条效果没有对象（旧存档默认对象会在调用方补成「自己」）";
+        string owner = ownerExpr.Trim();
+        string get = $"{cls}.Get_{name}({owner})";
         return e.WriteOp switch
         {
-            "Sub" => $"{cls}.{name} -= {val};   // 变量 {name} 减 {shown}",
-            // 乘 / 除（V0.3.20）：除法的值可能是 0（公式算出来），不能直接 `/=` ——
-            // 用条件表达式，除数为 0 时保持原值（和「0 = 不生效」同一个意思）。
-            "Mul" => $"{cls}.{name} *= {val};   // 变量 {name} 乘 {shown}",
-            "Div" => $"{cls}.{name} = ({val}) == 0 ? {cls}.{name} : {cls}.{name} / ({val});   // 变量 {name} 除以 {shown}（除数为 0 时不变）",
-            "Set" => $"{cls}.{name} = {val};   // 变量 {name} 设为 {shown}",
-            "Clear" => $"{cls}.{name} = 0;   // 变量 {name} 清零",
-            _ => $"{cls}.{name} += {val};   // 变量 {name} 加 {shown}",
+            "Sub" => $"{cls}.Set_{name}({owner}, {get} - {val});   // 私有变量 {name} 减 {shown}",
+            "Mul" => $"{cls}.Set_{name}({owner}, {get} * {val});   // 私有变量 {name} 乘 {shown}",
+            "Div" => $"{cls}.Set_{name}({owner}, ({val}) == 0 ? {get} : {get} / ({val}));   // 私有变量 {name} 除以 {shown}（除数为 0 时不变）",
+            "Set" => $"{cls}.Set_{name}({owner}, {val});   // 私有变量 {name} 设为 {shown}",
+            "Clear" => $"{cls}.Set_{name}({owner}, 0);   // 私有变量 {name} 清零",
+            _ => $"{cls}.Set_{name}({owner}, {get} + {val});   // 私有变量 {name} 加 {shown}",
         };
+    }
+
+    /// <summary>
+    /// V0.3.200：卡牌链上的「变量」效果。私有变量按作用对象写（多目标逐目标算公式）；公共变量只写一份。
+    /// </summary>
+    private static void EmitVarWriteCard(CodeWriter w, CharacterProfile p, EffectSpec e, string fallbackAmount)
+    {
+        var vr = p.Variables.FirstOrDefault(v => v is not null && string.Equals(v.Name, (e.WriteVar ?? "").Trim(), StringComparison.Ordinal));
+        if (vr is null)
+        {
+            w.Line(VarWriteLine(p, e, fallbackAmount));
+            return;
+        }
+        string side = string.IsNullOrWhiteSpace(e.VarTarget) ? "Self" : e.VarTarget.Trim();
+        if (!vr.Private)
+        {
+            // 公共变量：一份；对象栏只用于校验提示。
+            w.Line(VarWriteLine(p, e, fallbackAmount));
+            return;
+        }
+        if (string.Equals(side, "PublicVar", StringComparison.Ordinal))
+        {
+            w.Line($"// ⚠ 变量「{vr.Name}」是私有变量，不能选「对公共变量」：这一条不生成（校验器会报错）");
+            return;
+        }
+        EmitVarWriteTargets(w, p, e, fallbackAmount, "base.Owner.Creature", "cardPlay.Target", "base.CombatState.HittableEnemies");
+    }
+
+    /// <summary>状态链入口（CustomPowerGen 用；Owner 是 Creature）。</summary>
+    public static void EmitVarWritePower(CodeWriter w, CharacterProfile p, EffectSpec e, string amount)
+        => EmitVarWritePlain(w, p, e, amount, "base.Owner", "base.Owner.CombatState.HittableEnemies");
+
+    /// <summary>V0.3.200：遗物 / 药水 / 状态链的「变量」效果（没有 cardPlay.Target）。</summary>
+    private static void EmitVarWritePlain(CodeWriter w, CharacterProfile p, EffectSpec e, string fallbackAmount,
+        string selfExpr, string enemiesExpr)
+    {
+        var vr = p.Variables.FirstOrDefault(v => v is not null && string.Equals(v.Name, (e.WriteVar ?? "").Trim(), StringComparison.Ordinal));
+        if (vr is null || !vr.Private)
+        {
+            w.Line(VarWriteLine(p, e, fallbackAmount));
+            return;
+        }
+        if (string.Equals(e.VarTarget, "PublicVar", StringComparison.Ordinal))
+        {
+            w.Line($"// ⚠ 变量「{vr.Name}」是私有变量，不能选「对公共变量」：这一条不生成（校验器会报错）");
+            return;
+        }
+        EmitVarWriteTargets(w, p, e, fallbackAmount, selfExpr, null, enemiesExpr);
+    }
+
+    /// <summary>私有变量按对象展开：自己 / 指定友方 / 所有友方 / 指定敌人 / 所有敌人 / 全体单位 / 随机敌人。</summary>
+    private static void EmitVarWriteTargets(CodeWriter w, CharacterProfile p, EffectSpec e, string fallbackAmount,
+        string selfExpr, string? cardTargetExpr, string enemiesExpr)
+    {
+        string side = string.IsNullOrWhiteSpace(e.VarTarget) ? "Self" : e.VarTarget.Trim();
+        if (string.Equals(side, "PublicVar", StringComparison.Ordinal))
+        {
+            w.Line("// ⚠ 私有变量不能选「对公共变量」：这一条不生成（校验器会报错）");
+            return;
+        }
+        string LineFor(string owner) => VarWriteLine(p, e, VarWriteAmount(p, e, fallbackAmount, owner), owner);
+        switch (side)
+        {
+            case "AllEnemies":
+                w.Open($"foreach (Creature __varUnit in {enemiesExpr})").Line(LineFor("__varUnit")).Close();
+                break;
+            case "AllAllies":
+                w.Open($"if ({selfExpr}.CombatState is not null)")
+                 .Open($"foreach (Creature __varUnit in {selfExpr}.CombatState.Allies.Where({AllyLoopWhere(e, selfExpr)}).ToList())")
+                 .Line(LineFor("__varUnit"))
+                 .Close()
+                 .Close();
+                break;
+            case "AllUnits":
+                w.Open($"if ({selfExpr}.CombatState is not null)")
+                 .Open($"foreach (Creature __varUnit in {selfExpr}.CombatState.Creatures.Where(c => c.IsAlive).ToList())")
+                 .Line(LineFor("__varUnit"))
+                 .Close()
+                 .Close();
+                break;
+            case "RandomEnemies":
+                w.Line($"List<Creature> __varFoes = {enemiesExpr}.ToList();")
+                 .Open("if (__varFoes.Count > 0)")
+                 .Line($"Creature __varUnit = {selfExpr}.CombatState?.RunState?.Rng.CombatTargets.NextItem(__varFoes) ?? __varFoes[0];")
+                 .Line(LineFor("__varUnit"))
+                 .Close();
+                break;
+            case "Enemy":
+                if (cardTargetExpr is not null)
+                    w.Open($"if ({cardTargetExpr} is not null)").Line(LineFor(cardTargetExpr)).Close();
+                else
+                    w.Open("").Line($"Creature? __varUnit = {enemiesExpr}.FirstOrDefault();")
+                     .Open("if (__varUnit is not null)").Line(LineFor("__varUnit")).Close().Close();
+                break;
+            case "Ally":
+                w.Line(LineFor(cardTargetExpr ?? selfExpr));
+                break;
+            default:
+                w.Line(LineFor(selfExpr));
+                break;
+        }
+    }
+
+    /// <summary>锻造图入口：对象来自【对象】节点 / 效果自己的 VarTarget。</summary>
+    public static void EmitVarWriteForge(CodeWriter w, CharacterProfile p, EffectSpec e, string amount,
+        string selfExpr, string targetExpr, string enemiesExpr)
+    {
+        var vr = p.Variables.FirstOrDefault(v => v is not null && string.Equals(v.Name, (e.WriteVar ?? "").Trim(), StringComparison.Ordinal));
+        if (vr is null || !vr.Private)
+        {
+            w.Line(VarWriteLine(p, e, amount));
+            return;
+        }
+        EmitVarWriteTargets(w, p, e, amount, selfExpr, targetExpr, enemiesExpr);
+    }
+
+    /// <summary>私有变量写操作的数值：公式按「这个对象」现算（默认自己）。</summary>
+    private static string VarWriteAmount(CharacterProfile p, EffectSpec e, string fallback, string ownerExpr)
+    {
+        string text = EffectSpec.FormulaText(e.AmountFormula);
+        if (text.Length == 0) return fallback;
+        var root = ForgeFormula.TryParse(text, out _);
+        if (root is null) return fallback;
+        string? expr = ForgeFormula.Emit(root,
+            ForgeFormula.InlineResolver(p, "base.Owner", ownerExpr, null, varOwnerExpr: ownerExpr), out _);
+        return expr ?? fallback;
     }
 
     /// <summary>
@@ -10759,7 +10901,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // V0.3.16：变量写操作（卡牌链 —— 值走 amt，公式已在 EmitCardEffectOnce 里算好）
             case "VarWrite":
-                w.Line(VarWriteLine(p, e, amt));
+                EmitVarWriteCard(w, p, e, amt);
                 break;
 
             // 播放上传的音频文件（V0.2.155）：Godot AudioStreamPlayer（不走 FMOD —— 模组注册不了 FMOD 事件）
@@ -15146,7 +15288,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // V0.3.16：变量写操作（遗物链 —— amt 已是内联公式 / 固定值）
             case "VarWrite":
-                w.Line(VarWriteLine(p, e, amt));
+                EmitVarWritePlain(w, p, e, amt, "base.Owner.Creature", "base.Owner.Creature.CombatState.HittableEnemies");
                 break;
 
             // 播放上传的音频文件（V0.2.155）：Godot AudioStreamPlayer，同样不需要 choiceContext / 目标
@@ -16893,7 +17035,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // V0.3.16：变量写操作（药水链 —— 同遗物链，amt 是内联公式 / 固定值）
             case "VarWrite":
-                w.Line(VarWriteLine(p, e, amt));
+                EmitVarWritePlain(w, p, e, amt, "base.Owner.Creature", "base.Owner.Creature.CombatState.HittableEnemies");
                 break;
 
             // 播放上传的音频文件（V0.2.155）：药水上也能放

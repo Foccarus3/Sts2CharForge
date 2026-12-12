@@ -1153,6 +1153,7 @@ public sealed class ForgeCanvasView : Grid
             "Hits" => spec.ShowForgeRepeatBox,
             "Chance" => spec.ShowChanceRowForge,
             "TargetSide" => true,                               // 「作用对象」这一栏现在也在（改过才接管目标）
+            "VarTarget" => string.Equals(effectKind, "VarWrite", StringComparison.Ordinal),   // V0.3.200：变量效果自己的对象
             "PowerId" or "SpawnCardId" or "SpawnTo" or "CardPick" => true,
             "PotionPick" => spec.UsesPotionOptions,
             "PotionId" => spec.ShowPotionPicker,

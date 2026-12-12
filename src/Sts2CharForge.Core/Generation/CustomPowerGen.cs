@@ -2346,7 +2346,7 @@ public static class CustomPowerGen
 
             // V0.3.16：变量写操作（状态链 —— amt 已按「数值公式 / 层数 / 固定值」算好）
             case "VarWrite":
-                if (p is not null) w.Line(CSharpCodeGen.VarWriteLine(p, e, amt));
+                if (p is not null) CSharpCodeGen.EmitVarWritePower(w, p, e, amt);
                 else w.Line("// ⚠「变量」效果缺少角色配置：这一条不生成");
                 break;
 

@@ -1249,7 +1249,7 @@ public static class EffectCatalog
         // 计数器写操作：+ / - / = / 清零。数值走「数值（公式）」那一栏（可引用别的变量 / 参数 / X、Y / 内置读数），
         // 生成一句 `<角色>Vars.<变量> += (int)(…);` —— 夹取（允许负数 / 上限）由变量属性的 setter 负责。
         // 它**不声明卡牌动态变量**（见 CSharpCodeGen.NoDynamicVarKind），也不会出现在「下回合生效」里。
-        new EffectKindOption(Kind: "VarWrite", Display: "变量（+ / - / = / 清零）", Unit: "点", Min: -999, Max: 999, NeedsTarget: false),
+        new EffectKindOption(Kind: "VarWrite", Display: "变量（+ / - / = / 清零）", Unit: "点", Min: -999, Max: 999, NeedsTarget: true),
     };
 
     /// <summary>
@@ -2596,6 +2596,9 @@ public static class EffectCatalog
     public static IReadOnlyList<string> TargetSides { get; } =
         new[] { "Self", "Ally", "AllAllies", "Enemy", "RandomEnemies", "AllEnemies", "AllUnits" };
 
+    /// <summary>V0.3.200：「变量」效果的额外对象档 —— 公共变量（全角色一份，不需要单位）。</summary>
+    public const string PublicVarTarget = "PublicVar";
+
     /// <summary>
     /// V0.2.306（用户要求「让回能和获得金币的对象能指定队友」）：
     /// 「获得能量 / 获得金币」作用在**玩家**身上，所以只有这三档说得通（自己 / 指定队友 / 全部友方）——
@@ -2615,6 +2618,9 @@ public static class EffectCatalog
         // V0.3.187：抽牌 / 生成卡牌也作用在玩家身上 → 只给「自己 / 指定队友 / 全部友方」三档
         //（「单体敌人 / 全体敌人」摆出来只会让人选一个根本做不到的东西）。
         var baseList = kind is "Energy" or "Gold" or "Draw" or "GenerateCard" ? PlayerOnlyTargetSides : TargetSides;
+        // V0.3.200：「变量」效果多一档「对公共变量」；私有变量必须选单位，公共变量选这一档。
+        if (string.Equals(kind, "VarWrite", StringComparison.Ordinal))
+            baseList = baseList.Concat(new[] { PublicVarTarget }).ToList();
         // V0.3.104：插件 units[].kinds 决定它能不能进这种效果的「作用对象」。
         // 插件效果自己的 emit 是固定字符串，不适用编辑器的作用对象，保持只给内置档位。
         if (kind is not null && Plugins.PluginRegistry.EffectOf(kind) is null)
@@ -2646,6 +2652,7 @@ public static class EffectCatalog
             "RandomEnemies" => "随机敌人",
             "AllEnemies" => "全部敌人",
             "AllUnits" => "全体单位",
+            "PublicVar" => "对公共变量",
             var other => other,
         };
     }
@@ -2659,7 +2666,8 @@ public static class EffectCatalog
     /// 名单和生成端逐条对应：伤害 / 格挡 / 回复生命 / 失去生命 / 最大生命 / 施加增益减益 / 临时增益 / 击晕。
     /// </summary>
     public static bool SupportsAllUnits(string? kind) =>
-        kind is "Damage" or "Block" or "Heal" or "HpLoss" or "MaxHp" or "ApplyPower" or "TempPower" or "Stun";
+        kind is "Damage" or "Block" or "Heal" or "HpLoss" or "MaxHp" or "ApplyPower" or "TempPower" or "Stun"
+            or "VarWrite";
 
     /// <summary>
     /// 「全体单位」在**自定义状态（能力）的触发时机**那条链上真的实现了的种类（V0.2.132）。

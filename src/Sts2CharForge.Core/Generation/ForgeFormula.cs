@@ -1032,8 +1032,9 @@ public static class ForgeFormula
     ///     （<c>__fgPlayer</c> → <c>base.Owner</c>、<c>__fgSelf</c> → <c>base.Owner.Creature</c>、
     ///      <c>__fgTarget</c> → <paramref name="playTargetExpr"/>，传 null 表示这个场合没有「打出的目标」）。
     /// </summary>
-    public static Func<string, string?> ConditionResolver(CharacterProfile p, string? playTargetExpr)
-        => InlineResolver(p, "base.Owner", "base.Owner.Creature", playTargetExpr);
+    public static Func<string, string?> ConditionResolver(CharacterProfile p, string? playTargetExpr,
+        string? varOwnerExpr = null)
+        => InlineResolver(p, "base.Owner", "base.Owner.Creature", playTargetExpr, varOwnerExpr);
 
     /// <summary>
     /// **全内联**解析器（V0.2.164：「数值公式」铺到遗物 / 药水 / 自定义状态那三条链）：
@@ -1046,7 +1047,7 @@ public static class ForgeFormula
     /// 传「可打的第一个敌人」；传 null = 这个场合没有目标，参数会退化成 <c>null</c>，校验器会先拦住）。
     /// </summary>
     public static Func<string, string?> InlineResolver(CharacterProfile p, string playerExpr, string selfExpr,
-        string? targetExpr) => id => id switch
+        string? targetExpr, string? varOwnerExpr = null) => id => id switch
     {
         "X" => $"ForgeFormulaRuntime.Energy({playerExpr})",
         "Y" => $"ForgeFormulaRuntime.Stars({playerExpr})",
@@ -1055,7 +1056,9 @@ public static class ForgeFormula
             // V0.3.14：变量页里定义的变量（可读写计数器）→ 直接读生成的容器类
             : (p.Variables.FirstOrDefault(x => x is not null
                     && string.Equals((x.Name ?? "").Trim(), id, StringComparison.Ordinal)) is { } vr
-                ? $"{Naming.From(p).CharClass}Vars.{vr.Name}"
+                ? (vr.Private
+                    ? $"{Naming.From(p).CharClass}Vars.Get_{vr.Name}({varOwnerExpr ?? selfExpr})"
+                    : $"{Naming.From(p).CharClass}Vars.{vr.Name}")
                 : (p.CustomParams.FirstOrDefault(x => x is not null
                     && string.Equals(ParamNames.Normalize(x.Name), id, StringComparison.OrdinalIgnoreCase)) is { } param
                 ? InlineParam(param, playerExpr, selfExpr, targetExpr, p)
@@ -1082,7 +1085,7 @@ public static class ForgeFormula
     /// 内置量写成 <c>__fgPlayer</c> / <c>__fgSelf</c> 的表达式，所以生成端的「用到才声明」那套
     /// （见 <see cref="ForgeGraphGen.EmitCardFormulaPrologue"/>）会自动把那两个变量补上 —— 不用另改。
     /// </summary>
-    public static Func<string, string?> CardResolver(CharacterProfile p) => id => id switch
+    public static Func<string, string?> CardResolver(CharacterProfile p, string? varOwnerExpr = null) => id => id switch
     {
         "X" => "__X",
         "Y" => "__Y",
@@ -1092,7 +1095,9 @@ public static class ForgeFormula
             // 卡牌走的是这个 CardResolver —— 不补的话 `cnt + 3` 会退回「动态变量 Value」）
             : (p.Variables.FirstOrDefault(x => x is not null
                     && string.Equals((x.Name ?? "").Trim(), id, StringComparison.Ordinal)) is { } vr
-                ? $"{Naming.From(p).CharClass}Vars.{vr.Name}"
+                ? (vr.Private
+                    ? $"{Naming.From(p).CharClass}Vars.Get_{vr.Name}({varOwnerExpr ?? "base.Owner.Creature"})"
+                    : $"{Naming.From(p).CharClass}Vars.{vr.Name}")
                 : (p.CustomParams.Any(x => x is not null && string.Equals(ParamNames.Normalize(x.Name), id, StringComparison.OrdinalIgnoreCase))
                     ? ParamVar(id)
                     : null)),

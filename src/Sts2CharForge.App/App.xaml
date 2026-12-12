@@ -426,6 +426,20 @@
                           </ComboBox.ItemTemplate>
                           </ComboBox>
 
+                <!-- V0.3.200：「变量」效果自己的对象（含「对公共变量」；私有变量按它写） -->
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="变量对象（私有变量对谁生效）" Style="{StaticResource Label}"
+                           Visibility="{Binding IsVarWrite, Converter={StaticResource BoolToVis}}"/>
+                <ComboBox Grid.Row="2" Grid.Column="1" Style="{StaticResource Pick}"
+                          Visibility="{Binding IsVarWrite, Converter={StaticResource BoolToVis}}"
+                          ItemsSource="{Binding VarTargetChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                          SelectedItem="{Binding VarTarget}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Converter={StaticResource TargetSideName}}"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+
                 <!-- 需求右侧④：「全部友方（可以选择包不包括召唤物）」—— 只有选了「全部友方」才摆这一行。
                      默认（不勾）= 老行为：同一边的玩家单位全算（含召唤物），生成的过滤条件与 V0.2.131 逐字节相同。
                      这一行对**五条链**都显示（共用表），锻造节点图那边映射成【对象】的「全部友方（只剩自己）」。 -->

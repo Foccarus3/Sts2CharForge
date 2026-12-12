@@ -19,6 +19,7 @@ public sealed class VarSpec : SpecBase
     private string _name = "";
     private string _note = "";
     private string _formula = "";
+    private bool _private = true;
     private bool _global;
     private bool _allowNegative;
     private int _max = int.MaxValue;
@@ -40,8 +41,25 @@ public sealed class VarSpec : SpecBase
         set { if (Set(ref _formula, (value ?? "").Trim())) Raise(nameof(Display)); }
     }
 
+    /// <summary>
+    /// V0.3.200：勾选 = **私有变量**（每个单位一份独立值；默认勾选）。
+    /// 不勾 = **公共变量**（全角色一份，所有单位共享；沿用原来的静态字段行为）。
+    /// 私有变量的读写要带对象（变量效果里选「作用对象」；没选的旧效果默认「自己」）。
+    /// </summary>
+    public bool Private
+    {
+        get => _private;
+        set { if (Set(ref _private, value)) { Raise(nameof(Display)); Raise(nameof(ResetScopeZh)); } }
+    }
+
     /// <summary>☑ 全局 = 本局内跨战斗保留（新开一局清零）。</summary>
     public bool Global { get => _global; set => Set(ref _global, value); }
+
+    /// <summary>界面用：这个变量重置范围的说明。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ResetScopeZh => Private
+        ? (Global ? "私有（每个单位独立，本局内跨战斗保留）" : "私有（每个单位独立，每场战斗复位）")
+        : (Global ? "公共（全角色一份，本局内跨战斗保留）" : "公共（全角色一份，每场战斗复位）");
 
     /// <summary>计数器是否允许变成负数（默认不勾 = 递减到 0 就停）。</summary>
     public bool AllowNegative { get => _allowNegative; set => Set(ref _allowNegative, value); }
@@ -83,7 +101,7 @@ public sealed class VarSpec : SpecBase
     /// <summary>列表里显示的那行字。</summary>
     public string Display => Name.Length == 0
         ? "（未命名）"
-        : $"{Name} = {(Formula.Length == 0 ? "0" : Formula)}{(Global ? "  [本局]" : "")}";
+        : $"{Name} = {(Formula.Length == 0 ? "0" : Formula)}{(Global ? "  [本局]" : "")}{(Private ? "  [私有]" : "  [公共]")}";
 
     /// <summary>输入框前的标签（界面固定跟一个「=」）。</summary>
     public string Label => Name.Length == 0 ? "?" : Name;
