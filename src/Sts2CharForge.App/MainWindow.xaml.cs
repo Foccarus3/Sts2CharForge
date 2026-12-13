@@ -28537,6 +28537,24 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				dpSrc.Contains("CreatureCmd.Damage(choiceContext, __fgFoe, (6m), ValueProp.Unpowered, __fgSelf")
 				&& !dpSrc.Contains("DamageCmd.Attack"), "用 CreatureCmd.Damage");
 		}
+		// ===== V0.3.208：回手钩子里的「本回合还没打出过这张牌」要排除当前这一手 =====
+		{
+			var rp = ProfileFactory.Sample();
+			var rc = new CardSpec { Name = "自检回手条件", ClassName = "UiCheckSelfReturnCond", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			rc.Effects.Add(new EffectSpec
+			{
+				Kind = "ReturnSelfToHand",
+				Amount = 1m,
+				Condition = new ConditionSpec { Kind = "NotPlayedThisTurn" },
+			});
+			rp.Cards.Add(rc);
+			string rsrc = CSharpCodeGen.CardSource(rp, rc, rp.Cards.Count - 1);
+			Check("V0.3.208：AfterCardPlayedLate 里「本回合还没打出过这张牌」排除当前 cardPlay",
+				rsrc.Contains("e.CardPlay.Card == this && e.CardPlay != cardPlay"), "排除了当前这一手");
+			Check("V0.3.208：（对照）普通条件表达式仍不排除当前 cardPlay（OnPlay / IsPlayable 语义不变）",
+				CSharpCodeGen.ConditionExpr(new ConditionSpec { Kind = "NotPlayedThisTurn" }, CSharpCodeGen.CondCtx.Card)
+					.Contains("e.CardPlay.Card == this &&"), "普通条件没变");
+		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",
 			text39.Contains("AfterPowerAmountChanged") && text39.Contains("(power is StrengthPower)"), "按状态过滤");

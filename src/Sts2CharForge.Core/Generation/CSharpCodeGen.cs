@@ -1122,7 +1122,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     private static string CountersClassForConditions() =>
         (_formulaOwner is { } fo ? Naming.From(fo).CharClass : Naming.CurrentCharClass) + "ForgeCombatCounters";
 
-    public static string ConditionExpr(ConditionSpec c, CondCtx ctx, bool inOnPlay = false, string? fatalExprOverride = null)
+    public static string ConditionExpr(ConditionSpec c, CondCtx ctx, bool inOnPlay = false, string? fatalExprOverride = null,
+        bool excludeCurrentPlay = false)
     {
         // 「自己」= 哪个生物；战斗状态；玩家（额外资源量在玩家身上）
         string ownerCreature = ctx == CondCtx.Power ? "base.Owner" : "base.Owner.Creature";
@@ -1246,9 +1247,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         return c.Kind switch
         {
             "NotPlayedThisTurn" =>
-                $"{st} is not null && !CombatManager.Instance.History.CardPlaysFinished.Any(e => e.CardPlay.Card == this && e.HappenedThisTurn({st}))",
+                $"{st} is not null && !CombatManager.Instance.History.CardPlaysFinished.Any(e => e.CardPlay.Card == this{(excludeCurrentPlay ? " && e.CardPlay != cardPlay" : "")} && e.HappenedThisTurn({st}))",
             "NotPlayedThisCombat" =>
-                "!CombatManager.Instance.History.CardPlaysFinished.Any(e => e.CardPlay.Card == this)",
+                $"!CombatManager.Instance.History.CardPlaysFinished.Any(e => e.CardPlay.Card == this{(excludeCurrentPlay ? " && e.CardPlay != cardPlay" : "")})",
             "PlayedAtLeast" =>
                 $"{st} is not null && CombatManager.Instance.History.CardPlaysFinished.Count(e => e.Actor == {ownerCreature} && e.HappenedThisTurn({st})) {(inverted ? "<" : ">=")} {ni}",
             "HandAtLeast" => inverted ? $"{hand}.Count() < {ni}" : $"{hand}.Count() >= {ni}",
@@ -1400,7 +1401,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         $"double __chanceRoll = {ownerExpr}.RunState.Rng.Niche.NextDouble() * 100.0;   // 概率生效：同组效果共用这一次掷骰";
 
     internal static string? EffectConditionGuard(EffectSpec e, CondCtx ctx, bool inOnPlay = false,
-        Dictionary<EffectSpec, (double Start, double End)>? chanceSlices = null, string? fatalExprOverride = null)
+        Dictionary<EffectSpec, (double Start, double End)>? chanceSlices = null, string? fatalExprOverride = null,
+        bool excludeCurrentPlay = false)
     {
         string player = ctx == CondCtx.Power ? "base.Owner.Player" : "base.Owner";
         var parts = new List<string>();
@@ -1415,7 +1417,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             && !string.Equals(e.Condition.Kind, "Fatal", StringComparison.Ordinal)
             && !ConditionFormulaNeedsPlayTarget(_formulaOwner, e.Condition);
         if (e.Condition is not null && !e.Condition.IsNone && !gatedByPlayable)
-            parts.Add(ConditionExpr(e.Condition, ctx, inOnPlay, fatalExprOverride));
+            parts.Add(ConditionExpr(e.Condition, ctx, inOnPlay, fatalExprOverride, excludeCurrentPlay));
         // 概率生效：本体自己也是这么掷的（例：Orobas 的 base.Rng.NextFloat() < 0.333f）。
         // 这里用 run 的通用随机数（Rng.Niche），保证同一局里可复现、也不跟抽牌/选目标抢随机序列。
         // 写了「概率公式」的那条（用户要求⑦ 批次 3）：百分比现算 → **自己独立判一次**
@@ -7337,7 +7339,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string comment = EffectGuardComment(e);
             if (comment.Length > 0) w.Line("// " + comment);
             w.Line(SelfContainedMarker(e));
-            string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true, fatalExprOverride: "__fgFatalThisPlay");
+            // V0.3.208（用户报「本回合还没打出过这张牌 + 回手」永远不成立）：
+            // 这个钩子跑在 CardPlayFinished 之后，当前这一手已经在历史里；「还没打出过」必须把它排除，
+            // 否则恒为 false。其它链 / IsPlayable 里的同名条件仍按原语义 include 当前记录。
+            string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true,
+                fatalExprOverride: "__fgFatalThisPlay", excludeCurrentPlay: true);
             if (guard is not null) w.Open(guard);
             w.Open("if (cardPlay is not null && cardPlay.Card == this && base.Pile is not null && base.Pile.Type != PileType.Hand)");
             w.Line("await CardPileCmd.Add(this, PileType.Hand);");
