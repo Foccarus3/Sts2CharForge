@@ -11408,6 +11408,59 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		}
 	}
 
+	/// <summary>
+	/// V0.3.210：选人界面背景视频。MP4/MKV/WEBM/... 自动转成 Godot 能播的 .ogv；
+	/// 已经是 .ogv 就直接用。循环 / 静音 / 速率由 ArtSpec 的三个字段控制。
+	/// </summary>
+	private async void OnPickArtVideo(object sender, RoutedEventArgs e)
+	{
+		var dlg = new Microsoft.Win32.OpenFileDialog
+		{
+			Title = "选择选人界面背景视频",
+			Filter = "视频 (*.mp4;*.mkv;*.webm;*.mov;*.ogv;*.avi;*.flv;*.gif)|*.mp4;*.mkv;*.webm;*.mov;*.ogv;*.avi;*.flv;*.gif|所有文件 (*.*)|*.*",
+		};
+		if (dlg.ShowDialog(this) != true) return;
+		string src = dlg.FileName;
+		try
+		{
+			SetStatus("背景视频：正在探测 / 转码（MP4 需要转成 Ogg Theora，可能需要几十秒）…");
+			var result = await System.Threading.Tasks.Task.Run(() =>
+			{
+				string ogv = VideoTranscode.ToOgv(src, out bool hasAudio);
+				return (ogv, hasAudio);
+			});
+			_profile.Art.SelectBackgroundVideo = result.ogv;
+			_profile.Art.SelectVideoHasAudio = result.hasAudio;
+			PersistArtChange("「选人界面背景大图」已设置视频：" + result.ogv
+				+ "（循环=" + (_profile.Art.SelectVideoLoop ? "开" : "关")
+				+ "，静音=" + (_profile.Art.SelectVideoMute ? "开" : "关")
+				+ "，速率=" + _profile.Art.SelectVideoSpeed.ToString("0.###") + "x）");
+			RefreshArtListSelection();
+		}
+		catch (Exception ex)
+		{
+			SetStatus("背景视频处理失败：" + ex.Message);
+			MessageBox.Show(this, ex.Message, "背景视频处理失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+		}
+	}
+
+	private void OnClearArtVideo(object sender, RoutedEventArgs e)
+	{
+		if (string.IsNullOrWhiteSpace(_profile.Art.SelectBackgroundVideo)) return;
+		if (!Confirm("确定清除选人界面背景视频吗？\n\n（你本机的视频文件不会被删。）", "确认清除")) return;
+		_profile.Art.SelectBackgroundVideo = null;
+		_profile.Art.SelectVideoHasAudio = true;
+		PersistArtChange("已清除「选人界面背景大图」的视频（改用静态背景图）");
+		RefreshArtListSelection();
+	}
+
+	private void RefreshArtListSelection()
+	{
+		int idx = ArtList.SelectedIndex;
+		if (idx < 0) return;
+		ArtList.SelectedIndex = -1;
+		ArtList.SelectedIndex = idx;
+	}
 	private void OnClearArt(object sender, RoutedEventArgs e)
 	{
 		object selectedItem = ArtList.SelectedItem;
@@ -35387,6 +35440,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						File.Exists(Path.Combine(path10, "cs", "StaticDeathDissolve.cs"))
 						&& File.ReadAllText(Path.Combine(path10, "cs", "StaticDeathDissolve.cs")).Contains("Dissolve")
 						&& !File.Exists(Path.Combine(text50, "cs", "StaticDeathDissolve.cs")), "消散补丁只在静态档生成");
+					// V0.3.210：选人界面背景视频（MP4 由 UI 转 OGV；这里只测生成参数）
+					var videoProbe = ProfileFactory.Sample();
+					videoProbe.Art.SelectBackgroundVideo = "x.ogv";
+					videoProbe.Art.SelectVideoLoop = false;
+					videoProbe.Art.SelectVideoMute = true;
+					videoProbe.Art.SelectVideoSpeed = 1.5m;
+					videoProbe.Art.SelectVideoHasAudio = false;
+					string vSrc = SelectBackgroundVideoGen.Source(videoProbe);
+					Check("V0.3.210：背景视频默认循环 / 不静音 / 1.0x",
+						new ArtSpec().SelectVideoLoop && !new ArtSpec().SelectVideoMute
+						&& new ArtSpec().SelectVideoSpeed == 1m, "默认值对");
+					Check("V0.3.210：背景视频生成循环 / 静音 / 速率 / 音轨参数",
+						vSrc.Contains("const bool Loop = false")
+						&& vSrc.Contains("const bool Mute = true")
+						&& vSrc.Contains("const float Speed = 1.5f")
+						&& vSrc.Contains("const bool HasAudio = false")
+						&& vSrc.Contains("p.SpeedScale = Speed"), "参数在");
 				}
 				finally
 				{
@@ -51860,6 +51930,8 @@ public sealed class ArtSlot : INotifyPropertyChanged
 
 	public string Name { get; }
 
+	/// <summary>V0.3.210：只有「选人界面背景大图」这一个槽位额外支持视频。</summary>
+	public bool IsSelectBackgroundSlot => string.Equals(Name, "选人界面背景大图", StringComparison.Ordinal);
 	public string Hint { get; }
 
 	public string Requirement { get; }

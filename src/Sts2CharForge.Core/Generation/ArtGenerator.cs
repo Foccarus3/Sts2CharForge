@@ -160,6 +160,7 @@ public static class ArtGenerator
         WriteGeneratedPowerIcons(p, projectRoot, log);
         WritePercentPowerIcons(p, projectRoot, log);   // V0.2.289：百分比状态的图标染紫
         WriteStaticCharacterScenes(p, projectRoot, log);
+        WriteSelectBackgroundVideo(p, projectRoot, log);
         WriteGrabGesture(p, projectRoot, log);
         WriteTransitionMaterial(p, projectRoot);
         WriteCardPortraits(p, projectRoot, log);
@@ -462,6 +463,54 @@ region = Rect2(0, 0, {ow}, {oh})
             log?.Invoke($"  [警告] 复制本体{what}场景失败：{ex.Message}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// V0.3.210：选人界面背景视频。把转好的 .ogv 拷进工程 video/，并生成 VideoStreamPlayer 补丁。
+    /// 没配 / 文件丢了就跳过（静态背景图照旧可用）。
+    /// </summary>
+    private static void WriteSelectBackgroundVideo(CharacterProfile p, string projectRoot, Action<string>? log)
+    {
+        string? src = p.Art.SelectBackgroundVideo;
+        if (string.IsNullOrWhiteSpace(src)) return;
+        if (!File.Exists(src))
+        {
+            log?.Invoke($"  [警告] 选人背景视频文件不存在：{src}（跳过视频，继续用静态背景图）");
+            return;
+        }
+        var n = Naming.From(p);
+        string rel = $"video/{n.CharSlug}_select_bg.ogv";
+        string dest = Path.Combine(projectRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        string copyFrom = src;
+        if (!string.Equals(Path.GetExtension(src), ".ogv", StringComparison.OrdinalIgnoreCase))
+        {
+            // 手改 JSON / 老存档可能直接存 MP4：生成时兜底转码（UI 里已经转过的话不会走到这里）。
+            try
+            {
+                copyFrom = VideoTranscode.ToOgv(src, out bool hasAudio);
+                p.Art.SelectVideoHasAudio = hasAudio;
+                log?.Invoke($"  选人背景视频：源不是 .ogv，已转码到 {copyFrom}");
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke($"  [警告] 选人背景视频转码失败：{ex.Message}（跳过视频）");
+                return;
+            }
+        }
+        try
+        {
+            File.Copy(copyFrom, dest, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"  [警告] 复制选人背景视频失败：{ex.Message}（跳过视频）");
+            return;
+        }
+        ProjectFilesGen.WriteText(Path.Combine(projectRoot, "cs", SelectBackgroundVideoGen.File + ".cs"),
+            SelectBackgroundVideoGen.Source(p));
+        log?.Invoke($"  选人背景视频：已复制到 {rel}（循环={(p.Art.SelectVideoLoop ? "开" : "关")}，"
+            + $"静音={(p.Art.SelectVideoMute ? "开" : "关")}，速率={p.Art.SelectVideoSpeed:0.###}x）");
     }
 
     /// <summary>

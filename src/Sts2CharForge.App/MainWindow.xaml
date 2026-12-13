@@ -3631,6 +3631,32 @@
                                 <Button Content="撤回清除" Padding="10,4" Margin="6,0,0,0" Click="OnUndoArt"
                                         IsEnabled="{Binding CanUndoArt}" ToolTip="{Binding UndoArtHint}"/>
                             </StackPanel>
+                            <!-- V0.3.210：选人界面背景额外支持视频（MP4 自动转 OGV） -->
+                            <StackPanel Visibility="{Binding IsSelectBackgroundSlot, Converter={StaticResource BoolToVis}}"
+                                        Margin="0,10,0,0">
+                                <Border BorderBrush="#D8E8FF" BorderThickness="1" Background="#F4F9FF" Padding="8">
+                                    <StackPanel>
+                                        <TextBlock Text="背景视频（MP4 / OGV）" FontWeight="Bold"/>
+                                        <TextBlock TextWrapping="Wrap" Foreground="#666" FontSize="11" Margin="0,2,0,4"
+                                                   Text="Godot 只能播 Ogg Theora；选 MP4 / MKV / WEBM 等会自动调用 ffmpeg 转成 .ogv（第一次转码可能需要几十秒）。没有 ffmpeg 时会提示。"/>
+                                        <WrapPanel>
+                                            <Button Content="上传视频…" Padding="10,4" Margin="0,0,8,0" Click="OnPickArtVideo"/>
+                                            <Button Content="清除视频" Padding="10,4" Click="OnClearArtVideo"/>
+                                        </WrapPanel>
+                                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#888" FontSize="11"
+                                                   Text="{Binding Profile.Art.SelectBackgroundVideo, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        <CheckBox Margin="0,6,0,0" Style="{StaticResource Check}" Content="循环播放（默认开）"
+                                                  IsChecked="{Binding Profile.Art.SelectVideoLoop, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        <CheckBox Style="{StaticResource Check}" Content="静音"
+                                                  IsChecked="{Binding Profile.Art.SelectVideoMute, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                            <TextBlock Text="播放速率（1 = 正常）" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <TextBox Style="{StaticResource Field}" Width="80"
+                                                     Text="{Binding Profile.Art.SelectVideoSpeedText, RelativeSource={RelativeSource AncestorType=Window}, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                             <Border Margin="0,12,0,0" BorderBrush="#DDD" BorderThickness="1" Height="340" Background="#FAFAFA">
                                 <!-- 有「游戏里的显示区域」的槽位：黑底 + 按那个比例画框（Viewbox 让它随面板缩放）。
                                      上传图比例不对时，这里看到的就是游戏里会留的那圈黑边；没有固定显示区域的槽位照旧只显示图片。 -->

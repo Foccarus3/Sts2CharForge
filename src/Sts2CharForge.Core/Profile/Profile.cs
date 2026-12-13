@@ -6777,6 +6777,37 @@ public sealed class ArtSpec{    public string? Icon { get; set; }
     public string? SelectIcon { get; set; }
     /// <summary>选人界面背景大图（角色背后那张大立绘）。留空则自动用静态立绘那张图。</summary>
     public string? SelectBackground { get; set; }
+
+    /// <summary>
+    /// V0.3.210：选人界面背景视频（本机 .ogv / 也可以存源 MP4 后由 UI 转码）。
+    /// Godot 只能播放 Ogg Theora，所以实际上这里应指向 .ogv；为空 = 用 <see cref="SelectBackground"/> 静态图。
+    /// </summary>
+    public string? SelectBackgroundVideo { get; set; }
+
+    /// <summary>背景视频是否循环（默认 true）。</summary>
+    public bool SelectVideoLoop { get; set; } = true;
+
+    /// <summary>背景视频是否静音（默认 false；静音时 VolumeDb 设为 -80）。</summary>
+    public bool SelectVideoMute { get; set; }
+
+    /// <summary>背景视频播放速率（默认 1.0）。</summary>
+    public decimal SelectVideoSpeed { get; set; } = 1m;
+
+    /// <summary>视频是否带音轨（转码时探测；没有音轨时 AudioTrack = -1）。</summary>
+    public bool SelectVideoHasAudio { get; set; } = true;
+
+    /// <summary>界面用：播放速率的文本形式。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string SelectVideoSpeedText
+    {
+        get => SelectVideoSpeed.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        set
+        {
+            if (decimal.TryParse((value ?? "").Trim(), System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out decimal d))
+                SelectVideoSpeed = Math.Clamp(d, 0.1m, 4m);
+        }
+    }
     public string? SelectIconLocked { get; set; }
     public string? MapMarker { get; set; }
     public string? EnergyIcon { get; set; }
