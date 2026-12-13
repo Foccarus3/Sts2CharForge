@@ -117,7 +117,8 @@ public static class ForgeNumbers
 
         Func<string, string?> resolver = place == Place.Inline
             ? ForgeFormula.ConditionResolver(p, playTargetExpr)
-            : ForgeFormula.CardResolver(p);
+            // V0.3.206：节点图运行时公式统一用图内 __fgSelf（状态链里 base.Owner.Creature 不成立）
+            : ForgeFormula.CardResolver(p, "__fgSelf");
         string? expr = ForgeFormula.Emit(root, resolver, out string emitError);
         if (expr is null)
             return new Resolved(false, false, (decimal)fallback, "", src, emitError);

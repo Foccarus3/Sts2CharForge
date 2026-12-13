@@ -28494,6 +28494,28 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				sfxHelper.Contains("AudioStreamOggVorbis") && sfxHelper.Contains("AudioStreamMP3")
 				&& sfxHelper.Contains("AudioStreamWav"), "三种格式都覆盖");
 		}
+		// ===== V0.3.206：状态节点图的私有变量读取不能用 base.Owner.Creature =====
+		{
+			var gp = ProfileFactory.Sample();
+			gp.Variables.Clear();
+			gp.Variables.Add(new VarSpec { Name = "priv", Private = true, Formula = "0" });
+			var graph = new ForgeGraphSpec();
+			var trig = new ForgeNodeSpec { Kind = "Trigger" };
+			trig.SetField("Timing", "PlayerTurnStart");
+			var val = new ForgeNodeSpec { Kind = "Value" };
+			val.SetField("Formula", "priv");
+			var eff = new ForgeNodeSpec { Kind = "Effect" };
+			eff.SetField("Effect", "Damage");
+			eff.SetField("Amount", "6");
+			graph.Nodes.AddRange(new[] { trig, val, eff });
+			graph.Links.Add(new ForgeLinkSpec { From = trig.Id, To = eff.Id, FromPort = 0, ToPort = 0 });
+			graph.Links.Add(new ForgeLinkSpec { From = val.Id, To = eff.Id, FromPort = 0, ToPort = 1 });
+			var gpPower = new CustomPowerSpec { Name = "自检图私有变量", ClassName = "UiCheckGraphPrivVar", Enabled = true, ForgeGraph = graph };
+			gp.CustomPowers.Add(gpPower);
+			string gpSrc = CustomPowerGen.Source(gp, gpPower, 0);
+			Check("V0.3.206：状态节点图读私有变量用 __fgSelf，不会生成 base.Owner.Creature（Creature.Creature）",
+				gpSrc.Contains("Get_priv(__fgSelf)") && !gpSrc.Contains("Get_priv(base.Owner.Creature)"), "用 __fgSelf");
+		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",
 			text39.Contains("AfterPowerAmountChanged") && text39.Contains("(power is StrengthPower)"), "按状态过滤");

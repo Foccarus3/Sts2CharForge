@@ -2871,7 +2871,8 @@ public static class ForgeGraphGen
         var root = ForgeFormula.TryParse(e.AmountFormula, out error);
         if (root is null) return null;
         // X / Y + 内置只读量（Turn、DiscardedThisTurn…）+ 自定义参数，统一走 ForgeFormula.CardResolver
-        string? expr = ForgeFormula.Emit(root, ForgeFormula.CardResolver(p), out error);
+        // V0.3.206：调用方是卡牌 / 状态节点图，统一用图内已声明的 __fgSelf 当私有变量对象
+        string? expr = ForgeFormula.Emit(root, ForgeFormula.CardResolver(p, "__fgSelf"), out error);
         return expr;
     }
 
@@ -3138,7 +3139,11 @@ public static class ForgeGraphGen
                     var root = ForgeFormula.TryParse(formula, out _);
                     if (root is null) return null;
                     // X / Y + 内置只读量 + 自定义参数（和卡牌那条公式同一套解析）
-                    string? expr = ForgeFormula.Emit(root, ForgeFormula.CardResolver(p), out _);
+                    // V0.3.206（用户构建日志 PigExtraStrengthPower / PigPowerPigPot CS1061「Creature 未包含 Creature」）：
+                    // 节点图的【数值】节点在**卡牌 / 遗物 / 药水 / 自定义状态**四条链里都会生成，
+                    // 而自定义状态链里 base.Owner 本身就是 Creature —— 默认的 base.Owner.Creature 会变成
+                    // 「Creature.Creature」。节点图每条链开头都声明了 __fgSelf，统一用它当私有变量对象。
+                    string? expr = ForgeFormula.Emit(root, ForgeFormula.CardResolver(p, "__fgSelf"), out _);
                     if (expr is null) return null;
                     sb.AppendLine(indent + $"decimal {varName} = {expr};   // fg:{node.Id}【数值】{formula}");
                     return varName;
