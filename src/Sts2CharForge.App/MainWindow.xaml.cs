@@ -28516,6 +28516,27 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("V0.3.206：状态节点图读私有变量用 __fgSelf，不会生成 base.Owner.Creature（Creature.Creature）",
 				gpSrc.Contains("Get_priv(__fgSelf)") && !gpSrc.Contains("Get_priv(base.Owner.Creature)"), "用 __fgSelf");
 		}
+		// ===== V0.3.207：状态节点图的【造成伤害】不能用没有 Attacker 的 AttackCommand =====
+		{
+			var dp = ProfileFactory.Sample();
+			var dg = new ForgeGraphSpec();
+			var dtr = new ForgeNodeSpec { Kind = "Trigger" };
+			dtr.SetField("Timing", "EnemyTurnStart");
+			var deff = new ForgeNodeSpec { Kind = "Effect" };
+			deff.SetField("Effect", "Damage");
+			deff.SetField("Amount", "6");
+			var dunit = new ForgeNodeSpec { Kind = "Unit" };
+			dunit.SetField("Pick", "ChosenEnemy");
+			dg.Nodes.AddRange(new[] { dtr, dunit, deff });
+			dg.Links.Add(new ForgeLinkSpec { From = dtr.Id, To = deff.Id, FromPort = 0, ToPort = 0 });
+			dg.Links.Add(new ForgeLinkSpec { From = dunit.Id, To = deff.Id, FromPort = 0, ToPort = 1 });
+			var dpPower = new CustomPowerSpec { Name = "自检图伤害", ClassName = "UiCheckGraphDamage", Enabled = true, ForgeGraph = dg };
+			dp.CustomPowers.Add(dpPower);
+			string dpSrc = CustomPowerGen.Source(dp, dpPower, 0);
+			Check("V0.3.207：状态节点图【造成伤害】生成 CreatureCmd.Damage（dealer = __fgSelf），不会抛 No attacker set",
+				dpSrc.Contains("CreatureCmd.Damage(choiceContext, __fgFoe, (6m), ValueProp.Unpowered, __fgSelf")
+				&& !dpSrc.Contains("DamageCmd.Attack"), "用 CreatureCmd.Damage");
+		}
 		// ===== 「某个状态层数变化后」：能指定盯哪个状态 =====
 		Check("「某个状态层数变化后」选了状态时：只对这个状态的层数变化生效（power is XxxPower）",
 			text39.Contains("AfterPowerAmountChanged") && text39.Contains("(power is StrengthPower)"), "按状态过滤");
@@ -37344,7 +37365,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string relic = RandSrc(false, "Damage", "2");
 				Check("V0.2.222：遗物布上「随机敌人 + 命中 2」→ 随机挑 2 个，每个打 2 下（不调要 Attacker 的那个 API）",
 					relic.Contains("Enumerable.Range(0, 2)")
-					&& relic.Contains(".Targeting(__fgFoe).WithHitCount(2)")
+					&& relic.Contains("for (int __fgHit = 0; __fgHit < (int)(2); __fgHit++)")
+					&& relic.Contains("CreatureCmd.Damage")
 					&& !relic.Contains("TargetingRandomOpponents"), "对");
 			}
 
@@ -48931,9 +48953,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			};
 			fgPowP.CustomPowers.Add(fgPow);
 			string fgPowSrc = CustomPowerGen.Source(fgPowP, fgPow, fgPowP.CustomPowers.Count - 1);
-			Check("V0.2.200：状态档的锻造图「造成伤害」**不再调 FromCard**（以前传 null → 敌人回合开始 NRE → 战斗卡死）",
-				fgPowSrc.Contains("DamageCmd.Attack(", StringComparison.Ordinal)
-				&& !fgPowSrc.Contains(".FromCard(", StringComparison.Ordinal),
+			Check("V0.2.200：状态档的锻造图「造成伤害」不再调 FromCard，也不再调需要 Attacker 的 AttackCommand",
+				fgPowSrc.Contains("CreatureCmd.Damage(", StringComparison.Ordinal)
+				&& !fgPowSrc.Contains(".FromCard(", StringComparison.Ordinal)
+				&& !fgPowSrc.Contains("DamageCmd.Attack(", StringComparison.Ordinal),
 				fgPowSrc.Contains(".FromCard(", StringComparison.Ordinal) ? "还有 FromCard！" : "干净");
 		}
 		// ===== V0.2.201：锻造图里同一个【数值 / 能量】模块被**两个分支**各取一次 → CS0103 =====

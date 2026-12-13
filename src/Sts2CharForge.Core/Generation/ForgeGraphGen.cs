@@ -4054,6 +4054,17 @@ public static class ForgeGraphGen
             // ⚠ 它要求 Attacker 已经设好（本体在 builder 里就抛 InvalidOperationException），
             //   所以只有**卡牌档**（有 .FromCard）走这一支；遗物 / 药水 / 状态档照旧按
             //   「随机挑 N 个、每个打 N 下」的循环（那边没有 Attacker，不能调这个 API）。
+            // V0.3.207（用户运行日志：状态图【造成伤害】在敌人回合开始时抛
+            // 「No attacker set」，整个 turn loop 死掉）：非卡牌档没有 .FromCard，也就没有 Attacker。
+            // 状态 / 遗物 / 药水图改用 CreatureCmd.Damage（dealer = 这个状态的宿主 __fgSelf），
+            // 和卡牌页「状态链伤害」同一套写法；卡牌图继续走 AttackCommand + FromCard。
+            "Damage" when fromCard.Length == 0 =>
+                FoeLoop(foes,
+                    DebugLogGen.TargetInline(ApplyPowerEffectOf(node), "__fgFoe", amount, inLoop: true) + fatalPre,
+                    (hitsMulti
+                        ? $"for (int __fgHit = 0; __fgHit < (int)({hitsExpr}); __fgHit++)\n{{\n await CreatureCmd.Damage({ctx.ChoiceVar}, __fgFoe, {amount}, ValueProp.Unpowered, __fgSelf, null, null);{dmgTail}\n}}"
+                        : $"await CreatureCmd.Damage({ctx.ChoiceVar}, __fgFoe, {amount}, ValueProp.Unpowered, __fgSelf, null, null);{dmgTail}"),
+                    alwaysBraces: true),
             "Damage" when unit.RandomEnemy && fromCard.Length > 0 =>
                 DebugLogGen.TargetInline(ApplyPowerEffectOf(node),
                     "ForgeFormulaRuntime.RandomEnemy(__fgPlayer, allowDuplicates: " + (unit.Dup ? "true" : "false") + ")", amount)
