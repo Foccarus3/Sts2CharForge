@@ -35383,6 +35383,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						ArtSlots.Any(s => s.Name == "战斗静态立绘") && ArtSlots.Any(s => s.Name == "商店静态立绘")
 						&& ArtSlots.Any(s => s.Name == "篝火静态立绘") && ArtSlots.Any(s => s.Name == "死亡倒地立绘")
 						&& ArtSlots.Any(s => s.Name.Contains("美味饼干")), string.Join(" / ", ArtSlots.Select(s => s.Name)));
+					Check("V0.3.209：静态立绘没有死亡图 → 生成消散补丁；本体 Spine 占位不生成",
+						File.Exists(Path.Combine(path10, "cs", "StaticDeathDissolve.cs"))
+						&& File.ReadAllText(Path.Combine(path10, "cs", "StaticDeathDissolve.cs")).Contains("Dissolve")
+						&& !File.Exists(Path.Combine(text50, "cs", "StaticDeathDissolve.cs")), "消散补丁只在静态档生成");
 				}
 				finally
 				{
