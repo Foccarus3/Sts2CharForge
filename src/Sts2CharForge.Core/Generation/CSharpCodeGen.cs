@@ -13753,7 +13753,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         w.Line($"namespace {n.Namespace};")
          .Line()
          .Open($"public sealed class {cls} : RelicModel")
-         .Line($"public override RelicRarity Rarity => RelicRarity.{r.Rarity};");
+         .Line($"public override RelicRarity Rarity => RelicRarity.{r.Rarity};")
+         // V0.3.211：触发次数限制的静态计数 / 复位（Unlimited 时一个字符都不写）
+         .Raw(RelicTriggerLimitGen.Fields(r));
         // 「获得时」= 拾取时生效：按本体「好吃饼干 / 磨刀石」那样声明一句
         // （本体 HasUponPickupEffect 的效果之一就是这只遗物不能在商店里被换掉 —— 语义上正是「拿了就生效」）
         if (trigger.Id == "Obtained")
@@ -13885,6 +13887,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         //   ⚠ 为了让这种情况回读得回来，只有这时候多写一行标记 —— **单条 + Any 不写**
         //   （红线：那种形状 = V0.2.121 及更早的老存档，生成文本必须逐字一致）。
         if (r.IsAllTriggers) w.Line(RelicTriggerModeMarker(r));
+        string limitGuard = RelicTriggerLimitGen.GuardOpen(r);
+        if (limitGuard.Length > 0) w.Open(limitGuard);
         int relicEffectIndex = 0;
         // 「生成调试日志」（V0.2.142，默认关）：这一段的效果都属于「这只遗物」
         // V0.2.312：「突破格挡时」的钩子自带 `target`（被打穿格挡的那个单位）—— 「指定敌人」用它，
@@ -13907,6 +13911,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (ForgeGraphGen.UsesGraph(r) && ForgeGraphGen.RelicGraphNestsInTrigger(r, trigger.Id))
             w.Line($"await {ForgeGraphGen.RelicGraphNestedMethod(r, trigger.Id)}({(trigger.Id is "CombatVictory" or "CombatEnd" ? "room" : "")});   // 锻造节点图：{trigger.Display}");
 
+        if (limitGuard.Length > 0) w.Close();
         w.Close();
 
         if (oncePerCombat && trigger.Id != "CombatEnd")
@@ -14595,7 +14600,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         w.Line($"namespace {n.Namespace};")
          .Line()
          .Open($"public sealed class {cls} : RelicModel")
-         .Line($"public override RelicRarity Rarity => RelicRarity.{r.Rarity};");
+         .Line($"public override RelicRarity Rarity => RelicRarity.{r.Rarity};")
+         // V0.3.211：触发次数限制的静态计数 / 复位（Unlimited 时一个字符都不写）
+         .Raw(RelicTriggerLimitGen.Fields(r));
         // 「获得时」= 拾取时生效：只要有一条时机是「获得时」就声明（和单条路径同一句）
         if (triggers.Any(t => t.Kind == "Obtained"))
             w.Line("public override bool HasUponPickupEffect => true;");
@@ -14765,6 +14772,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 }
                 if (condBites && r.Condition.Kind == "OncePerCombat") w.Line("_condUsedThisCombat = true;");
                 int before = w.Length;
+                string limitGuard = RelicTriggerLimitGen.GuardOpen(r);
+                if (limitGuard.Length > 0) w.Open(limitGuard);
                 if (plan.SharedEffects)
                 {
                     // 「生成调试日志」（V0.2.142，默认关）：这一段的效果都属于「这只遗物」
@@ -14790,6 +14799,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                             () => EmitRelicEffectBlock(w, p, plan.Trigger, allEffects, plan.HasContext || plan.NeedsCtx,
                                 relicVars, plan.RoomVar, ref relicEffectIndex));
                 }
+                if (limitGuard.Length > 0) w.Close();
                 if (andOn)
                 {
                     w.Line(string.Join(" ", triggers.Select((_, i) => $"__andHit{i} = false;")) + "   // 这一轮用掉了，下个窗口重新凑");

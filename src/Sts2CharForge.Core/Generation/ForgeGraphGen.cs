@@ -78,7 +78,7 @@ public static class ForgeGraphGen
     /// </param>
     private sealed record EmitCtx(string Scope, string CardPlayExpr, string CardSelfExpr, bool Upgraded = false,
         string CtxFrom = "Param", bool AllowCardReward = false, bool HasRoom = false, int PlanIdx = 0,
-        bool NoHookParams = false)
+        bool NoHookParams = false, bool RelicLimit = false)
     {
         /// <summary>效果代码里要传的那个选择上下文：没有上下文（None）时写 <c>null!</c>（运行时本体自己会拦）。</summary>
         public string ChoiceVar => CtxFrom == "None" ? "null!" : "choiceContext";
@@ -1027,7 +1027,7 @@ public static class ForgeGraphGen
                 ? $"    // ===== 锻造节点图：{plan.Timing.Display} ====="
                 : $"    // ===== 锻造节点图第 {i + 1} 块【触发时机】：{plan.Timing.Display} =====");
             var __extrasR = groups.Count > i ? groups[i].Skip(1).ToList() : new List<HookPlan>();
-            EmitHook(sb, p, g, plan, new EmitCtx("Relic", "null", "null", CtxFrom: RelicCtxFrom(plan, nest), PlanIdx: i), method, __extrasR);
+            EmitHook(sb, p, g, plan, new EmitCtx("Relic", "null", "null", CtxFrom: RelicCtxFrom(plan, nest), PlanIdx: i, RelicLimit: RelicTriggerLimitGen.Enabled(relic)), method, __extrasR);
         }
         AppendSkippedNotes(sb, skipped);
         return sb.ToString();
@@ -1575,6 +1575,10 @@ public static class ForgeGraphGen
             sb.AppendLine("    public override bool HasTurnEndInHandEffect => true;");
         sb.AppendLine($"    {Signature(plan.Timing, ctx, methodName)}");
         sb.AppendLine("    {");
+        // V0.3.211：锻造遗物图自己生成的钩子也要受整只遗物的触发次数限制；
+        // 嵌进遗物自己钩子的那种（methodName 非空）由外层钩子统一计数，不能在这里重复加。
+        if (ctx.RelicLimit && methodName is null)
+            sb.AppendLine("        if (!__ForgeRelicLimitUse()) return;");
         // V0.2.176：「转化为先古卡」的预览收集列表（这条链上用到它才声明）
         if (ancientPreview)
         {

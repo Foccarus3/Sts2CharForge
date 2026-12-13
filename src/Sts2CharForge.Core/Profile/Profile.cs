@@ -4599,6 +4599,66 @@ public sealed class RelicSpec : SpecBase, IRelicSlotRow
     private bool _isStartingRelic;
     private bool _inRelicPool = true;
 
+    private string _triggerLimitMode = "Unlimited";
+    private int _triggerLimitCount = 1;
+
+    /// <summary>
+    /// V0.3.211：整只遗物的触发次数限制（不是单条效果）。
+    /// Unlimited / PerTurn / PerCombat / PerRun；N 由 <see cref="TriggerLimitCount"/> 决定。
+    /// </summary>
+    public string TriggerLimitMode
+    {
+        get => _triggerLimitMode;
+        set
+        {
+            string v = string.IsNullOrWhiteSpace(value) ? "Unlimited" : value.Trim();
+            if (!Set(ref _triggerLimitMode, v)) return;
+            Raise(nameof(HasTriggerLimit));
+            Raise(nameof(TriggerLimitDisplay));
+        }
+    }
+
+    /// <summary>限制次数 N（至少 1）。</summary>
+    public int TriggerLimitCount
+    {
+        get => _triggerLimitCount;
+        set
+        {
+            int n = Math.Max(1, value);
+            if (!Set(ref _triggerLimitCount, n)) return;
+            Raise(nameof(TriggerLimitCountText));
+            Raise(nameof(TriggerLimitDisplay));
+        }
+    }
+
+    /// <summary>界面用：N 的文本形式。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TriggerLimitCountText
+    {
+        get => _triggerLimitCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        set
+        {
+            if (int.TryParse((value ?? "").Trim(), System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int n)) TriggerLimitCount = n;
+        }
+    }
+
+    /// <summary>只有选了限制模式才显示 N 那一栏。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasTriggerLimit => !string.Equals(_triggerLimitMode, "Unlimited", StringComparison.Ordinal);
+
+    /// <summary>界面 / 描述用的一句话。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TriggerLimitDisplay => !HasTriggerLimit
+        ? "无限制"
+        : (_triggerLimitMode switch
+        {
+            "PerTurn" => $"单回合最多 {_triggerLimitCount} 次",
+            "PerCombat" => $"单场战斗最多 {_triggerLimitCount} 次",
+            "PerRun" => $"本局最多 {_triggerLimitCount} 次（用完后失效）",
+            _ => "无限制",
+        });
+
     public string Name { get => _name; set => Set(ref _name, value); }
 
     /// <summary>

@@ -642,6 +642,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// </summary>
 	public IReadOnlyList<RarityOption> RelicRarityOptions => EffectCatalog.RelicRarityOptions;
 
+
+	/// <summary>V0.3.211：遗物属性里的「触发次数限制」下拉。</summary>
+	public IReadOnlyList<RelicLimitModeOption> RelicLimitModes { get; } = new[]
+	{
+		new RelicLimitModeOption("Unlimited", "默认无限制"),
+		new RelicLimitModeOption("PerTurn", "单回合仅触发 N 次"),
+		new RelicLimitModeOption("PerCombat", "单场战斗仅触发 N 次"),
+		new RelicLimitModeOption("PerRun", "本局触发 N 次后失效"),
+	};
 	public IReadOnlyList<string> PotionRarities => EffectCatalog.PotionRarities;
 
 	/// <summary>
@@ -1394,6 +1403,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
 /// <summary>「花掉 N 点」的统计范围（用户要求）：本回合 / 本场战斗」 /summary>
 public sealed record TriggerScopeOption(string Id, string Display);
+
+	/// <summary>V0.3.211：遗物触发次数限制的一档。</summary>
+	public sealed record RelicLimitModeOption(string Id, string Display);
 
 	public ImageSource? ExtraResourceIconPreview
 	{
@@ -35457,6 +35469,33 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& vSrc.Contains("const float Speed = 1.5f")
 						&& vSrc.Contains("const bool HasAudio = false")
 						&& vSrc.Contains("p.SpeedScale = Speed"), "参数在");
+					// V0.3.211：遗物触发次数限制
+					var limitProbe = ProfileFactory.Sample();
+					limitProbe.Relics.Clear();
+					var limitRelic = new RelicSpec
+					{
+						Name = "自检限制遗物", ClassName = "UiCheckLimitRelic", Rarity = "Common",
+						Trigger = "PlayerTurnStart", TriggerLimitMode = "PerTurn", TriggerLimitCount = 2,
+					};
+					limitRelic.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" });
+					limitProbe.Relics.Add(limitRelic);
+					string limitSrc = CSharpCodeGen.RelicSource(limitProbe, limitRelic, 0);
+					Check("V0.3.211：遗物限制默认无限制 / N=1",
+						new RelicSpec().TriggerLimitMode == "Unlimited" && new RelicSpec().TriggerLimitCount == 1, "默认值对");
+					Check("V0.3.211：遗物选「单回合 N 次」→ 生成计数 + 守卫",
+						limitSrc.Contains("__ForgeRelicLimitUse()")
+						&& limitSrc.Contains("__forgeLimitUses >= 2")
+						&& limitSrc.Contains("if (__ForgeRelicLimitUse())"), "生成了");
+					var unlimitedProbe = ProfileFactory.Sample();
+					unlimitedProbe.Relics.Clear();
+					var unlimitedRelic = new RelicSpec { Name = "自检无限制", ClassName = "UiCheckUnlimitedRelic", Trigger = "PlayerTurnStart" };
+					unlimitedRelic.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" });
+					unlimitedProbe.Relics.Add(unlimitedRelic);
+					Check("V0.3.211：（红线）默认无限制时不生成限制字段",
+						!CSharpCodeGen.RelicSource(unlimitedProbe, unlimitedRelic, 0).Contains("__ForgeRelicLimitUse"), "没生成");
+					Check("V0.3.211：遗物限制下拉有 4 档",
+						RelicLimitModes.Count == 4
+						&& RelicLimitModes.Any(x => x.Id == "Unlimited") && RelicLimitModes.Any(x => x.Id == "PerRun"), "4 档");
 				}
 				finally
 				{

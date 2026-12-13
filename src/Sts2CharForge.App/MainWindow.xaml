@@ -83,6 +83,14 @@
                 <TextBox Style="{StaticResource Field}" Text="{Binding ClassName, UpdateSourceTrigger=PropertyChanged}"/>
                 <CheckBox Content="作为初始遗物" Style="{StaticResource Check}" IsChecked="{Binding IsStartingRelic}"/>
                 <CheckBox Content="加入遗物池（可被奖励/商店抽到）" Style="{StaticResource Check}" IsChecked="{Binding InRelicPool}"/>
+                            <TextBlock Text="触发次数限制" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                            <ComboBox Style="{StaticResource Pick}"
+                                      ItemsSource="{Binding RelicLimitModes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding TriggerLimitMode}"/>
+                            <StackPanel Orientation="Horizontal" Visibility="{Binding HasTriggerLimit, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="N（最多触发几次）" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox Style="{StaticResource Field}" Width="72" Text="{Binding TriggerLimitCountText, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
                 <TextBlock Text="触发时机（节点图里还有「当遗物被点击时」「血量低于 N」这些）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
                 <ComboBox Style="{StaticResource Pick}" DisplayMemberPath="Display" SelectedValuePath="Id"
                           ItemsSource="{Binding RelicTriggers, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1735,6 +1743,20 @@
                                       DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding Rarity}"/>
                             <CheckBox Content="作为初始遗物" Style="{StaticResource Check}" IsChecked="{Binding IsStartingRelic}"/>
                             <CheckBox Content="加入遗物池（宝箱/精英/商店）" Style="{StaticResource Check}" IsChecked="{Binding InRelicPool}"/>
+                            <!-- V0.3.211：整只遗物的触发次数限制（默认无限制） -->
+                            <TextBlock Text="触发次数限制" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                            <ComboBox Style="{StaticResource Pick}"
+                                      ItemsSource="{Binding RelicLimitModes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                      SelectedValue="{Binding TriggerLimitMode}"/>
+                            <StackPanel Visibility="{Binding HasTriggerLimit, Converter={StaticResource BoolToVis}}"
+                                        Orientation="Horizontal" Margin="0,2,0,0">
+                                <TextBlock Text="N（最多触发几次）" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox Style="{StaticResource Field}" Width="72"
+                                         Text="{Binding TriggerLimitCountText, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                            <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="6,2,0,0"
+                                       Text="{Binding TriggerLimitDisplay}"/>
                             <!-- V0.2.260（用户要求）：遗物专属的先古道具 ——「欧洛巴斯之触 TouchOfOrobas」
                                  会把角色的**初始遗物**换成强化版；本体只认它自己那张表（燃烧之血→黑血…），
                                  自定义角色的初始遗物不在表里 → 会给「头环 Circlet」。勾上之后生成一个 Harmony 前缀，
