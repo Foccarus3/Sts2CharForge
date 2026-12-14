@@ -7620,16 +7620,18 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line(SelfContainedMarker(e));
             w.Line($"// 从「{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}」里自己挑一张生成（候选 = 这一组里的全部卡，最多 60）");
             w.Line($"var __genPool = {pool};");
-            w.Line("List<CardModel> __chosenCand = __genPool.Take(60).ToList();   // 上限 60：再多选牌界面摆不下");
+            // V0.3.212：候选必须先 CreateCard 成战斗实例。选牌界面会读 CardModel.Owner，
+            // 直接传 ModelDb.Card<T>() 的规范模型会抛 CanonicalModelException（用户日志 DebtorCard11）。
+            w.Line($"List<CardModel> __chosenCand = __genPool.Take(60).Select(c => {creatureExpr}.CombatState.CreateCard(c, {playerExpr})).ToList();   // 上限 60；先建实例给选牌界面");
+
             w.Open("if (__chosenCand.Count > 0)");
             EmitTempUpgradePowerApply(w, tempUp, tempUpSource, creatureExpr);
             // 一句写完（不要换行）：回读的跳过名单是按「CardModel? __picked = 」这一行前缀认的。
             w.Line($"CardModel? __picked = __chosenCand.Count <= 3 ? await CardSelectCmd.FromChooseACardScreen({choiceExpr}, __chosenCand, {playerExpr}, canSkip: false) : (await CardSelectCmd.FromSimpleGrid({choiceExpr}, __chosenCand, {playerExpr}, new CardSelectorPrefs(base.SelectionScreenPrompt, 1))).FirstOrDefault();");
             w.Open("if (__picked is not null)");
-            // V0.2.206：挑中的是规范模型 → 先建实例（不然 AddGeneratedCardToCombat 抛 CanonicalModelException）
-            w.Line($"CardModel __pickedMade = {creatureExpr}.CombatState.CreateCard(__picked, {playerExpr});   // 规范模型 → 战斗里的实例（本体要求「刚生成的卡」才能入堆）");
-            EmitSpawnModifiers(w, e, "__pickedMade", tempUp, p, playerExpr, creatureExpr);
-            EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__pickedMade, PileType.{pile}, {playerExpr});", countInto);
+            // V0.3.212：__picked 已经是候选实例，不能再 CreateCard（会多出一张不在堆里的克隆）。
+            EmitSpawnModifiers(w, e, "__picked", tempUp, p, playerExpr, creatureExpr);
+            EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__picked, PileType.{pile}, {playerExpr});", countInto);
             w.Close();
             w.Close();
             return;
@@ -7934,8 +7936,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (!EffectCatalog.IsCardCollectionFilter(e.SpawnFilter)) return false;
         var cards = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
         if (cards.Count == 0) return false;
-        // 本体 FilterForCombat 会滤掉的稀有度（见 CardFactory.cs:159）
-        return cards.Any(c => c.Rarity is "Basic" or "Ancient" or "Event");
+        // 本体 FilterForCombat 会滤掉的稀有度（见 CardFactory.cs:159）；
+        // V0.3.212：自定义诅咒走 CurseSource，生成类固定 CanBeGeneratedInCombat => false，
+        // 所以「范围 = 只含诅咒的组」也会被本体整池滤空。必须和 Basic/Ancient/Event 一样绕开。
+        return cards.Any(c => c.Rarity is "Basic" or "Ancient" or "Event"
+            || string.Equals(c.CardType, "Curse", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Rarity, "Curse", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

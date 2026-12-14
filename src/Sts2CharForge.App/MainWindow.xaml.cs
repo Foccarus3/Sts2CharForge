@@ -35496,6 +35496,36 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.3.211：遗物限制下拉有 4 档",
 						RelicLimitModes.Count == 4
 						&& RelicLimitModes.Any(x => x.Id == "Unlimited") && RelicLimitModes.Any(x => x.Id == "PerRun"), "4 档");
+					// V0.3.212：范围 = 只含诅咒的组时，不能走本体会滤掉诅咒的 GetDistinctForCombat
+					var curseGroupProbe = ProfileFactory.Sample();
+					curseGroupProbe.Cards.Clear();
+					curseGroupProbe.Relics.Clear();
+					var curseGroup = new CardGroupSpec { Name = "自检诅咒组" };
+					curseGroupProbe.CardGroups.Add(curseGroup);
+					var curseProbe = new CardSpec
+					{
+						Name = "自检诅咒", ClassName = "UiCheckCurse", CardType = "Curse",
+						Rarity = "Curse", Cost = -1, InCardPool = true,
+					};
+					curseProbe.GroupIds.Add(curseGroup.Id);
+					curseGroupProbe.Cards.Add(curseProbe);
+					var spawnProbe = new CardSpec { Name = "自检生成", ClassName = "UiCheckSpawn", CardType = "Skill", Rarity = "Common" };
+					var spawnEffect = new EffectSpec
+					{
+						Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Group:" + curseGroup.Id, SpawnChoice = 2,
+					};
+					spawnProbe.Effects.Add(spawnEffect);
+					curseGroupProbe.Cards.Add(spawnProbe);
+					string curseSrc = CSharpCodeGen.CardSource(curseGroupProbe, spawnProbe, curseGroupProbe.Cards.IndexOf(spawnProbe));
+					Check("V0.3.212：组里只有诅咒时绕过本体的战斗卡池过滤（否则整池滤空、什么都不生成）",
+						CSharpCodeGen.ExplicitSpawnPoolBypassesCombatFilter(spawnEffect, curseGroupProbe)
+						&& curseSrc.Contains("TakeRandom") && !curseSrc.Contains("GetDistinctForCombat"), "走直接取池");
+					spawnEffect.SpawnChosen = true;
+					spawnEffect.SpawnChoice = 1m;
+					string chosenSrc = CSharpCodeGen.CardSource(curseGroupProbe, spawnProbe, curseGroupProbe.Cards.IndexOf(spawnProbe));
+					Check("V0.3.212：自己挑一张时先 CreateCard 成实例再进选牌界面（不再把规范模型传给 FromSimpleGrid）",
+						chosenSrc.Contains("__chosenCand = __genPool.Take(60).Select(c =>") && chosenSrc.Contains("CombatState.CreateCard(c,")
+						&& !chosenSrc.Contains("__pickedMade"), "先建实例");
 				}
 				finally
 				{
@@ -43055,7 +43085,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				crProbe.Cards.Add(crCard);
 				string crSrc = CSharpCodeGen.CardSource(crProbe, crCard, 0);
 				Check("勾上之后：候选 = 这一组范围里的**全部卡**（不再随机抽），本体选牌界面二选一写法（≤3 用 ChooseACardScreen，>3 用 SimpleGrid）",
-					crSrc.Contains("List<CardModel> __chosenCand = __genPool.Take(60).ToList();")
+					crSrc.Contains("List<CardModel> __chosenCand = __genPool.Take(60).Select(c =>")
 					&& crSrc.Contains("FromChooseACardScreen(choiceContext, __chosenCand,")
 					&& crSrc.Contains("FromSimpleGrid(choiceContext, __chosenCand,")
 					&& crSrc.Contains("CET:Chosen=1"), "候选=全部");
@@ -44152,11 +44182,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				CardSpec pickAllCard = new CardSpec { Name = "自己挑整组", ClassName = "UiCheckGenPickAll", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
 				pickAllCard.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Attack", SpawnChosen = true });
 				string pickAllSrc = CSharpCodeGen.CardSource(Profile, pickAllCard, 0);
-				Check("V0.2.206：「自己挑」挑中的是规范模型 → 先 CreateCard 建实例再入堆（以前直接塞规范模型 → 运行时 CanonicalModelException）",
-					pickAllSrc.Contains("CombatState.CreateCard(__picked, base.Owner)")
-					&& pickAllSrc.Contains("AddGeneratedCardToCombat(__pickedMade,")
-					&& !pickAllSrc.Contains("AddGeneratedCardToCombat(__picked,"),
-					pickAllSrc.Contains("__pickedMade") ? "先建实例" : "(还是直接塞规范模型)");
+				Check("V0.2.206：「自己挑」的候选先 CreateCard 成实例再进选牌界面（以前把规范模型传进去 → 运行时 CanonicalModelException）",
+					pickAllSrc.Contains("__chosenCand = __genPool.Take(60).Select(c =>")
+					&& pickAllSrc.Contains("CombatState.CreateCard(c, base.Owner)")
+					&& !pickAllSrc.Contains("__pickedMade")
+					&& pickAllSrc.Contains("AddGeneratedCardToCombat(__picked,"),
+					pickAllSrc.Contains("__chosenCand = __genPool.Take(60).Select(c =>") ? "先建实例" : "(还是直接塞规范模型)");
 				CardSpec pickMCard = new CardSpec { Name = "自己挑10选1", ClassName = "UiCheckGenPickM", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
 				pickMCard.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Attack", SpawnChosen = true, SpawnChoice = 10m });
 				string pickMSrc = CSharpCodeGen.CardSource(Profile, pickMCard, 0);
