@@ -16631,6 +16631,65 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// <c>GetDescriptionForPile</c> 都不是 virtual，只能 Postfix 它们。
     /// 好处是**本体卡 / 别的模组的卡也能给**（不限于我们自己生成的卡）。
     /// </summary>
+    /// <summary>
+    /// V0.3.213：卡牌**本来就有**（设计上自带 / 升级后获得 / 升级后失去）的自定义关键词表。
+    ///
+    /// <para>生成端的卡面描述已经把这类关键词的静态那一行写在 cards.json 里了；
+    /// 运行时如果还把它放进 <c>ForgeGivenKeywords</c>，<c>GivenKeywordTextPatch</c> 会在最前面再加一行
+    /// 「[gold]名字[/gold]。」，于是同一张牌出现「步进。」+「步进」两行。</para>
+    ///
+    /// <para>这份表让 <c>ForgeGivenKeywords.Add/Get</c> 知道：本来就有 → 不再加、也不显示运行时的重复行。
+    /// 触发条件那边仍然按「设计上自带」的白名单（基础 / 升级前后）判定，不依赖这张表。</para>
+    /// </summary>
+    private static string NativeKeywordSource(CharacterProfile p)
+    {
+        var n = Naming.From(p);
+        // key -> [(class, always / only-upgraded / only-not-upgraded)]
+        var terms = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in p.AllCards)
+        {
+            if (c is null) continue;
+            var baseKeys = KeywordGen.NormalizeReferences(p, c.CustomKeywordList).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var addKeys = KeywordGen.NormalizeReferences(p, c.UpgradeAddedCustomKeywords).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var delKeys = KeywordGen.NormalizeReferences(p, c.UpgradeRemovedCustomKeywords).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var allKeys = baseKeys.Concat(addKeys).Concat(delKeys).Distinct(StringComparer.OrdinalIgnoreCase);
+            string cls = n.CardClassName(p, c);
+            foreach (string key in allKeys)
+            {
+                bool hasBase = baseKeys.Contains(key);
+                bool add = addKeys.Contains(key);
+                bool del = delKeys.Contains(key);
+                string? cond;
+                if (hasBase)
+                    cond = del ? $"card is {cls} && !card.IsUpgraded" : $"card is {cls}";
+                else if (add && !del)
+                    cond = $"card is {cls} && card.IsUpgraded";
+                else
+                    cond = null;
+                if (cond is null) continue;
+                if (!terms.TryGetValue(key, out var list))
+                    terms[key] = list = new List<string>();
+                if (!list.Contains(cond)) list.Add(cond);
+            }
+        }
+        var w = new CodeWriter();
+        w.Line("/// <summary>设计上本来就带这个自定义关键词的卡（生成期静态写在卡面描述里的那些）。</summary>")
+         .Open("internal static class ForgeNativeKeywords")
+         .Open("internal static bool Has(CardModel card, string key)")
+         .Line("if (card is null || string.IsNullOrWhiteSpace(key)) return false;")
+         .Open("switch (key.Trim().ToUpperInvariant())");
+        foreach (var kv in terms.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            w.Line($"case {Lit.Str(kv.Key)}:")
+             .Line("    return " + string.Join("\n        || ", kv.Value) + ";");
+        }
+        w.Close()
+         .Line("return false;")
+         .Close()
+         .Close();
+        return w.ToString();
+    }
+
     public static string GivenKeywordPatchSource(CharacterProfile p)
     {
         var n = Naming.From(p);
@@ -16654,6 +16713,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             .Line()
             .Open("public static void Add(CardModel card, string key)")
             .Line("if (card is null || string.IsNullOrWhiteSpace(key)) return;")
+            .Line("if (ForgeNativeKeywords.Has(card, key)) return;   // V0.3.213：本来就有 → 不再重复显示（否则会多一行「名字。」）")
             .Line("List<string> list = Table.GetOrCreateValue(card);")
             .Line("if (!list.Contains(key)) list.Add(key);")
             .Close()
@@ -16667,9 +16727,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
             .Line()
             .Open("public static IReadOnlyList<string> Get(CardModel card)")
             .Line("if (card is null) return Array.Empty<string>();")
-            .Line("return Table.TryGetValue(card, out List<string>? list) ? list : (IReadOnlyList<string>)Array.Empty<string>();")
+            .Line("if (!Table.TryGetValue(card, out List<string>? list) || list.Count == 0) return Array.Empty<string>();")
+            .Line("// V0.3.213：升级后才天生带上 / 升级后失去的，按当前状态把运行时的重复项过滤掉")
+            .Line("return list.Where(k => !ForgeNativeKeywords.Has(card, k)).ToList();")
             .Close()
             .Close()
+            .Line()
+            .Raw(NativeKeywordSource(p))
             .Line()
             .Line("/// <summary>给卡牌用的两个扩展方法（生成的效果代码直接调）。</summary>")
             .Line("public static class ForgeGivenKeywordExtensions")
@@ -17509,8 +17573,6 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
     }
 }
-
-
 
 
 

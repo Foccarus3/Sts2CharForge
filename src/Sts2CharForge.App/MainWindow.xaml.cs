@@ -35526,6 +35526,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.3.212：自己挑一张时先 CreateCard 成实例再进选牌界面（不再把规范模型传给 FromSimpleGrid）",
 						chosenSrc.Contains("__chosenCand = __genPool.Take(60).Select(c =>") && chosenSrc.Contains("CombatState.CreateCard(c,")
 						&& !chosenSrc.Contains("__pickedMade"), "先建实例");
+					// V0.3.213：本来就带同名自定义关键词的卡，不能再显示一行带「。」的「被给予」关键词
+					var nativeKwProbe = ProfileFactory.Sample();
+					nativeKwProbe.CustomKeywords.Clear();
+					nativeKwProbe.CustomKeywords.Add(new CustomKeywordSpec { Name = "步进", Key = "STEPPING", Description = "自检" });
+					var nativeA = new CardSpec { Name = "自带步进", ClassName = "UiNativeKeywordA", CardType = "Skill", Rarity = "Common" };
+					nativeA.KeywordIds.Add("STEPPING");
+					nativeKwProbe.Cards.Add(nativeA);
+					var nativeB = new CardSpec { Name = "升级步进", ClassName = "UiNativeKeywordB", CardType = "Skill", Rarity = "Common" };
+					nativeB.UpgradeAddedCustomKeywords.Add("STEPPING");
+					nativeKwProbe.Cards.Add(nativeB);
+					string nativeKwSrc = CSharpCodeGen.GivenKeywordPatchSource(nativeKwProbe);
+					Check("V0.3.213：自带关键词的卡不再被 ForgeGivenKeywords 重复显示（步进 / 步进。 只留一行）",
+						nativeKwSrc.Contains("if (ForgeNativeKeywords.Has(card, key)) return;")
+						&& nativeKwSrc.Contains("return list.Where(k => !ForgeNativeKeywords.Has(card, k)).ToList();")
+						&& nativeKwSrc.Contains("case \"STEPPING\":")
+						&& nativeKwSrc.Contains("card is UiNativeKeywordA")
+						&& nativeKwSrc.Contains("card is UiNativeKeywordB && card.IsUpgraded"), "有原生表 + 过滤");
 				}
 				finally
 				{
