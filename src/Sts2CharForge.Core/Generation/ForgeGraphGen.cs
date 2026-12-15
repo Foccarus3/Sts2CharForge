@@ -78,7 +78,9 @@ public static class ForgeGraphGen
     /// </param>
     private sealed record EmitCtx(string Scope, string CardPlayExpr, string CardSelfExpr, bool Upgraded = false,
         string CtxFrom = "Param", bool AllowCardReward = false, bool HasRoom = false, int PlanIdx = 0,
-        bool NoHookParams = false, bool RelicLimit = false)
+        bool NoHookParams = false, bool RelicLimit = false,
+        // V0.3.217：诅咒 / 状态 / 先古卡的费用取自卡页（不再看布上的【能量】模块）
+        bool CardPageCost = false, bool PageCostIsX = false, bool PageStarCostIsX = false, int PageCostXPlus = 0)
     {
         /// <summary>效果代码里要传的那个选择上下文：没有上下文（None）时写 <c>null!</c>（运行时本体自己会拦）。</summary>
         public string ChoiceVar => CtxFrom == "None" ? "null!" : "choiceContext";
@@ -612,6 +614,10 @@ public static class ForgeGraphGen
         var plans = new List<HookPlan>();
         var groups = GroupByHook(plans0);
         foreach (var grp in groups) plans.Add(grp[0]);   // 每个钩子只发一块（其余走 extra 合并）
+        bool pageCost = CardPageOwnsCost(card);
+        bool pageCostIsX = pageCost && CSharpCodeGen.IsCostX(card);
+        bool pageStarCostIsX = pageCost && CSharpCodeGen.IsStarCostX(card);
+        int pageCostXPlus = pageCost ? CSharpCodeGen.CostXPlus(card) : 0;
         // ⚠ V0.2.180：这里是「这张牌的图上，**被嵌进卡自己钩子**的那几块」。
         // 词用的是 CardOwnHookNames（卡自己会生成哪些钩子）**而不是**「图里用了哪些钩子」——
         // 单块布时图里那一块**自己写 override**（老规矩，输出逐字不变）。
@@ -644,7 +650,9 @@ public static class ForgeGraphGen
             var __extras = groups.Count > i ? groups[i].Skip(1).ToList() : new List<HookPlan>();
             EmitHook(sb, p, g, plan,
                 new EmitCtx("Card", "cardPlay", "this", isUpgraded, PlanIdx: i,
-                    NoHookParams: method is not null && plan.Timing.Hook != "OnPlay"),
+                    NoHookParams: method is not null && plan.Timing.Hook != "OnPlay",
+                    CardPageCost: pageCost, PageCostIsX: pageCostIsX,
+                    PageStarCostIsX: pageStarCostIsX, PageCostXPlus: pageCostXPlus),
                 method, __extras);
         }
         AppendSkippedNotes(sb, skipped);
@@ -1858,14 +1866,16 @@ public static class ForgeGraphGen
         // 所以到这里 `Energy` / `Stars` 已经是「扣完这张牌费用」之后的值，正好还是以前那个数
         //（以前是「没扣 − 费用」，值一样，只是卡面显示成 0 费、也不拦「能量不够」）。
         var energyNode = g.Nodes.FirstOrDefault(n => n is not null && n.Kind == "Energy");
-        int energyCost = (int)Math.Round(energyNode?.GetNumber("EnergyCost") ?? 0);
-        int resourceCost = (int)Math.Round(energyNode?.GetNumber("ResourceCost") ?? 0);
+        int energyCost = ctx.CardPageCost ? 0 : (int)Math.Round(energyNode?.GetNumber("EnergyCost") ?? 0);
+        int resourceCost = ctx.CardPageCost ? 0 : (int)Math.Round(energyNode?.GetNumber("ResourceCost") ?? 0);
         // V0.2.215：费用那一栏写 X / Y（= 消耗全部能量 / 全部额外资源量）时，卡牌本身已经按 X 费生成
         // （HasEnergyCostX + 构造函数写 0），打出时能量被扣光 —— 所以这里的 X / Y 必须是
         // 「**消耗掉**了多少」，走本体 ResolveEnergyXValue() / ResolveStarXValue()，不能读剩余（那时是 0）。
-        bool costIsX = string.Equals(ctx.Scope, "Card", StringComparison.Ordinal) && IsEnergyCostX(g);
-        bool starCostIsX = string.Equals(ctx.Scope, "Card", StringComparison.Ordinal) && IsResourceCostX(g);
-        int costXPlus = costIsX ? EnergyCostXPlus(g) : 0;
+        bool costIsX = string.Equals(ctx.Scope, "Card", StringComparison.Ordinal)
+            && (ctx.CardPageCost ? ctx.PageCostIsX : IsEnergyCostX(g));
+        bool starCostIsX = string.Equals(ctx.Scope, "Card", StringComparison.Ordinal)
+            && (ctx.CardPageCost ? ctx.PageStarCostIsX : IsResourceCostX(g));
+        int costXPlus = costIsX ? (ctx.CardPageCost ? ctx.PageCostXPlus : EnergyCostXPlus(g)) : 0;
         if (costIsX || starCostIsX)
         {
             sb.AppendLine("        // X / Y：需求里点名的两栏 —— X = 当前所有能量，Y = 当前所有额外资源量");
@@ -5609,9 +5619,38 @@ public static class ForgeGraphGen
     /// </summary>
     public static void EnsureGraph(CardSpec card)
     {
-        card.ForgeGraph ??= ForgeGraphSpec.NewCardGraph();
+        bool pageCost = CardPageOwnsCost(card);
+        card.ForgeGraph ??= ForgeGraphSpec.NewCardGraph(includeEnergy: !pageCost);
+        if (pageCost) StripEnergyNodes(card);   // 老存档里已经有的固定【能量】模块也摘掉
         if (card.ForgeGraph.Nodes.All(n => n is null || n.Kind != "Target"))
             AddTargetAfterTrigger(card.ForgeGraph);
+    }
+
+    /// <summary>
+    /// V0.3.217（用户要求）：诅咒 / 状态 / 先古卡的**费用以对应卡页的属性为准**。
+    /// 这三类卡不再使用锻造布左上角的【能量】模块，也不让它覆盖卡页填的能量 / 额外资源量费用。
+    /// </summary>
+    public static bool CardPageOwnsCost(CardSpec? card) =>
+        card is not null && (card.IsCurseCard || card.IsStatusCard || card.IsAncientCard);
+
+    /// <summary>把这两类卡布上的【能量】模块（含连线）摘掉；只动 Energy 模块，别的节点 / 连线不动。</summary>
+    public static void StripEnergyNodes(CardSpec card)
+    {
+        StripEnergyNodes(card.ForgeGraph);
+        StripEnergyNodes(card.UpgradedForgeGraph);
+    }
+
+    private static void StripEnergyNodes(ForgeGraphSpec? graph)
+    {
+        if (graph is null || graph.Nodes.Count == 0) return;
+        var ids = graph.Nodes
+            .Where(n => n is not null && string.Equals(n.Kind, "Energy", StringComparison.Ordinal))
+            .Select(n => n.Id)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToList();
+        if (ids.Count == 0) return;
+        graph.Nodes.RemoveAll(n => n is not null && string.Equals(n.Kind, "Energy", StringComparison.Ordinal));
+        graph.Links.RemoveAll(l => l is not null && (ids.Contains(l.From) || ids.Contains(l.To)));
     }
 
     public static void EnsureGraph(PotionSpec potion)
@@ -5988,5 +6027,3 @@ public static class ForgeFormulaRuntime
         w.Close();
     }
 }
-
-

@@ -283,7 +283,7 @@ public sealed class ForgeGraphSpec : SpecBase
         : _links.Where(l => l is not null && string.Equals(l.From, nodeId, StringComparison.Ordinal) && l.FromPort == port).ToList();
 
     /// <summary>新建一块布：正中间放一个【触发时机】（需求：其最中间是【触发时机】模块，默认为「卡牌被打出时」）。</summary>
-    public static ForgeGraphSpec NewCardGraph()
+    public static ForgeGraphSpec NewCardGraph(bool includeEnergy = true)
     {
         var g = new ForgeGraphSpec();
         g.Nodes.Add(new ForgeNodeSpec
@@ -297,12 +297,14 @@ public sealed class ForgeGraphSpec : SpecBase
             },
         });
         // 【能量】模块固定在左上角（需求：有"能量"、"额外资源量"两个栏位，放置于左上角固定）
-        g.Nodes.Add(new ForgeNodeSpec
-        {
-            Kind = "Energy",
-            X = ForgeGraphCatalog.EnergyX,
-            Y = ForgeGraphCatalog.EnergyY,
-        });
+        // V0.3.217：诅咒 / 状态 / 先古卡不再自动加它（费用改由对应卡页的费用栏决定）。
+        if (includeEnergy)
+            g.Nodes.Add(new ForgeNodeSpec
+            {
+                Kind = "Energy",
+                X = ForgeGraphCatalog.EnergyX,
+                Y = ForgeGraphCatalog.EnergyY,
+            });
         return g;
     }
 

@@ -314,6 +314,18 @@ public sealed class ForgeCanvasView : Grid
         set { if (!string.Equals(_scope, value, StringComparison.Ordinal)) { _scope = value; Rebuild(); } }
     }
 
+    private bool _cardUsesPageCost;
+
+    /// <summary>
+    /// V0.3.217：诅咒 / 状态 / 先古卡的费用由对应卡页属性决定，布上不再提供【能量】模块。
+    /// （老存档里已有的 Energy 节点也会在选中时被摘掉。）
+    /// </summary>
+    public bool CardUsesPageCost
+    {
+        get => _cardUsesPageCost;
+        set { if (_cardUsesPageCost != value) { _cardUsesPageCost = value; Rebuild(); } }
+    }
+
     // ==================================================================================
     //  顶部那条「加模块」工具条
     // ==================================================================================
@@ -393,7 +405,7 @@ public sealed class ForgeCanvasView : Grid
             // 用户却要为此困惑半天。不给选就是最清楚的说明。
             // ⚠ 只加这一条「跳过」：卡牌 / 药水 / 遗物三档原来什么样就还是什么样。
             if (string.Equals(k.Id, "Energy", StringComparison.Ordinal)
-                && string.Equals(_scope, ForgeTimings.PowerScope, StringComparison.Ordinal)) continue;
+                && (string.Equals(_scope, ForgeTimings.PowerScope, StringComparison.Ordinal) || _cardUsesPageCost)) continue;
             _kindPick.Items.Add(k.Display);
         }
         if (_kindPick.Items.Count > 0) _kindPick.SelectedIndex = 0;

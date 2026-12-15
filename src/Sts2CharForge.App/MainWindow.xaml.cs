@@ -3053,6 +3053,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			// ⚠ V0.2.140：读 CardUiSelection（卡牌列表里有空槽行了；点空槽时 SelectedItem 是占位项，
 			// 用它会返回空串 → 这条只读费用提示会消失，而右侧详情其实还停在上一张锻造卡上）。
 			if (CardUiSelection is not CardSpec c || !c.IsForged) return "";
+			if (ForgeGraphGen.CardPageOwnsCost(c))
+			{
+				int pageCost = CSharpCodeGen.CardCostOf(c);
+				int pageRes = CSharpCodeGen.StarCostOf(c);
+				string pageName = c.IsCurseCard ? "诅咒页" : c.IsStatusCard ? "状态牌页" : "先古卡页";
+				return "费用：" + pageCost + " 点能量" + (pageRes > 0 ? $" + {pageRes} 点额外资源量" : "")
+					+ "（以" + pageName + "的属性为准）";
+			}
 			var energyNode = c.ForgeGraph?.Nodes.FirstOrDefault((ForgeNodeSpec n) => n is not null && n.Kind == "Energy");
 			int cost = (int)Math.Round(energyNode?.GetNumber("EnergyCost") ?? 0);
 			int res = (int)Math.Round(energyNode?.GetNumber("ResourceCost") ?? 0);
@@ -3115,6 +3123,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				_ => null,
 			};
 		}
+		// V0.3.217：诅咒 / 状态 / 先古卡不再用布上的【能量】模块，费用以对应卡页属性为准。
+		// 老存档的图里如果还留着曾经自动加的 Energy 节点，选中时直接摘掉（别的节点 / 连线不动）。
+		if (item is CardSpec pageCostCard && ForgeGraphGen.CardPageOwnsCost(pageCostCard))
+			ForgeGraphGen.StripEnergyNodes(pageCostCard);
+		ForgeCanvas.CardUsesPageCost = item is CardSpec cardCostOwner && ForgeGraphGen.CardPageOwnsCost(cardCostOwner);
 		ForgeCanvas.Graph = graph;
 		// 「升级前 / 升级后」那对分页只对卡牌有意义（卡牌有「升级后」那张独立的布）：
 		// 「状态列表」档整个收起来，免得用户点来点去发现「升级后」跟「升级前」长得一模一样、还以为是坏掉了。
@@ -35558,6 +35571,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						!new CustomPowerSpec().HideInGame
 						&& hidePowerSrc.Contains("protected override bool IsVisibleInternal => false;")
 						&& !shownPowerSrc.Contains("IsVisibleInternal"), "默认显示 / 勾选隐藏");
+					// V0.3.217：诅咒 / 状态 / 先古卡的费用以对应卡页属性为准，布上固定能量模块不再生成/生效
+					var costProbe = ProfileFactory.Sample();
+					var costCurse = new CardSpec { Name = "自检费用诅咒", ClassName = "UiCheckCostCurse", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+					costCurse.ForgeGraph.Nodes.Add(new ForgeNodeSpec { Kind = "Trigger", Fields = { ["Timing"] = "CardPlayed" } });
+					var costCurseEnergy = new ForgeNodeSpec { Kind = "Energy" };
+					costCurseEnergy.SetField("EnergyCost", "0");
+					costCurse.ForgeGraph.Nodes.Add(costCurseEnergy);
+					string costCurseSrc = CSharpCodeGen.CurseSource(costProbe, costCurse, 0);
+					Check("V0.3.217：诅咒费用取诅咒页（固定能量模块不覆盖）",
+						costCurseSrc.Contains(": base(-1, CardType.Curse")
+						&& costCurseSrc.Contains("CanonicalKeywords => [CardKeyword.Unplayable]")
+						&& !costCurse.ForgeGraph.Nodes.Any(n => n.Kind == "Energy"), "诅咒费用 = 卡页 -1");
+					var newCostCurse = new CardSpec { Name = "自检新诅咒", ClassName = "UiCheckNewCostCurse", CardType = "Curse", Rarity = "Curse", Cost = -1, IsForged = true };
+					ForgeGraphGen.EnsureGraph(newCostCurse);
+					var newStatus = new CardSpec { Name = "自检状态", ClassName = "UiCheckCostStatus", CardType = "Status", Rarity = "Status", Cost = 1, IsForged = true };
+					ForgeGraphGen.EnsureGraph(newStatus);
+					var newAncient = new CardSpec { Name = "自检先古", ClassName = "UiCheckCostAncient", CardType = "Attack", Rarity = "Ancient", Cost = 2, IsForged = true };
+					ForgeGraphGen.EnsureGraph(newAncient);
+					Check("V0.3.217：新诅咒 / 状态 / 先古卡的锻造布不再自动加能量模块",
+						!newCostCurse.ForgeGraph!.Nodes.Any(n => n.Kind == "Energy")
+						&& !newStatus.ForgeGraph!.Nodes.Any(n => n.Kind == "Energy")
+						&& !newAncient.ForgeGraph!.Nodes.Any(n => n.Kind == "Energy"), "三档都没 Energy");
+					Check("V0.3.217：状态 / 先古卡的费用也取卡页属性",
+						CSharpCodeGen.CardSource(costProbe, newStatus, 0).Contains(": base(1, CardType.Status")
+						&& CSharpCodeGen.CardSource(costProbe, newAncient, 0).Contains(": base(2, CardType.Attack"), "卡页费用生效");
+					var normalCost = new CardSpec { Name = "自检普通锻造", ClassName = "UiCheckCostNormal", CardType = "Skill", Rarity = "Common", Cost = 1, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+					var normalEnergy = new ForgeNodeSpec { Kind = "Energy" };
+					normalEnergy.SetField("EnergyCost", "2");
+					normalCost.ForgeGraph.Nodes.Add(normalEnergy);
+					Check("V0.3.217：（红线）普通锻造卡仍按布上能量模块",
+						CSharpCodeGen.CardCostOf(costProbe, normalCost) == 2, "普通卡费用 = 2");
 				}
 				finally
 				{
@@ -52578,7 +52622,6 @@ public sealed class AncientCardItem : INotifyPropertyChanged
 }
 
 }
-
 
 
 

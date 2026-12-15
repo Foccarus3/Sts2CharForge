@@ -5609,6 +5609,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     public static string CurseSource(CharacterProfile p, CardSpec c, int index)
     {
         _ = index;
+        // V0.3.217：诅咒的费用以「诅咒」页属性为准；旧存档布上的【能量】模块在生成前摘掉。
+        if (ForgeGraphGen.CardPageOwnsCost(c)) ForgeGraphGen.StripEnergyNodes(c);
         var n = Naming.From(p);
         string cls = n.CardClassName(p, c);
 
@@ -5893,6 +5895,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     public static string CardSource(CharacterProfile p, CardSpec c, int index)
     {
         PercentPowers.Current = p;   // V0.2.289：深层发射器拼「百分比状态」类名用
+        // V0.3.217：诅咒 / 状态 / 先古卡的费用取自对应卡页；旧存档布上的【能量】模块在生成前摘掉。
+        if (ForgeGraphGen.CardPageOwnsCost(c)) ForgeGraphGen.StripEnergyNodes(c);
         // 「数值公式 / 次数类公式 / 条件数值公式」（用户要求⑦）求值都要 __fgPlayer / __fgSelf，
         // 而这些公式会被埋在很深的发射器里（效果体 / 条件守卫 / 各个钩子）——
         // 所以整张卡生成期间都把「当前是哪张卡」放在那个生成期变量里（见 _formulaOwner）。
@@ -6552,7 +6556,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         // 锻造卡还多一条：两块布的【能量】模块填的费用不一样时，以「升级后」那块为准
         // （本体「升级后费用变少」就是 OnUpgrade 里 EnergyCost.UpgradeBy(负数)）。
-        if (c.IsForged && c.UpgradedForgeGraph is { IsEmpty: false })
+        if (c.IsForged && !ForgeGraphGen.CardPageOwnsCost(c) && c.UpgradedForgeGraph is { IsEmpty: false })
         {
             int upCost = ForgeGraphGen.EnergyCostOf(c.UpgradedForgeGraph);
             if (upCost != cardCostNow) targetCost = upCost;
@@ -10518,7 +10522,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         // 锻造卡（用户报的坑）：布上【能量】模块填的额外资源量消耗也是**这张牌的费用** ——
         // 声明成本体的星星费用，本体就会在打出前扣、不够时禁止打出、卡面数字变红。
-        if (c.IsForged) need += ForgeGraphGen.ResourceCostOf(c.ForgeGraph);
+        if (c.IsForged && !ForgeGraphGen.CardPageOwnsCost(c))
+            need += ForgeGraphGen.ResourceCostOf(c.ForgeGraph);
         return need <= 0m ? 0 : (int)decimal.Ceiling(need);
     }
 
@@ -10528,11 +10533,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     public static bool IsCostX(CardSpec c) => c.CostIsX || ForgeNumbers.IsBareX(c.CostFormula)
         // V0.2.215：锻造卡的【能量】模块里写 X（= 消耗全部能量，本体 HasEnergyCostX 那套）也算 X 费
-        || (c.IsForged && ForgeGraphGen.IsEnergyCostX(c.ForgeGraph));
+        || (c.IsForged && !ForgeGraphGen.CardPageOwnsCost(c) && ForgeGraphGen.IsEnergyCostX(c.ForgeGraph));
 
     /// <summary>这张牌的**额外资源量费用**是不是 X/Y（老勾选框，或额外资源量费用框里写了 <c>Y</c>）。</summary>
     public static bool IsStarCostX(CardSpec c) => c.StarCostIsX || ForgeNumbers.IsBareY(c.StarCostFormula)
-        || (c.IsForged && ForgeGraphGen.IsResourceCostX(c.ForgeGraph));
+        || (c.IsForged && !ForgeGraphGen.CardPageOwnsCost(c) && ForgeGraphGen.IsResourceCostX(c.ForgeGraph));
 
     /// <summary>
     /// 升级后 X 要加几（0 = 不加）：老勾选框「升级后 X +1」→ 1；
@@ -10542,7 +10547,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         if (c.XPlusOnUpgrade) return 1;
         // V0.2.215：锻造卡的【能量】模块写 X+1（升级后 X + 1）也认
-        if (c.IsForged && string.IsNullOrWhiteSpace(c.UpgradeCostFormula))
+        if (c.IsForged && !ForgeGraphGen.CardPageOwnsCost(c) && string.IsNullOrWhiteSpace(c.UpgradeCostFormula))
         {
             int gplus = ForgeGraphGen.EnergyCostXPlus(c.UpgradedForgeGraph ?? c.ForgeGraph);
             if (gplus > 0) return gplus;
@@ -10566,7 +10571,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         // X 费：本体要求构造函数写 0（真正的消耗由本体按 HasEnergyCostX + ResolveEnergyXValue 结算）
         if (IsCostX(c)) return 0;
-        if (c.IsForged) return ForgeGraphGen.EnergyCostOf(c.ForgeGraph);
+        if (c.IsForged && !ForgeGraphGen.CardPageOwnsCost(c))
+            return ForgeGraphGen.EnergyCostOf(c.ForgeGraph);
         var r = ForgeNumbers.ResolveCost(p, c.CostFormula, "X", allowPlus: true, "费用");
         return r.IsConstant ? r.Value : c.Cost;
     }
@@ -17573,9 +17579,6 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
     }
 }
-
-
-
 
 
 
