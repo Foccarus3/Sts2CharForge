@@ -70,3 +70,6 @@ _art/
 # 上传器的原始 ZIP 备份（只在本机，不进仓库）
 market/_inbox/
 market/*.bak
+
+# 本地内置的 ffmpeg 二进制（体积大，不进仓库；package_app.ps1 负责复制进发布包）
+tools/ffmpeg/bin/

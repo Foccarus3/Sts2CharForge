@@ -17,7 +17,10 @@ param(
     [string]$ZipName = "",
     # V0.2.285（用户要求「不需要打包整合包，只需要更新包就够了」）：传 -NoBundle 只发布「程序文件」，
     # 跳过那个 372MB 的整合包 zip（更新包由 tools\make_update.ps1 单独打）。
-    [switch]$NoBundle
+    [switch]$NoBundle,
+    # V0.3.215：内置 ffmpeg / ffprobe 的来源目录（默认 tools\ffmpeg\bin，找不到再用 PATH）。
+    # 这两个 exe 放进「程序文件\tools\ffmpeg\bin」，用户不用自己安装 ffmpeg。
+    [string]$FfmpegDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -72,6 +75,40 @@ dotnet publish (Join-Path $T3 "src\Sts2CharForge.App\Sts2CharForge.App.csproj") 
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish 失败（exit $LASTEXITCODE）" }
 
 if (Test-Path $aside) { Move-Item $aside $cat -Force }
+
+# 2.5) 内置 ffmpeg / ffprobe：用户机器不装 ffmpeg 也能把 MP4 转成 OGV
+Step "内置 ffmpeg / ffprobe"
+$ffmpegSrcDir = $FfmpegDir
+if ([string]::IsNullOrWhiteSpace($ffmpegSrcDir)) {
+    $defaultFfmpegDir = Join-Path $T3 "tools\ffmpeg\bin"
+    if (Test-Path (Join-Path $defaultFfmpegDir "ffmpeg.exe")) { $ffmpegSrcDir = $defaultFfmpegDir }
+}
+$ffmpegSrc = $null
+$ffprobeSrc = $null
+if (-not [string]::IsNullOrWhiteSpace($ffmpegSrcDir)) {
+    $candFfmpeg = Join-Path $ffmpegSrcDir "ffmpeg.exe"
+    $candFfprobe = Join-Path $ffmpegSrcDir "ffprobe.exe"
+    if (Test-Path $candFfmpeg) { $ffmpegSrc = (Get-Item $candFfmpeg).FullName }
+    if (Test-Path $candFfprobe) { $ffprobeSrc = (Get-Item $candFfprobe).FullName }
+}
+if ($null -eq $ffmpegSrc) {
+    $cmd = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $ffmpegSrc = $cmd.Source }
+}
+if ($null -eq $ffprobeSrc) {
+    $cmd = Get-Command ffprobe.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $ffprobeSrc = $cmd.Source }
+}
+if ($null -eq $ffmpegSrc -or $null -eq $ffprobeSrc) {
+    throw "打包需要内置 ffmpeg.exe / ffprobe.exe：请把它们放到 $T3\tools\ffmpeg\bin，或用 -FfmpegDir 指定目录，或让它们在 PATH 里。"
+}
+$ffmpegDstDir = Join-Path $prog "tools\ffmpeg\bin"
+New-Item -ItemType Directory -Force $ffmpegDstDir | Out-Null
+Copy-Item $ffmpegSrc (Join-Path $ffmpegDstDir "ffmpeg.exe") -Force
+Copy-Item $ffprobeSrc (Join-Path $ffmpegDstDir "ffprobe.exe") -Force
+$ffmpegLicenseSrc = Join-Path $T3 "tools\ffmpeg\LICENSE.txt"
+if (Test-Path $ffmpegLicenseSrc) { Copy-Item $ffmpegLicenseSrc (Join-Path $prog "tools\ffmpeg\LICENSE.txt") -Force }
+Write-Host ("  已内置：ffmpeg.exe（{0:N1} MB）+ ffprobe.exe（{1:N1} MB）" -f ((Get-Item (Join-Path $ffmpegDstDir "ffmpeg.exe")).Length / 1MB), ((Get-Item (Join-Path $ffmpegDstDir "ffprobe.exe")).Length / 1MB))
 
 # 3) 放回用户数据（并兼容老版本：程序文件里如果还有「自定义角色」，一起搬到根目录）
 if (Test-Path $legacyUserData) {

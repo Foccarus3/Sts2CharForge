@@ -15,15 +15,17 @@ public static class VideoTranscode
     public static string? FindTool(string exeName)
     {
         var candidates = new List<string>();
-        string? path = Environment.GetEnvironmentVariable("PATH");
-        if (!string.IsNullOrWhiteSpace(path))
-            foreach (string dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-                candidates.Add(Path.Combine(dir.Trim(), exeName));
-
+        // V0.3.215：优先用发布包内置的 ffmpeg（tools\ffmpeg\bin），保证用户机器没装 ffmpeg 也能转码；
+        // 找不到才退回 PATH。旧版本是 PATH 优先，用户 PATH 里是旧版 / 残缺版时会不稳定。
         string app = AppContext.BaseDirectory;
         candidates.Add(Path.Combine(app, "tools", "ffmpeg", "bin", exeName));
         candidates.Add(Path.GetFullPath(Path.Combine(app, "..", "tools", "ffmpeg", "bin", exeName)));
         candidates.Add(Path.GetFullPath(Path.Combine(app, "..", "..", "tools", "ffmpeg", "bin", exeName)));
+
+        string? path = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(path))
+            foreach (string dir in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                candidates.Add(Path.Combine(dir.Trim(), exeName));
         foreach (string c in candidates)
             if (File.Exists(c)) return c;
         return null;
