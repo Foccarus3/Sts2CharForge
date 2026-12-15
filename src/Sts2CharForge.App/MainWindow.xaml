@@ -3293,7 +3293,13 @@
                                                Text="这只状态由**锻造页**那块布说了算 —— 改触发时机 / 效果请去「锻造」页的「状态列表」里改（这里改了不生效）。"/>
                                 </Border>
                                 <TextBlock Text="名字（游戏里显示的状态名）" FontWeight="Bold"/>
-                                <TextBox Style="{StaticResource Field}" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
+                                <DockPanel LastChildFill="True">
+                                    <CheckBox DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center"
+                                              Style="{StaticResource Check}" Content="隐藏状态"
+                                              IsChecked="{Binding HideInGame}"
+                                              ToolTip="勾上 = 这个状态在游戏里不显示图标、也不显示悬浮描述，但效果 / 层数照常生效。默认不勾。改完要重新生成才会生效。"/>
+                                    <TextBox Style="{StaticResource Field}" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
+                                </DockPanel>
 
                                 <TextBlock Margin="0,10,0,4" Text="英文类名（留空自动生成）" FontWeight="Bold"/>
                                 <TextBox Style="{StaticResource Field}" Text="{Binding ClassName, UpdateSourceTrigger=PropertyChanged}"/>

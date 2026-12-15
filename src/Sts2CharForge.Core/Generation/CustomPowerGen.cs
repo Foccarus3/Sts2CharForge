@@ -196,6 +196,10 @@ public static class CustomPowerGen
         w.Line($"public override PowerType Type => PowerType.{(debuff ? "Debuff" : "Buff")};");
         w.Line();
         w.Line($"public override PowerStackType StackType => PowerStackType.{(power.Single ? "Single" : "Counter")};");
+        // V0.3.216（用户要求）：勾「隐藏状态」→ 游戏里不显示图标 / 不显示悬浮描述，效果照常。
+        // 本体给「后台状态」留的官方钩子；状态栏与悬浮提示都会按 IsVisible 跳过它。
+        if (power.HideInGame)
+            w.Line("protected override bool IsVisibleInternal => false;   // V0.3.216：隐藏状态（不显示图标 / 悬浮描述，效果照常）");
         // V0.3.88：状态描述里的 {=表达式} → 运行时变量（支持 Amount / 自定义参数 / 变量 / X/Y / 内置读数）。
         // PowerModel 默认的 smartDescription 只塞 Amount；这里改成自己的 Description，
         // 表达式按需 Add，描述文本里的 {__fgPowerDescN} 就能显示算出来的数字。

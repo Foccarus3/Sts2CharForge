@@ -35548,6 +35548,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.3.214：百科里别的模组角色用自己的头像（不是统一铁甲战士）",
 						codexSrc.Contains("Texture2D? icon = ch.IconTexture ?? ResourceLoader.Load<Texture2D>(VanillaIcon);")
 						&& !codexSrc.Contains("Texture2D? icon = ResourceLoader.Load<Texture2D>(VanillaIcon);"), "用 ch.IconTexture");
+					// V0.3.216：自定义状态「隐藏状态」
+					var hidePowerProbe = ProfileFactory.Sample();
+					var hidePower = new CustomPowerSpec { Name = "自检隐藏状态", ClassName = "UiCheckHiddenPower", HideInGame = true };
+					string hidePowerSrc = CustomPowerGen.Source(hidePowerProbe, hidePower, 0);
+					var shownPower = new CustomPowerSpec { Name = "自检显示状态", ClassName = "UiCheckShownPower" };
+					string shownPowerSrc = CustomPowerGen.Source(hidePowerProbe, shownPower, 0);
+					Check("V0.3.216：自定义状态默认不隐藏；勾了才生成 IsVisibleInternal => false",
+						!new CustomPowerSpec().HideInGame
+						&& hidePowerSrc.Contains("protected override bool IsVisibleInternal => false;")
+						&& !shownPowerSrc.Contains("IsVisibleInternal"), "默认显示 / 勾选隐藏");
 				}
 				finally
 				{

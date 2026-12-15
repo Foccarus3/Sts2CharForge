@@ -5452,6 +5452,7 @@ public sealed class CustomPowerSpec : SpecBase
     private int _decayPerTurn;
     private bool _removeAtTurnEnd;
     private bool _enabled = true;
+    private bool _hideInGame;
 
     /// <summary>中文显示名（游戏里状态栏和悬停提示用的名字）</summary>
     public string Name { get => _name; set => Set(ref _name, value); }    /// <summary>英文类名（留空自动生成 &lt;角色类名&gt;Power&lt;序号&gt;）</summary>
@@ -5595,6 +5596,18 @@ public sealed class CustomPowerSpec : SpecBase
 
     /// <summary>不勾选就先不生效（留着配置以后再用）</summary>
     public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
+
+    /// <summary>
+    /// V0.3.216（用户要求）：勾上后这个自定义状态在游戏里**不显示图标、也不显示悬浮描述**，
+    /// 但状态照常挂在角色身上、层数 / 触发 / 效果都照常运行。
+    /// 生成端覆写 <c>PowerModel.IsVisibleInternal</c>（本体给「后台状态」留的官方钩子），
+    /// 状态栏按 <c>IsVisible</c> 跳过它，悬浮提示也会直接返回空。默认 false。
+    /// </summary>
+    public bool HideInGame
+    {
+        get => _hideInGame;
+        set { if (Set(ref _hideInGame, value)) Raise(nameof(Display)); }
+    }
 
     /// <summary>触发时机 + 每个时机下要执行的效果。</summary>
     public ObservableCollection<PowerTriggerSpec> Triggers { get; set; } = new();
@@ -7446,4 +7459,3 @@ public sealed class PathsSpec
     /// <summary>安装目录（本体的 mods 目录）。默认留空，启动时自动探测。</summary>
     public string InstallDir { get; set; } = "";
 }
-
