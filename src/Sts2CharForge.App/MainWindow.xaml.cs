@@ -35543,6 +35543,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& nativeKwSrc.Contains("case \"STEPPING\":")
 						&& nativeKwSrc.Contains("card is UiNativeKeywordA")
 						&& nativeKwSrc.Contains("card is UiNativeKeywordB && card.IsUpgraded"), "有原生表 + 过滤");
+					// V0.3.214：给别的模组角色补百科筛选器时必须用那只角色的头像，不能固定铁甲战士
+					string codexSrc = CardLibraryGen.Source(Profile);
+					Check("V0.3.214：百科里别的模组角色用自己的头像（不是统一铁甲战士）",
+						codexSrc.Contains("Texture2D? icon = ch.IconTexture ?? ResourceLoader.Load<Texture2D>(VanillaIcon);")
+						&& !codexSrc.Contains("Texture2D? icon = ResourceLoader.Load<Texture2D>(VanillaIcon);"), "用 ch.IconTexture");
 				}
 				finally
 				{

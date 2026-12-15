@@ -207,7 +207,10 @@ internal static class {{ClassName}}
                     if (extra is null) continue;
 
                     extra.Name = ch.GetType().Name + "_" + ch.Id.Entry + "Pool";
-                    Texture2D? icon = ResourceLoader.Load<Texture2D>(VanillaIcon);
+                    // V0.3.214：给别的模组角色补筛选器时，必须用那只角色自己的头像。
+                    // 以前固定读 VanillaIcon（铁甲战士），于是先加载的那个模组会替所有其它模组角色建好筛选器，
+                    // 头像全变成战士；后面自己的模组因为 map 里已经有这只角色，就不会再建一次（所以只有第一个是对的）。
+                    Texture2D? icon = ch.IconTexture ?? ResourceLoader.Load<Texture2D>(VanillaIcon);
                     if (icon is not null)
                     {
                         TextureRect? img = extra.GetNodeOrNull<TextureRect>("Image");
