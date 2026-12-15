@@ -283,6 +283,10 @@ public static class {{n.CharClass}}YummyCookieIconPatch
 {
     static bool Prefix(MegaCrit.Sts2.Core.Models.Relics.YummyCookie __instance, ref string __result)
     {
+        // V0.3.218（用户报「美味饼干图标暴力替换所有角色」）：只替换属于本模组角色的那一个。
+        // 规范模型（图鉴 / 奖励预览等）没有 Owner，直接交回本体（本体自己按随机角色 / 铁甲战士兜底）。
+        if (__instance.IsCanonical) return true;
+        if (__instance.Owner?.Character is not {{n.CharClass}}) return true;
         __result = "{{stem}}";
         return false;
     }

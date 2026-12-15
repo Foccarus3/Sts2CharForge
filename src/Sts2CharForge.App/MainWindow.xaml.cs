@@ -35602,6 +35602,21 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					normalCost.ForgeGraph.Nodes.Add(normalEnergy);
 					Check("V0.3.217：（红线）普通锻造卡仍按布上能量模块",
 						CSharpCodeGen.CardCostOf(costProbe, normalCost) == 2, "普通卡费用 = 2");
+					// V0.3.218：美味饼干图标只替换本模组角色，不能暴力盖掉所有角色
+					var yummyProbe = ProfileFactory.Sample();
+					string yummyPng = Path.Combine(artRoot, "yummy_probe.png");
+					PngUtil.WriteRgba(yummyPng, 8, 8, new byte[8 * 8 * 4]);
+					yummyProbe.Art.YummyCookieIcon = yummyPng;
+					string yummyRoot = Path.Combine(artRoot, "yummyproj");
+					Directory.CreateDirectory(yummyRoot);
+					ArtGenerator.Generate(yummyProbe, yummyRoot);
+					string yummyPatch = Path.Combine(yummyRoot, "cs", "YummyCookieIconPatch.cs");
+					string yummyClass = Naming.From(yummyProbe).CharClass;
+					Check("V0.3.218：美味饼干图标补丁只对本模组角色生效（规范模型 / 别的角色交回本体）",
+						File.Exists(yummyPatch)
+						&& File.ReadAllText(yummyPatch).Contains("if (__instance.IsCanonical) return true;")
+						&& File.ReadAllText(yummyPatch).Contains("if (__instance.Owner?.Character is not " + yummyClass + ") return true;"),
+						"有角色守卫");
 				}
 				finally
 				{
