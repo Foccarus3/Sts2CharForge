@@ -2715,6 +2715,13 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		new("只在**下降**时触发", "Down"),
 	};
 
+	/// <summary>V0.3.219：变量变化条件的方向选项（只有向上 / 向下两档，默认向上）。</summary>
+	public IReadOnlyList<GroupChoice> VarChangeDirections { get; } = new List<GroupChoice>
+	{
+		new("向上变化", "Up"),
+		new("向下变化", "Down"),
+	};
+
 	/// <summary>
 	/// V0.2.271（用户要求「参数页增加牌组里某种牌数，范围包括自定义关键词和组」）：
 	/// 「数牌组里的哪种牌」下拉的候选 = 那一整份范围限定（不限 / 攻击 / 技能 / 能力 / 诅咒 / 状态 /
@@ -23309,6 +23316,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					// ---- (1) 菜单同步 ----
 					var forgeRelicIds = ForgeTimings.For("Relic").Select(t => t.Id).ToList();
 					var pageRelicIds = EffectCatalog.RelicTriggers.Select(t => t.Id).ToList();
+					// V0.3.219：变量触发时机本轮只做遗物页 / 自定义状态页，锻造图下一轮再接
+					var varTriggerIds = new[] { "VarChanged", "VarReached", "VarAtLeast" };
+					var pageSharedIds = pageRelicIds.Where(id => !varTriggerIds.Contains(id)).ToList();
 					// 锻造页专属的两条（「当遗物被点击时」「血量低于 N」）**不在**遗物页那份里 ——
 					// 比集合时先把它们去掉，剩下的必须和遗物页**双向相等**（一条不多一条不少）。
 					var forgeSharedIds = forgeRelicIds
@@ -23316,15 +23326,19 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					var missing = pageRelicIds.Except(forgeSharedIds).ToList();
 					var extra = forgeSharedIds.Except(pageRelicIds).ToList();
 					Check("锻造页遗物档的触发时机（去掉锻造页专属那两条）= 遗物页那份（双向相等：一条不多一条不少）",
-						forgeSharedIds.ToHashSet(StringComparer.Ordinal).SetEquals(pageRelicIds)
+						forgeSharedIds.ToHashSet(StringComparer.Ordinal).SetEquals(pageSharedIds)
 						&& forgeSharedIds.Count == forgeSharedIds.Distinct(StringComparer.Ordinal).Count(),
-						$"锻造共享 {forgeSharedIds.Count} 条 / 遗物页 {pageRelicIds.Count} 条；"
+						$"锻造共享 {forgeSharedIds.Count} 条 / 遗物页（不含变量触发）{pageSharedIds.Count} 条；"
 						+ "多=" + (extra.Count == 0 ? "（无）" : string.Join("/", extra))
 						+ " 少=" + (missing.Count == 0 ? "（无）" : string.Join("/", missing)));
+					Check("V0.3.219：变量触发时机出现在遗物页、本轮不在锻造页（按确认的范围）",
+						varTriggerIds.All(id => pageRelicIds.Contains(id))
+						&& varTriggerIds.All(id => !forgeSharedIds.Contains(id)),
+						"遗物页有 / 锻造页暂不接");
 					Check("锻造页专属的两条（当遗物被点击时 / 血量低于 N）是**唯一**的额外项（第 9 批 ④ 前半段那两条不动）",
 						forgeRelicIds.Where(id => !ForgeTimings.IsPluginTiming(id)).Except(pageRelicIds).OrderBy(x => x, StringComparer.Ordinal)
-							.SequenceEqual(new[] { ForgeTimings.HpBelow, ForgeTimings.RelicClicked })
-						&& !pageRelicIds.Except(forgeRelicIds).Any(),
+						.SequenceEqual(new[] { ForgeTimings.HpBelow, ForgeTimings.RelicClicked })
+						&& pageRelicIds.Except(forgeRelicIds).All(id => varTriggerIds.Contains(id)),
 						"额外项=" + string.Join("/", forgeRelicIds.Except(pageRelicIds)) + "（正好这两条）");
 					// 补齐的那 20 条：Id / 显示名 / 钩子名都逐字照抄遗物页那条（copy 一份就够，别再自己写一套）
 					string[] addedIds =
@@ -24953,9 +24967,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				// ① 时机菜单：Power 档 = 「自定义状态」页那一整套（id / 显示名逐条对齐，一个不漏）
 				var forgePowerTimings = ForgeTimings.For(ForgeTimings.PowerScope);
 				Check("状态那一档的触发时机 = 「自定义状态」页那份（逐条对齐，一个不漏）",
-					forgePowerTimings.Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == PowerTriggers.All.Count
-					&& PowerTriggers.All.All(t => forgePowerTimings.Any(x => x.Id == t.Kind && x.Display == t.Display)),
-					$"Power {forgePowerTimings.Count} 条 / PowerTriggers {PowerTriggers.All.Count} 条");
+					// V0.3.219：变量触发时机本轮只在状态页的触发时机里提供，锻造图下一轮再接
+					forgePowerTimings.Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))
+					&& PowerTriggers.All.Where(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))
+						.All(t => forgePowerTimings.Any(x => x.Id == t.Kind && x.Display == t.Display)),
+					$"Power {forgePowerTimings.Count} 条 / PowerTriggers（不含变量触发）{PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))} 条");
 				Check("状态那一档的钩子分组 = 「自定义状态」页那份（同一个本体钩子只生成一个 override）",
 					forgePowerTimings.Where(x => !ForgeTimings.IsPluginTiming(x.Id)).All(x => CustomPowerGen.PowerHookOf(x.Id) == x.Hook)
 					&& CustomPowerGen.PowerHookOf("PlayerTurnEnd") == "TurnEnd"
@@ -35617,6 +35633,52 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& File.ReadAllText(yummyPatch).Contains("if (__instance.IsCanonical) return true;")
 						&& File.ReadAllText(yummyPatch).Contains("if (__instance.Owner?.Character is not " + yummyClass + ") return true;"),
 						"有角色守卫");
+					// V0.3.219：自定义变量条件（变量变化 / 到达 / 大于等于）
+					var varCondChanged = EffectCatalog.FindCondition("VarChanged");
+					var varCondReached = EffectCatalog.FindCondition("VarReached");
+					var varCondAtLeast = EffectCatalog.FindCondition("VarAtLeast");
+					Check("V0.3.219：条件选项新增变量变化 / 到达 / 大于等于，支持变量名与方向",
+						varCondChanged is { NeedsVars: true, NeedsVarDirection: true, NeedsAmount: false }
+						&& varCondReached is { NeedsVars: true, NeedsAmount: true }
+						&& varCondAtLeast is { NeedsVars: true, NeedsAmount: true, SupportsNegative: true }
+						&& new ConditionSpec { Kind = "VarChanged" }.VarDirection == "Up", "三个条件都在");
+					var varProbe = ProfileFactory.Sample();
+					varProbe.Variables.Clear();
+					varProbe.Variables.Add(new VarSpec { Name = "A", Formula = "0" });
+					varProbe.Variables.Add(new VarSpec { Name = "B", Formula = "0", Private = true });
+					var varCard = new CardSpec { Name = "自检变量条件", ClassName = "UiCheckVarCondCard", CardType = "Skill", Rarity = "Common", Cost = 1 };
+					varCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self", Condition = new ConditionSpec { Kind = "VarReached", VarNames = "A,B", Amount = 2m } });
+					varCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self", Condition = new ConditionSpec { Kind = "VarAtLeast", VarNames = "A,B", Amount = -3m } });
+					varCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 4m, TargetSide = "Self", Condition = new ConditionSpec { Kind = "VarChanged", VarNames = "A, B", VarDirection = "Down" } });
+					string varCondSrc = CSharpCodeGen.CardSource(varProbe, varCard, 0);
+					Check("V0.3.219：变量条件生成（公共/私有变量 + 负数小于等于 + 方向）",
+						ForgeVarsGen.Source(varProbe, Naming.From(varProbe)).Contains("__VarChanged")
+						&& varCondSrc.Contains("__VarChanged")
+						&& varCondSrc.Contains("== 2m")
+						&& varCondSrc.Contains("<= 3m")
+						&& varCondSrc.Contains("Get_B(base.Owner.Creature)"), "生成了");
+					Check("V0.3.219：触发时机也新增变量变化 / 到达 / 大于等于",
+						EffectCatalog.RelicTriggers.Any(t => t.Id == "VarChanged")
+						&& EffectCatalog.RelicTriggers.Any(t => t.Id == "VarReached")
+						&& EffectCatalog.RelicTriggers.Any(t => t.Id == "VarAtLeast")
+						&& PowerTriggers.All.Any(t => t.Kind == "VarChanged")
+						&& PowerTriggers.All.Any(t => t.Kind == "VarAtLeast"), "两边触发时机都有");
+					Check("V0.3.219：变量触发守卫（方向 / 负数小于等于）",
+						CSharpCodeGen.VarTriggerCondition("VarChanged", "A", "Down", 0m).Contains("__newValue < __oldValue")
+						&& CSharpCodeGen.VarTriggerCondition("VarAtLeast", "A", "Up", -5m).Contains("__newValue <= 5m")
+						&& CSharpCodeGen.VarTriggerCondition("VarReached", "A,B", "Up", 3m).Contains("__newValue == 3m"),
+						"守卫正确");
+					var varRelic = new RelicSpec { Name = "变量触发遗物", ClassName = "UiCheckVarRelic", Rarity = "Common", Trigger = "VarChanged" };
+					varRelic.Triggers.Clear();
+					varRelic.Triggers.Add(new RelicTriggerSpec { Kind = "VarChanged", VarNames = "A", VarDirection = "Up" });
+					varRelic.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+					string varRelicSrc = CSharpCodeGen.RelicSource(varProbe, varRelic, 0);
+					Check("V0.3.219：变量触发时机生成（事件分发注册 + 守卫）",
+						varRelicSrc.Contains("ForgeVarTrigger(")
+						&& varRelicSrc.Contains("ForgeVarTriggers.Register(OnForgeVarChanged)")
+						&& varRelicSrc.Contains("__newValue > __oldValue")
+						&& ForgeVarsGen.Source(varProbe, Naming.From(varProbe), notifyVarTriggers: true).Contains("ForgeVarTriggers.Fire"),
+						"已生成");
 				}
 				finally
 				{
@@ -52637,8 +52699,3 @@ public sealed class AncientCardItem : INotifyPropertyChanged
 }
 
 }
-
-
-
-
-

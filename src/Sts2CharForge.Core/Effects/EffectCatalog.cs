@@ -87,7 +87,10 @@ public sealed record ConditionOption(string Id, string Display, bool ForCard, bo
     bool NeedsKeyword = false,
     bool NeedsScope = false,
     // V0.2.288（用户要求「条件增加『指定敌人的意图为（）』」）：底下还要再选「敌人的哪种意图」吗
-    bool NeedsIntent = false);
+    bool NeedsIntent = false,
+    // V0.3.219（用户要求）：变量条件 —— 变量名列表 / 变化方向
+    bool NeedsVars = false,
+    bool NeedsVarDirection = false);
 
 /// <summary>
 /// 「卡牌时机」的一个子时机（需求⑩）。
@@ -2095,6 +2098,20 @@ public static class EffectCatalog
         new ConditionOption("ExtraResourceAtLeast", "拥有额外资源量至少 N 点", true, true, true, false,
             "额外资源量就是「角色」页里那个自定义资源（界面上那个计数器）。只有你自己才有，所以不用选指向对象。"
             + "填负数 = 反向（拥有的额外资源量**少于** N 点）。", true, false, false, "拥有的额外资源量少于 N 点", true),
+        // ==================== V0.3.219（用户要求）：自定义变量条件 ====================
+        // 变量名从「变量」页里填，多个用逗号分隔（中英文逗号都认）；任意一个变量满足就成立。
+        new ConditionOption("VarChanged", "某个范围的变量变化时（可填多个变量，逗号分隔）", true, true, false, false,
+            "在「变量」页里定义的变量名，多个用逗号分隔（任意一个发生变化就成立）。"
+            + "可选向上变化 / 向下变化。私有变量看当前角色自己的那一份。"
+            + "注意：这是条件，必须挂在某个会执行的触发时机 / 效果上；判断的是两次检查之间变量有没有变化。",
+            true, false, false, null, false, false, false, false, false, true, true),
+        new ConditionOption("VarReached", "某个范围的变量的值到达 N 时", true, true, true, false,
+            "在「变量」页里定义的变量名，多个用逗号分隔；任意一个变量的当前值等于 N 时成立。"
+            + "私有变量看当前角色自己的那一份。", true, false, false, null, false, false, false, false, false, true),
+        new ConditionOption("VarAtLeast", "某个范围的变量的值大于等于 N 时", true, true, true, false,
+            "在「变量」页里定义的变量名，多个用逗号分隔；任意一个变量的当前值 ≥ N 时成立。"
+            + "填负数 = 小于等于（例：-5 表示变量值 ≤ 5）。私有变量看当前角色自己的那一份。",
+            true, false, false, "某个范围的变量的值小于等于 N 时", true, false, false, false, false, true, false),
         // 「层数刚好达到 N 层」（用户要求：拥有某状态至少 N 层 / 达到 N 层）：
         // 「至少 N 层」是一条**随时可查**的条件（上面 HasPowerAtLeast）；这一条是**这一刻刚好跨过 N**——
         // 只有「某个状态层数变化后」那条触发时机上才有意义（那条钩子同时知道「变成多少」和「这次变了多少」），
@@ -2389,7 +2406,8 @@ public static class EffectCatalog
     public static string ConditionZh(string kind, decimal amount, decimal amount2, string? powerId,
         string targetZh, string? resourceName = null, string? timing = null,
         string? amountFormula = null, string? amount2Formula = null,
-        string? keyword = null, string? scope = null)
+        string? keyword = null, string? scope = null,
+        string? varNames = null, string? varDirection = null)
     {
         var opt = FindCondition(kind);
         if (opt is null || string.Equals(opt.Id, "None", StringComparison.Ordinal)) return "";
@@ -2427,8 +2445,21 @@ public static class EffectCatalog
             text += $"（关键词：{(string.IsNullOrWhiteSpace(keyword) ? "没选" : VanillaKeywordZh(keyword))}）";
         if (opt.NeedsScope)
             text += $"（范围：{(string.IsNullOrWhiteSpace(scope) ? "不限" : SpawnFilterZhFor(_displayProfile, scope))}）";
+        // V0.3.219：自定义变量条件 —— 把变量名列表 / 变化方向写进说明
+        if (opt.NeedsVars)
+        {
+            string vars = string.IsNullOrWhiteSpace(varNames) ? "（没填变量）" : varNames.Trim();
+            text += $"（变量：{vars}";
+            if (opt.NeedsVarDirection)
+                text += $"，{(string.Equals(varDirection, "Down", StringComparison.OrdinalIgnoreCase) ? "向下变化" : "向上变化")}";
+            text += "）";
+        }
         return text;
     }
+
+    /// <summary>变量变化方向的中文（界面下拉 / 条件说明共用）。</summary>
+    public static string VarDirectionZh(string? id) =>
+        string.Equals(id, "Down", StringComparison.OrdinalIgnoreCase) ? "向下变化" : "向上变化";
 
     /// <summary>
     /// 「条件 / 卡面文案里那个范围（组）叫什么」需要看**当前存档**（组名是玩家起的）。
@@ -2856,6 +2887,13 @@ public static class EffectCatalog
         // 里判 `shuffler == base.Owner`）。本体只在**战斗中途洗牌**时触发：
         // 开局那次洗牌走的是 ModifyShuffleOrder（不触发 AfterShuffle），战斗结束阶段也不触发。
         new TriggerOption("Shuffle",        "抽牌堆打乱洗牌时", "AfterShuffle(choiceContext, shuffler)"),
+        // V0.3.219：变量触发时机（由生成的变量写入事件分发）
+        new TriggerOption("VarChanged", "某个范围的变量变化时（可填多个变量，逗号分隔）",
+            "变量写入事件：任一所列变量发生变化就触发；可选向上 / 向下变化。"),
+        new TriggerOption("VarReached", "某个范围的变量的值到达 N 时",
+            "变量写入事件：写入后的新值正好等于 N 的那一次触发。"),
+        new TriggerOption("VarAtLeast", "某个范围的变量的值大于等于 N 时（填负数 = 小于等于）",
+            "变量写入事件：写入后的新值满足 ≥ N（填负数 = ≤ |N|）的那一次触发。"),
     };
 
     /// <summary>内置的开发用效果库（发布版仓库里不含这个文件，见 .gitignore）。</summary>
@@ -2873,4 +2911,3 @@ public static class EffectCatalog
         catch { return Array.Empty<PowerEntry>(); }
     }
 }
-

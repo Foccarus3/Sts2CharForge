@@ -4369,6 +4369,9 @@ public sealed class RelicTriggerSpec : SpecBase
     private string _scope = "Turn";
     private string _cardFilter = "Any";
     private bool _requireAllTriggers;
+    // V0.3.219：变量触发时机 —— 变量名列表（逗号分隔）/ 变化方向
+    private string _varNames = "";
+    private string _varDirection = "Up";
 
     /// <summary>触发器种类（见 EffectCatalog.RelicTriggers）</summary>
     public string Kind
@@ -4388,6 +4391,8 @@ public sealed class RelicTriggerSpec : SpecBase
             Raise(nameof(ShowCardFilterField));
             Raise(nameof(ShowAmountField));
             Raise(nameof(ShowScopeField));
+            Raise(nameof(ShowVarFields));
+            Raise(nameof(ShowVarDirectionField));
             Raise(nameof(AmountLabel));
             Raise(nameof(SpendHint));
             Raise(nameof(Hint));
@@ -4417,6 +4422,28 @@ public sealed class RelicTriggerSpec : SpecBase
     /// <summary>界面用：方向那一栏只在「某个状态层数变化后」显示。</summary>
     [JsonIgnore]
     public bool ShowPowerDirectionField => Kind == "PowerChanged";
+
+    /// <summary>V0.3.219：变量触发时机 —— 变量名列表（逗号分隔，任意一个变化即触发）。</summary>
+    public string VarNames
+    {
+        get => _varNames;
+        set { if (Set(ref _varNames, (value ?? "").Trim())) { Raise(nameof(Summary)); Raise(nameof(Display)); } }
+    }
+
+    /// <summary>V0.3.219：变量变化方向：Up（向上）/ Down（向下）。</summary>
+    public string VarDirection
+    {
+        get => _varDirection;
+        set
+        {
+            string v = string.Equals((value ?? "").Trim(), "Down", StringComparison.OrdinalIgnoreCase) ? "Down" : "Up";
+            if (Set(ref _varDirection, v)) { Raise(nameof(Summary)); Raise(nameof(Display)); }
+        }
+    }
+
+    /// <summary>界面用：这三栏只在选到变量触发时机时显示。</summary>
+    [JsonIgnore] public bool ShowVarFields => Kind is "VarChanged" or "VarReached" or "VarAtLeast";
+    [JsonIgnore] public bool ShowVarDirectionField => Kind == "VarChanged";
 
     /// <summary>触发时机上的数值：每累计 N 次 / 每 N 点 / 数值 ≥ N / 到达 N 层（按种类换含义）。</summary>
     public decimal Amount
@@ -4491,7 +4518,9 @@ public sealed class RelicTriggerSpec : SpecBase
 
     /// <summary>界面用：**触发时机上的数值**那一栏要不要显示（和状态那边同一套）。</summary>
     [JsonIgnore]
-    public bool ShowAmountField => ShowSpendFields || Generation.CSharpCodeGen.TriggerSupportsAmount(Kind);
+    public bool ShowAmountField => ShowSpendFields
+        || ShowVarFields && Kind is "VarReached" or "VarAtLeast"
+        || Generation.CSharpCodeGen.TriggerSupportsAmount(Kind);
 
     /// <summary>「本回合 / 本场战斗」那一栏要不要显示（只有计数类用得到）。</summary>
     [JsonIgnore]
@@ -4506,12 +4535,14 @@ public sealed class RelicTriggerSpec : SpecBase
         "HpLost" => "失去生命至少多少才触发",
         "BlockGained" => "获得格挡至少多少才触发",
         "PowerReached" => "到达 N 层（层数跨过这一层那一下触发）",
+        "VarReached" => "变量的值到达 N（写入后正好等于 N）",
+        "VarAtLeast" => "变量的值大于等于 N（填负数 = 小于等于）",
         _ => "每累计几次触发",
     };
 
     /// <summary>数值那一行底下的说明。</summary>
     [JsonIgnore]
-    public string SpendHint => Kind == "PowerReached"
+    public string SpendHint => ShowVarFields ? VarTriggerHint : Kind == "PowerReached"
         ? $"填 N = 层数**跨过** N 那一下才触发（例：N=3 时，「从 0/1/2 涨到 3 或更多」的那一次触发；"
           + $"已经是 3 层再加一层不会重复触发）。现在填的是 {Amount:0.##} 层。"
         : Amount <= 0m
@@ -4541,6 +4572,17 @@ public sealed class RelicTriggerSpec : SpecBase
                   + "（只数你自己生成的牌；这个计数从「拿到这只遗物那一刻」开始数）。"
                 : $"现在每累计 {(ShowSpendFields ? "花掉 " : "")}{Amount:0.##} {(ShowSpendFields ? "点" : "次")}触发一次，范围 = "
                   + (_scope == "Combat" ? "本场战斗" : "本回合") + "。";
+    /// <summary>变量触发时机的说明（单独写，避免和「累计次数」混在一起）。</summary>
+    [JsonIgnore]
+    public string VarTriggerHint => Kind switch
+    {
+        "VarChanged" => "任一所列变量发生变化时触发；方向可选向上 / 向下。变量名从「变量」页里填，多个用逗号分隔。",
+        "VarReached" => $"变量的当前值变成 {Math.Abs(Amount):0.##} 的那一次写入触发。",
+        "VarAtLeast" => Amount < 0m
+            ? $"变量的当前值变成 ≤ {Math.Abs(Amount):0.##} 的那一次写入触发（填负数 = 小于等于）。"
+            : $"变量的当前值满足 ≥ {Amount:0.##} 的那一次写入触发。",
+        _ => "",
+    };
 
     /// <summary>界面用：触发时机那一行底下的说明（说清「留空 = 任意状态」和「跨过才触发」）。</summary>
     [JsonIgnore]
@@ -4548,6 +4590,7 @@ public sealed class RelicTriggerSpec : SpecBase
     {
         get
         {
+            if (ShowVarFields) return VarTriggerHint;
             if (!ShowPowerFields) return "";
             string who = string.IsNullOrWhiteSpace(_powerId)
                 ? "自己身上**任何**状态"
@@ -4577,6 +4620,12 @@ public sealed class RelicTriggerSpec : SpecBase
             string when = EffectCatalog.RelicTriggers.FirstOrDefault(t => t.Id == _kind)?.Display ?? _kind;
             if (ShowCardFilterField && !string.Equals(_cardFilter, "Any", StringComparison.Ordinal))
                 when += "（" + Sts2CharForge.Core.Effects.PowerTriggers.CardFilterZh(_cardFilter) + "牌）";
+            if (ShowVarFields)
+            {
+                when += string.IsNullOrWhiteSpace(_varNames) ? "（变量：没填）" : $"（变量：{_varNames}）";
+                if (ShowVarDirectionField)
+                    when += $"（{EffectCatalog.VarDirectionZh(_varDirection)}）";
+            }
             // 「效果」现在挂在整只遗物上（V0.2.126），这条时机只说明「什么时候触发」——
             // 所以这里不再写「几条效果」，也不再有「同时成立」的勾选。
             return when;
@@ -5678,6 +5727,9 @@ public sealed class PowerTriggerSpec : SpecBase
     private string _cardFilter = "Any";
     private string _powerId = "";
     private string _powerTarget = "Self";
+    // V0.3.219：变量触发时机
+    private string _varNames = "";
+    private string _varDirection = "Up";
 
     /// <summary>触发器种类（见 EffectCatalog.PowerTriggers）</summary>
     public string Kind
@@ -5701,6 +5753,8 @@ public sealed class PowerTriggerSpec : SpecBase
             Raise(nameof(ShowTriggerScopeField));
             Raise(nameof(TriggerAmountLabel));
             Raise(nameof(TriggerSpendHint));
+            Raise(nameof(ShowVarFields));
+            Raise(nameof(ShowVarDirectionField));
         }
     }
 
@@ -5743,6 +5797,27 @@ public sealed class PowerTriggerSpec : SpecBase
     /// <summary>界面用：方向那一栏只在「某个状态层数变化后」显示。</summary>
     [JsonIgnore]
     public bool ShowPowerDirectionField => Kind == "PowerChanged";
+
+    /// <summary>V0.3.219：变量触发时机 —— 变量名列表（逗号分隔）。</summary>
+    public string VarNames
+    {
+        get => _varNames;
+        set { if (Set(ref _varNames, (value ?? "").Trim())) { Raise(nameof(Summary)); Raise(nameof(Display)); } }
+    }
+
+    /// <summary>V0.3.219：变量变化方向：Up / Down。</summary>
+    public string VarDirection
+    {
+        get => _varDirection;
+        set
+        {
+            string v = string.Equals((value ?? "").Trim(), "Down", StringComparison.OrdinalIgnoreCase) ? "Down" : "Up";
+            if (Set(ref _varDirection, v)) { Raise(nameof(Summary)); Raise(nameof(Display)); }
+        }
+    }
+
+    [JsonIgnore] public bool ShowVarFields => Kind is "VarChanged" or "VarReached" or "VarAtLeast";
+    [JsonIgnore] public bool ShowVarDirectionField => Kind == "VarChanged";
 
     [JsonIgnore] public bool NeedsPower => Kind is "PowerChanged" or "PowerReached" or "PowerRemoved";
     /// <summary>「到达 N 层」那一栏要不要显示（用户要求：两边触发时机菜单相同 → 状态这边也要能填 N）。</summary>
@@ -5839,7 +5914,9 @@ public sealed class PowerTriggerSpec : SpecBase
     /// 自己受到伤害后 / 造成伤害后（伤害 ≥ N）、自己失去生命时 / 获得格挡后（数值 ≥ N）。
     /// </summary>
     [JsonIgnore]
-    public bool ShowTriggerAmountField => ShowTriggerSpendFields || Generation.CSharpCodeGen.TriggerSupportsAmount(Kind);
+    public bool ShowTriggerAmountField => ShowTriggerSpendFields
+        || ShowVarFields && Kind is "VarReached" or "VarAtLeast"
+        || Generation.CSharpCodeGen.TriggerSupportsAmount(Kind);
 
     /// <summary>
     /// V0.3.141（用户报「为什么有两个『到达 N 层』」）：通用那一行（「数值 + 公式」两个框）
@@ -5864,12 +5941,16 @@ public sealed class PowerTriggerSpec : SpecBase
         // V0.2.152：这一档以前界面上**没有输入框**（TriggerSupportsAmount 漏了 PowerReached），
         // N 永远停在默认值 1 —— 用户报的两条都是它。
         "PowerReached" => "到达 N 层（层数跨过这一层那一下触发）",
+        "VarReached" => "变量的值到达 N（写入后正好等于 N）",
+        "VarAtLeast" => "变量的值大于等于 N（填负数 = 小于等于）",
         _ => "每累计几次触发",
     };
 
     /// <summary>「花掉 N 点」那一行底下的说明。</summary>
     [JsonIgnore]
-    public string TriggerSpendHint => Kind == "PowerReached"
+    public string TriggerSpendHint => Kind is "VarChanged" or "VarReached" or "VarAtLeast"
+        ? VarTriggerHint
+        : Kind == "PowerReached"
         ? $"填 N = 层数**跨过** N 那一下才触发（例：N=3 时，「从 0/1/2 涨到 3 或更多」的那一次触发；"
           + $"已经是 3 层再加一层不会重复触发）。现在填的是 {TriggerAmount:0.##} 层。"
         : TriggerAmount <= 0m
@@ -5899,7 +5980,18 @@ public sealed class PowerTriggerSpec : SpecBase
                   + "（只数你自己生成的牌；这个计数从「挂上这条时机的那一刻」开始数）。"
                 : Generation.CSharpCodeGen.TriggerValueExpr(Kind) is not null
                     ? $"现在只有数值 ≥ {TriggerAmount:0.##} 的那次才触发。"
-                    : $"现在每累计 {TriggerAmount:0.##} 次触发一次，范围 = " + (_triggerScope == "Combat" ? "本场战斗" : "本回合") + "。";
+            : $"现在每累计 {TriggerAmount:0.##} 次触发一次，范围 = " + (_triggerScope == "Combat" ? "本场战斗" : "本回合") + "。";
+    /// <summary>V0.3.219：变量触发时机的说明。</summary>
+    [JsonIgnore]
+    public string VarTriggerHint => Kind switch
+    {
+        "VarChanged" => "任一所列变量发生变化时触发；方向可选向上 / 向下。变量名从「变量」页里填，多个用逗号分隔。",
+        "VarReached" => $"变量的当前值变成 {Math.Abs(TriggerAmount):0.##} 的那一次写入触发。",
+        "VarAtLeast" => TriggerAmount < 0m
+            ? $"变量的当前值变成 ≤ {Math.Abs(TriggerAmount):0.##} 的那一次写入触发（填负数 = 小于等于）。"
+            : $"变量的当前值满足 ≥ {TriggerAmount:0.##} 的那一次写入触发。",
+        _ => "",
+    };
     [JsonIgnore] public bool NeedsCardFilter => Kind == "CardPlayed";
 
     private bool _requireAllTriggers;
@@ -5989,6 +6081,12 @@ public sealed class PowerTriggerSpec : SpecBase
                 if (PowerDirection == "Up") opt += "（只在上升时）";
                 else if (PowerDirection == "Down") opt += "（只在下降时）";
             }
+            if (ShowVarFields)
+            {
+                opt += string.IsNullOrWhiteSpace(VarNames) ? "（变量：没填）" : $"（变量：{VarNames}）";
+                if (ShowVarDirectionField)
+                    opt += $"（{EffectCatalog.VarDirectionZh(VarDirection)}）";
+            }
             string fx = Effects.Count == 0 ? "（还没加效果）" : string.Join("，", Effects.Select(e => e.Display));
             return $"{opt} → {fx}";
         }
@@ -6016,6 +6114,9 @@ public sealed class ConditionSpec : SpecBase
     private string _scope = "";
     // V0.2.288（用户要求「条件增加『指定敌人的意图为（）』」）：下拉选的那个意图（本体 IntentType 的名字）
     private string _intent = "Attack";
+    // V0.3.219（用户要求）：自定义变量条件 —— 变量名列表（逗号分隔）/ 变化方向
+    private string _varNames = "";
+    private string _varDirection = "Up";
 
     /// <summary>条件种类（EffectCatalog.Conditions 里的 Id；None = 无条件）</summary>
     public string Kind
@@ -6032,7 +6133,9 @@ public sealed class ConditionSpec : SpecBase
                 Raise(nameof(NeedsTiming));
                 Raise(nameof(NeedsKeyword));
                 Raise(nameof(NeedsScope));
-            Raise(nameof(NeedsIntent));
+                Raise(nameof(NeedsIntent));
+                Raise(nameof(NeedsVars));
+                Raise(nameof(NeedsVarDirection));
                 Raise(nameof(IsNone));
                 Raise(nameof(IsInverted));
                 Raise(nameof(IsOutsideRange));
@@ -6241,6 +6344,39 @@ public sealed class ConditionSpec : SpecBase
     [JsonIgnore] public bool NeedsScope => EffectCatalog.FindCondition(_kind)?.NeedsScope == true;
     /// <summary>V0.2.288：这个条件底下要不要再选「敌人的哪种意图」。</summary>
     [JsonIgnore] public bool NeedsIntent => EffectCatalog.FindCondition(_kind)?.NeedsIntent == true;
+    /// <summary>V0.3.219：条件底下要不要显示「变量名（逗号分隔）」。</summary>
+    [JsonIgnore] public bool NeedsVars => EffectCatalog.FindCondition(_kind)?.NeedsVars == true;
+    /// <summary>V0.3.219：条件底下要不要显示「变化方向」。</summary>
+    [JsonIgnore] public bool NeedsVarDirection => EffectCatalog.FindCondition(_kind)?.NeedsVarDirection == true;
+
+    /// <summary>变量名（多个用逗号分隔；支持中英文逗号）。</summary>
+    public string VarNames
+    {
+        get => _varNames;
+        set
+        {
+            if (Set(ref _varNames, (value ?? "").Trim()))
+            {
+                Raise(nameof(DisplayShort));
+                Raise(nameof(Summary));
+            }
+        }
+    }
+
+    /// <summary>变量变化方向：Up（向上）/ Down（向下）。</summary>
+    public string VarDirection
+    {
+        get => _varDirection;
+        set
+        {
+            string v = string.Equals((value ?? "").Trim(), "Down", StringComparison.OrdinalIgnoreCase) ? "Down" : "Up";
+            if (Set(ref _varDirection, v))
+            {
+                Raise(nameof(DisplayShort));
+                Raise(nameof(Summary));
+            }
+        }
+    }
 
     /// <summary>V0.2.288：选中的意图（本体 <c>IntentType</c> 的名字：Attack / Defend / Buff …）。</summary>
     public string Intent
@@ -6277,7 +6413,7 @@ public sealed class ConditionSpec : SpecBase
     public string DisplayShort =>
         EffectCatalog.ConditionZh(_kind, _amount, _amount2, _powerId, TargetZh, ResourceDisplayName, _timing,
             UsesAmountFormula ? _amountFormula : null, UsesAmount2Formula ? _amount2Formula : null,
-            _keyword, _scope);
+            _keyword, _scope, _varNames, _varDirection);
 
     /// <summary>
     /// 「额外资源量」在界面上的名字（「额外资源量/状态」页里用户填的那个）。

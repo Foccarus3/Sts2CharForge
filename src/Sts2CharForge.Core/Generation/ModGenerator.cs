@@ -434,10 +434,16 @@ public static class ModGenerator
         }
 
         // V0.3.15：变量页定义的变量 → cs/<角色>Vars.cs（没建变量时一个文件都不写）
+        bool needVarTriggers = CSharpCodeGen.UsesVarTriggers(profile);
         if (ForgeVarsGen.Needed(profile))
         {
-            ProjectFilesGen.WriteText(Path.Combine(cs, ForgeVarsGen.ClassName(n) + ".cs"), ForgeVarsGen.Source(profile, n));
+            ProjectFilesGen.WriteText(Path.Combine(cs, ForgeVarsGen.ClassName(n) + ".cs"), ForgeVarsGen.Source(profile, n, needVarTriggers));
             ProjectFilesGen.WriteText(Path.Combine(cs, ForgeVarsGen.ClassName(n) + "Reset.cs"), ForgeVarsGen.ResetPatchSource(profile, n));
+            if (needVarTriggers)
+            {
+                ProjectFilesGen.WriteText(Path.Combine(cs, "ForgeVarTriggers.cs"), CSharpCodeGen.ForgeVarTriggersSource(profile));
+                Log("  已生成变量触发事件：cs/ForgeVarTriggers.cs（变量写入时通知遗物 / 自定义状态）");
+            }
             Log($"  已生成变量容器：cs/{ForgeVarsGen.ClassName(n)}.cs（{profile.Variables.Count(v => v is not null && v.Name.Length > 0)} 个变量）");
             Log($"  已生成变量重置：cs/{ForgeVarsGen.ClassName(n)}Reset.cs（战斗开始 / 新开一局）");
         }

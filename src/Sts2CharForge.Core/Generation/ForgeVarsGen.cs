@@ -24,7 +24,7 @@ public static class ForgeVarsGen
     public static bool Needed(CharacterProfile? p) => p is not null && p.Variables.Any(v => v is not null && v.Name.Length > 0);
 
     /// <summary>渲染 <c>cs/&lt;角色&gt;Vars.cs</c>。</summary>
-    public static string Source(CharacterProfile p, Naming n)
+    public static string Source(CharacterProfile p, Naming n, bool notifyVarTriggers = false)
     {
         string cls = ClassName(n);
         var w = new CodeWriter();
@@ -46,9 +46,22 @@ public static class ForgeVarsGen
              .Open($"public static int {v.Name}")
              .Line($"get => _{v.Name};");
             string clamp = ClampExpr(v);
-            w.Line($"set => _{v.Name} = {clamp};")
-             .Close()
-             .Line();
+             if (notifyVarTriggers)
+             {
+                 w.Open("set")
+                  .Line($"int __old = _{v.Name};")
+                  .Line($"_{v.Name} = {clamp};")
+                  .Line($"if (__old != _{v.Name}) ForgeVarTriggers.Fire({Lit.Str(v.Name)}, __old, _{v.Name});")
+                  .Close();
+                 w.Close();
+                 w.Line();
+             }
+             else
+             {
+                 w.Line($"set => _{v.Name} = {clamp};")
+                  .Close()
+                  .Line();
+             }
         }
 
         // 私有变量：每个 Creature 一份。Global 的按「玩家 / 召唤物」稳定键跨战斗保留；
@@ -90,11 +103,17 @@ public static class ForgeVarsGen
                  .Close()
                  .Line()
                  .Open($"public static void Set_{v.Name}(Creature? owner, int value)")
-                 .Line("if (owner is null) return;")
-                 .Line($"value = {ClampExpr(v)};")
-                 .Line($"__PrivateBag(owner, {(v.Global ? "true" : "false")})[{key}] = value;")
-                 .Close()
-                 .Line();
+                 .Line("if (owner is null) return;");
+                 if (notifyVarTriggers)
+                     w.Line($"int __old = Get_{v.Name}(owner);")
+                      .Line($"value = {ClampExpr(v)};")
+                      .Line($"__PrivateBag(owner, {(v.Global ? "true" : "false")})[{key}] = value;")
+                      .Line($"if (__old != value) ForgeVarTriggers.Fire({Lit.Str(v.Name)}, __old, value, owner);");
+                 else
+                     w.Line($"value = {ClampExpr(v)};")
+                      .Line($"__PrivateBag(owner, {(v.Global ? "true" : "false")})[{key}] = value;");
+                 w.Close()
+                  .Line();
             }
         }
 
@@ -108,6 +127,51 @@ public static class ForgeVarsGen
         foreach (var v in publicCombat) w.Line(ResetLine(v));
         if (publicCombat.Count == 0 && privateCombat.Count == 0) w.Line("// 没有「本场战斗」作用域的变量");
         w.Close().Line();
+
+        // V0.3.219：变量条件「变化时」的快照 —— 按 条件键+变量名 记「上次看到的值」。
+        // 条件表达式本身还是纯读取；这里用一份小表把「变化」判成「和上次检查比，数值变了，而且方向对上」。
+        w.Line("// 变量条件「变化时」用的快照（按条件键 + 变量名记上一次看到的值）")
+         .Line("private static readonly Dictionary<string, int> __varWatch = new();")
+         .Line("private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Creature, Dictionary<string, int>> __varWatchPrivate = new();")
+         .Line()
+         .Open("public static bool __VarChanged(string key, string name, int current, bool wantUp)")
+         .Line("string k = key + \"|\" + name;")
+         .Line("if (!__varWatch.TryGetValue(k, out int last)) { __varWatch[k] = current; return false; }")
+         .Line("if (last == current) return false;")
+         .Line("bool up = current > last;")
+         .Line("__varWatch[k] = current;")
+         .Line("return wantUp ? up : !up;")
+         .Close()
+         .Line()
+         .Open("public static bool __VarChanged(string key, string name, int current, Creature? owner, bool wantUp)")
+         .Line("if (owner is null) return false;")
+         .Line("Dictionary<string, int> bag = __varWatchPrivate.GetOrCreateValue(owner);")
+         .Line("string k = key + \"|\" + name;")
+         .Line("if (!bag.TryGetValue(k, out int last)) { bag[k] = current; return false; }")
+         .Line("if (last == current) return false;")
+         .Line("bool up = current > last;")
+         .Line("bag[k] = current;")
+         .Line("return wantUp ? up : !up;")
+         .Close()
+         .Line()
+         .Open("public static bool __VarChangedPeek(string key, string name, int current, bool wantUp)")
+         .Line("string k = key + \"|\" + name;")
+         .Line("if (!__varWatch.TryGetValue(k, out int last)) { __varWatch[k] = current; return false; }")
+         .Line("if (last == current) return false;")
+         .Line("bool up = current > last;")
+         .Line("return wantUp ? up : !up;")
+         .Close()
+         .Line()
+         .Open("public static bool __VarChangedPeek(string key, string name, int current, Creature? owner, bool wantUp)")
+         .Line("if (owner is null) return false;")
+         .Line("Dictionary<string, int> bag = __varWatchPrivate.GetOrCreateValue(owner);")
+         .Line("string k = key + \"|\" + name;")
+         .Line("if (!bag.TryGetValue(k, out int last)) { bag[k] = current; return false; }")
+         .Line("if (last == current) return false;")
+         .Line("bool up = current > last;")
+         .Line("return wantUp ? up : !up;")
+         .Close()
+         .Line();
 
         bool hasGlobal = vars.Any(v => v.Global);
         if (hasGlobal)
@@ -142,7 +206,8 @@ public static class ForgeVarsGen
         return w.ToString();
 
         string ResetLine(VarSpec v) =>
-            $"{v.Name} = {(TryInitialValue(p, v, out int iv) ? iv : 0).ToString(CultureInfo.InvariantCulture)};";
+            (notifyVarTriggers && !v.Private ? $"_{v.Name}" : v.Name)
+            + $" = {(TryInitialValue(p, v, out int iv) ? iv : 0).ToString(CultureInfo.InvariantCulture)};";
     }
 
     /// <summary>

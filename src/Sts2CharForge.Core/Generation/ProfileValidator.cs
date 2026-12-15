@@ -377,6 +377,7 @@ public static class ProfileValidator
                     continue;
                 }
                 string when = opt.Display;
+                ValidateVarTriggerVars(issues, $"{who} 的第 {k + 1} 个触发时机（{when}）", t.Kind, t.VarNames, p);
                 if (t.Effects.Count == 0)
                     issues.Add(new("警告", $"{who}「{when}」下面没有效果，这一条等于没写。"));
                 // V0.3.187：状态触发效果也验「作用对象 = 队友」（以前这条链不走 ValidateEffects，
@@ -1323,6 +1324,7 @@ public static class ProfileValidator
             if (!EffectCatalog.RelicTriggers.Any(t => t.Id == trig.Kind)
                 && !Plugins.PluginRegistry.IsPluginTrigger(trig.Kind))
                     issues.Add(new("错误", $"遗物「{r.Name}」触发时机非法：{trig.Kind}"));
+            ValidateVarTriggerVars(issues, $"遗物「{r.Name}」{tPrefix}", trig.Kind, trig.VarNames, p);
                 if (trig.Kind == "Obtained")
                     issues.Add(new("提示", $"遗物「{r.Name}」的{tPrefix}触发时机是「获得时」：拿到这只遗物的那一刻触发一次"
                         + "（本体钩子 AfterObtained —— 本体的「好吃饼干 YummyCookie / 磨刀石 Whetstone / 爪子 Claws」"
@@ -2791,6 +2793,25 @@ public static class ProfileValidator
     /// </summary>
     private static bool RelicTriggerLacksContext(string? trigger) =>
         trigger is "CombatVictory" or "CombatEnd" or "GoldGained";
+
+    /// <summary>V0.3.219：变量触发时机的变量名必须是变量页里的名字。</summary>
+    private static void ValidateVarTriggerVars(List<ValidationIssue> issues, string where, string? kind,
+        string? varNames, CharacterProfile p)
+    {
+        if (!CSharpCodeGen.IsVarTriggerKind(kind)) return;
+        string[] names = (varNames ?? "")
+            .Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        if (names.Length == 0)
+        {
+            issues.Add(new("错误", $"{where}的变量触发时机还没填变量名：请填「变量」页里定义的变量名，多个用逗号分隔。"));
+            return;
+        }
+        var known = p.Variables.Where(v => v is not null).Select(v => (v.Name ?? "").Trim()).ToHashSet(StringComparer.Ordinal);
+        var missing = names.Where(n => !known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
+        if (missing.Count > 0)
+            issues.Add(new("错误", $"{where}的变量触发时机里的变量找不到：{string.Join("、", missing)}（请填「变量」页里定义的变量名）。"));
+    }
 
     /// <summary>
     /// 「只做在卡牌上」的效果种类：卡牌那个大 switch（CSharpCodeGen.EmitCardEffectOnce）实现了，
@@ -4898,6 +4919,24 @@ public static class ProfileValidator
                 issues.Add(new("警告", $"{owner} 的条件「{opt.Display}」选的组里**一张牌都没有** —— "
                     + "生成的判据永远不成立（这条效果等于永远不生效）。到「组」页给这个组勾几张牌。"));
         }
+        // V0.3.219：变量条件必须填变量名（变量页里的名字，多个用逗号分隔）
+        if (opt.NeedsVars)
+        {
+            string[] names = (cond.VarNames ?? "")
+                .Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+            if (names.Length == 0)
+                issues.Add(new("错误", $"{owner} 的条件「{opt.Display}」还没填变量名：请填「变量」页里定义的变量名，多个用逗号分隔。"));
+            else if (EffectCatalog.DisplayProfile is { } varProfile)
+            {
+                var known = varProfile.Variables.Where(v => v is not null)
+                    .Select(v => (v.Name ?? "").Trim()).ToHashSet(StringComparer.Ordinal);
+                var missing = names.Where(n => !known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
+                if (missing.Count > 0)
+                    issues.Add(new("错误", $"{owner} 的条件「{opt.Display}」里的变量找不到：{string.Join("、", missing)}"
+                        + "（请填「变量」页里定义的变量名）。"));
+            }
+        }
         // 「填负数 = 反向」（用户要求）：支持的条件给一句提示，不支持的说清「会被当成正数用」
         if (opt.SupportsNegative)
         {
@@ -4906,7 +4945,7 @@ public static class ProfileValidator
                     + $"生命不在 {Math.Abs(cond.Amount):0.##}%~{Math.Abs(cond.Amount2):0.##}% 之间时才成立。"));
             else if (cond.IsInverted)
                 issues.Add(new("提示", $"{owner} 的条件「{opt.Display}」填了负数 → 判断**反过来**："
-                    + $"实际生效的是「{EffectCatalog.ConditionZh(cond.Kind, cond.Amount, cond.Amount2, cond.PowerId, cond.TargetZh)}」。"));
+                    + $"实际生效的是「{EffectCatalog.ConditionZh(cond.Kind, cond.Amount, cond.Amount2, cond.PowerId, cond.TargetZh, varNames: cond.VarNames, varDirection: cond.VarDirection)}」。"));
         }
         else if (opt.NeedsAmount && cond.Amount < 0)
         {

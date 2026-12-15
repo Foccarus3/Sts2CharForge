@@ -1863,6 +1863,19 @@
                                         <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="6,2,0,0"
                                                    Text="{Binding SpendHint}"/>
                                     </StackPanel>
+                                    <!-- V0.3.219：变量触发时机 -->
+                                    <StackPanel Visibility="{Binding ShowVarFields, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="变量名（多个用逗号分隔；任意一个变量满足就成立）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                                        <TextBox Style="{StaticResource Field}" Text="{Binding VarNames, UpdateSourceTrigger=PropertyChanged}"
+                                                 ToolTip="填写「变量」页里定义的变量名，多个用逗号分隔（中英文逗号都行）。私有变量看当前角色自己的那一份。"/>
+                                        <StackPanel Visibility="{Binding ShowVarDirectionField, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="变化方向" Style="{StaticResource Label}"/>
+                                            <ComboBox Style="{StaticResource Pick}"
+                                                      ItemsSource="{Binding VarChangeDirections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                      SelectedValue="{Binding VarDirection}"/>
+                                        </StackPanel>
+                                    </StackPanel>
                                     <!-- V0.2.126：「要和其他时机同时成立」的每时机勾选框已经删掉 ——
                                          关系现在是**整只遗物一个开关**（在上面「触发时机之间的关系」），
                                          这条时机的编辑器里不再有「效果」和「重置范围」。 -->
@@ -1960,6 +1973,21 @@
                                               ItemsSource="{Binding ConditionTargets, RelativeSource={RelativeSource AncestorType=Window}}"
                                               DisplayMemberPath="Display" SelectedValuePath="Id"
                                               SelectedValue="{Binding Condition.Target}"/>
+                                    <!-- V0.3.219：自定义变量条件（变量名列表 + 变化方向） -->
+                                    <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="4" Margin="0,4,0,0"
+                                                Visibility="{Binding Condition.NeedsVars, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="变量名（多个用逗号分隔；任意一个变量满足就成立）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                                        <TextBox Style="{StaticResource Field}" Text="{Binding Condition.VarNames, UpdateSourceTrigger=PropertyChanged}"
+                                                 ToolTip="填写「变量」页里定义的变量名，多个用逗号分隔（中英文逗号都行）。私有变量看当前角色自己的那一份。"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                                    Visibility="{Binding Condition.NeedsVarDirection, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="变化方向" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <ComboBox Width="130" Style="{StaticResource Pick}"
+                                                      ItemsSource="{Binding VarChangeDirections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                      SelectedValue="{Binding Condition.VarDirection}"/>
+                                        </StackPanel>
+                                    </StackPanel>
                                 </Grid>
                             </GroupBox>
                         </StackPanel>
@@ -3533,6 +3561,20 @@
                                                 </StackPanel>
                                                 <TextBlock Margin="8,4,0,0" TextWrapping="Wrap" Foreground="#888" FontSize="11"
                                                            Text="填数字 = 到达那一层；填参数 / 公式（如 A+2）= 运行时按它算出来的层数判。和「盯哪个状态」配合用。"/>
+                                            </StackPanel>
+                                            <!-- V0.3.219：变量触发时机 -->
+                                            <StackPanel Margin="0,6,0,0"
+                                                        Visibility="{Binding ShowVarFields, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="变量名（多个用逗号分隔；任意一个变量满足就成立）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                                                <TextBox Style="{StaticResource Field}" Text="{Binding VarNames, UpdateSourceTrigger=PropertyChanged}"
+                                                         ToolTip="填写「变量」页里定义的变量名，多个用逗号分隔（中英文逗号都行）。私有变量看当前角色自己的那一份。"/>
+                                                <StackPanel Visibility="{Binding ShowVarDirectionField, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="变化方向" Style="{StaticResource Label}"/>
+                                                    <ComboBox Style="{StaticResource Pick}"
+                                                              ItemsSource="{Binding VarChangeDirections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                              DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                              SelectedValue="{Binding VarDirection}"/>
+                                                </StackPanel>
                                             </StackPanel>
 
                                             <!-- 「要和其他时机同时成立」（用户要求，V0.2.117）：同一个状态上把参与的那几条

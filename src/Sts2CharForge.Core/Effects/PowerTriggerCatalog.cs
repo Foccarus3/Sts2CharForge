@@ -110,6 +110,13 @@ public static class PowerTriggers
         // 某个状态层数到达 N 层时：本体 AfterPowerAmountChanged（和「某个状态层数变化后」同一个钩子），
         // 但**多判一条**「这一次变化跨过了 N 层」——N 填在触发器那一栏（见 PowerTriggerSpec.TriggerAmount）。
         new PowerTriggerOption("PowerReached", "某个状态层数到达 N 层时", "AfterPowerAmountChanged：层数跨过 N 那一下才触发（N 填在下面那栏）", NeedPower: true, NeedAmount: true),
+        // V0.3.219（用户要求）：变量触发时机（遗物 / 自定义状态；由生成的变量写入事件分发）
+        new PowerTriggerOption("VarChanged", "某个范围的变量变化时（可填多个变量，逗号分隔）",
+            "任一所列变量发生变化时触发；可选向上 / 向下变化。变量名从「变量」页里填，多个用逗号分隔。"),
+        new PowerTriggerOption("VarReached", "某个范围的变量的值到达 N 时",
+            "变量的当前值变成 N 的那一次写入触发。", NeedAmount: true),
+        new PowerTriggerOption("VarAtLeast", "某个范围的变量的值大于等于 N 时（填负数 = 小于等于）",
+            "变量写入后满足 ≥ N（填负数 = ≤ |N|）的那一次触发。", NeedAmount: true),
         // 「获得时」：状态是**被施加**的，没有「拾取」这一说——列出来是为了两边菜单一模一样；
         // 选中了校验器会明确报错说清（生成端也留一句注释，不会静默什么都不做）。
         new PowerTriggerOption("Obtained", "获得时", "AfterObtained：遗物才有「拿到的那一刻」；状态用不了（校验器会拦住）"),
@@ -371,6 +378,21 @@ public static class PowerTriggers
             when += string.IsNullOrWhiteSpace(t.PowerId)
                 ? $"（盯：{WatchTargetZh(t.PowerTarget)}的任意状态）"
                 : $"（盯：{WatchTargetZh(t.PowerTarget)}的{EffectCatalog.PowerName(t.PowerId, t.PowerId)}）";
+        // V0.3.219：变量触发时机
+        if (t.ShowVarFields)
+        {
+            when = t.Kind switch
+            {
+                "VarReached" => $"某个范围的变量的值到达 {Math.Abs(t.TriggerAmount):0.##} 时",
+                "VarAtLeast" => t.TriggerAmount < 0m
+                    ? $"某个范围的变量的值 ≤ {Math.Abs(t.TriggerAmount):0.##} 时"
+                    : $"某个范围的变量的值 ≥ {t.TriggerAmount:0.##} 时",
+                _ => "某个范围的变量变化时",
+            };
+            when += string.IsNullOrWhiteSpace(t.VarNames) ? "（变量：没填）" : $"（变量：{t.VarNames}）";
+            if (t.ShowVarDirectionField)
+                when += $"（{EffectCatalog.VarDirectionZh(t.VarDirection)}）";
+        }
         return $"{when}：{TriggerWhat(t)}。";
     }
 

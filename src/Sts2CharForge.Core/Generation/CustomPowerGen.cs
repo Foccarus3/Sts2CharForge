@@ -404,6 +404,11 @@ public static class CustomPowerGen
             foreach (string hook in order)
             {
                 var items = byHook[hook];
+                if (hook == "ForgeVarTrigger")
+                {
+                    EmitVarTriggerMethod(w, items, profile);
+                    continue;
+                }
                 // V0.2.194：图说了算时，「跑效果」这一步换成图上渲染好的正文（见 _graphBody）。
                 // graphBodies 里只有「这个钩子**第一块**【触发时机】」那一条（同一个钩子上两块 →
                 // 校验器报错拦住），所以这里取不到正文时就是空图 / 老路。
@@ -430,8 +435,49 @@ public static class CustomPowerGen
             _graphBody = prevBody;
         }
 
+        if (triggers.Any(t => t is not null && CSharpCodeGen.IsVarTriggerKind(t.Kind)))
+            w.Raw(PowerVarTriggerRegistration());
         w.Close();
         return w.ToString();
+    }
+
+    /// <summary>V0.3.219：自定义状态的变量触发器注册 / 回调包装。</summary>
+    private static string PowerVarTriggerRegistration()
+    {
+        var w = new CodeWriter();
+        w.Line()
+         .Open("protected override void AfterCloned()")
+         .Line("base.AfterCloned();")
+         .Line("ForgeVarTriggers.Register(OnForgeVarChanged);")
+         .Close()
+         .Line()
+         .Open("private async Task OnForgeVarChanged(string __varName, int __oldValue, int __newValue, Creature? __owner)")
+         .Line("if (!base.IsMutable || base.Owner is null) return;")
+         .Line("if (!base.Owner.Powers.Contains(this)) return;")
+         .Line("if (__owner is not null && __owner != base.Owner) return;   // 私有变量：只看自己")
+         .Line("var choiceContext = new MegaCrit.Sts2.Core.GameActions.Multiplayer.HookPlayerChoiceContext(this, MegaCrit.Sts2.Core.Context.LocalContext.NetId ?? 0UL, base.Owner.CombatState, MegaCrit.Sts2.Core.Entities.Multiplayer.GameActionType.Combat);")
+         .Line("await ForgeVarTrigger(__varName, __oldValue, __newValue, choiceContext);")
+         .Close();
+        return w.ToString();
+    }
+
+    /// <summary>
+    /// V0.3.219：自定义状态的变量触发时机（由 <c>ForgeVarTriggers</c> 的写入事件调用）。
+    /// 变量名 / 方向直接按回调参数 <c>__varName / __oldValue / __newValue</c> 判。
+    /// </summary>
+    private static void EmitVarTriggerMethod(CodeWriter w, List<PowerTriggerSpec> items, CharacterProfile p)
+    {
+        w.Line();
+        w.Line("// ===== 触发时机：变量 =====");
+        w.Open("public async Task ForgeVarTrigger(string __varName, int __oldValue, int __newValue, PlayerChoiceContext choiceContext)");
+        foreach (var t in items)
+        {
+            string cond = CSharpCodeGen.VarTriggerCondition(t.Kind, t.VarNames, t.VarDirection, t.TriggerAmount);
+            w.Open("if (" + cond + ")");
+            EmitEffects(w, t, p: p);
+            w.Close();
+        }
+        w.Close();
     }
 
     /// <summary>
@@ -451,6 +497,8 @@ public static class CustomPowerGen
         // 下面 4 对都是「同一个钩子方法、两种时机」—— 合并成一组后由 TryEmitMergedHook
         // 写成一个方法 + 每条时机各自的守卫（items.Count >= 2 时才走那条路）。
         "PowerChanged" or "PowerReached" => "PowerChanged",              // AfterPowerAmountChanged
+        // V0.3.219：变量触发时机走变量写入事件，不是本体钩子
+        "VarChanged" or "VarReached" or "VarAtLeast" => "ForgeVarTrigger",
         "DamageReceived" or "EnemyDamaged" => "DamageReceived",          // AfterDamageReceived
         "DamageDealt" or "EnemyDealtDamage" => "DamageDealt",            // AfterDamageGiven
         "BlockGained" or "EnemyBlockGained" => "BlockGained",            // AfterBlockGained

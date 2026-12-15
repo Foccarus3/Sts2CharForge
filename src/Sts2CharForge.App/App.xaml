@@ -1320,6 +1320,21 @@
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Scope}"
                               ToolTip="「上一张打出的牌是某范围」用得到：攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务 / 自定义关键词那一组 / 每个组（和「范围界定」同一份候选）。留空 = 任意牌（这条条件等于没判）。"/>
+                    <!-- V0.3.219：自定义变量条件（变量名列表 + 变化方向） -->
+                    <StackPanel Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="4" Margin="0,4,0,0"
+                                Visibility="{Binding Condition.NeedsVars, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="变量名（多个用逗号分隔；任意一个变量满足就成立）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Condition.VarNames, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="填写「变量」页里定义的变量名，多个用逗号分隔（中英文逗号都行）。私有变量看当前角色自己的那一份。"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                    Visibility="{Binding Condition.NeedsVarDirection, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="变化方向" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox Width="130" Style="{StaticResource Pick}"
+                                      ItemsSource="{Binding VarChangeDirections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                      SelectedValue="{Binding Condition.VarDirection}"/>
+                        </StackPanel>
+                    </StackPanel>
                 </Grid>
             </GroupBox>
         </DataTemplate>
@@ -1411,6 +1426,21 @@
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Scope}"
                               ToolTip="「上一张打出的牌是某范围」用得到：攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务 / 自定义关键词那一组 / 每个组（和「范围界定」同一份候选）。留空 = 任意牌（这条条件等于没判）。"/>
+                    <!-- V0.3.219：自定义变量条件（变量名列表 + 变化方向） -->
+                    <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4" Margin="0,4,0,0"
+                                Visibility="{Binding Condition.NeedsVars, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="变量名（多个用逗号分隔；任意一个变量满足就成立）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Condition.VarNames, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="填写「变量」页里定义的变量名，多个用逗号分隔（中英文逗号都行）。私有变量看当前角色自己的那一份。"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                    Visibility="{Binding Condition.NeedsVarDirection, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="变化方向" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox Width="130" Style="{StaticResource Pick}"
+                                      ItemsSource="{Binding VarChangeDirections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                      SelectedValue="{Binding Condition.VarDirection}"/>
+                        </StackPanel>
+                    </StackPanel>
                 </Grid>
             </GroupBox>
         </DataTemplate>
@@ -1486,6 +1516,21 @@
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Scope}"
                               ToolTip="「上一张打出的牌是某范围」用得到：攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务 / 自定义关键词那一组 / 每个组（和「范围界定」同一份候选）。留空 = 任意牌（这条条件等于没判）。"/>
+                    <!-- V0.3.219：自定义变量条件（变量名列表 + 变化方向） -->
+                    <StackPanel Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="4" Margin="0,4,0,0"
+                                Visibility="{Binding Condition.NeedsVars, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="变量名（多个用逗号分隔；任意一个变量满足就成立）" Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                        <TextBox Style="{StaticResource Field}" Text="{Binding Condition.VarNames, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="填写「变量」页里定义的变量名，多个用逗号分隔（中英文逗号都行）。私有变量看当前角色自己的那一份。"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                    Visibility="{Binding Condition.NeedsVarDirection, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="变化方向" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox Width="130" Style="{StaticResource Pick}"
+                                      ItemsSource="{Binding VarChangeDirections, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                      SelectedValue="{Binding Condition.VarDirection}"/>
+                        </StackPanel>
+                    </StackPanel>
                 </Grid>
             </GroupBox>
         </DataTemplate>

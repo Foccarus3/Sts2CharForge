@@ -3467,6 +3467,8 @@ public static class ProjectRecovery
         if (S("Timing").Length > 0) cond.Timing = S("Timing");
         if (S("AmountFormula").Length > 0) cond.AmountFormula = S("AmountFormula");
         if (S("Amount2Formula").Length > 0) cond.Amount2Formula = S("Amount2Formula");
+        if (S("VarNames").Length > 0) cond.VarNames = S("VarNames");
+        if (S("VarDirection").Length > 0) cond.VarDirection = S("VarDirection");
         return cond;
     }
 
