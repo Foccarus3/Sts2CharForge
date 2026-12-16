@@ -282,6 +282,8 @@ public static class ForgeTimings
         {
             // V0.3.219：变量触发时机本轮只在遗物页 / 自定义状态页的触发时机里提供（锻造图那条链下一轮再接）
             if (Sts2CharForge.Core.Generation.CSharpCodeGen.IsVarTriggerKind(t.Kind)) continue;
+            // V0.3.223：「自己受击时」属于 AfterAttack 的无伤害门槛变体，锻造图这一轮同样先不接
+            if (t.Kind == "AttackedAlways") continue;
             list.Add(new TimingOption(t.Kind, t.Display, PowerScope,
                 Generation.CustomPowerGen.PowerHookOf(t.Kind), t.Hint,
                 NeedCount: false, NeedHp: false, NeedPower: t.NeedPower));

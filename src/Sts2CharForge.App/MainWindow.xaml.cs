@@ -23320,7 +23320,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					var pageRelicIds = EffectCatalog.RelicTriggers.Select(t => t.Id).ToList();
 					// V0.3.219：变量触发时机本轮只做遗物页 / 自定义状态页，锻造图下一轮再接
 					var varTriggerIds = new[] { "VarChanged", "VarReached", "VarAtLeast" };
-					var pageSharedIds = pageRelicIds.Where(id => !varTriggerIds.Contains(id)).ToList();
+					// V0.3.223：「自己受击时」也只做遗物 / 自定义状态页，锻造图下一轮再接
+					var pageSharedIds = pageRelicIds.Where(id => !varTriggerIds.Contains(id) && id != "AttackedAlways").ToList();
 					// 锻造页专属的两条（「当遗物被点击时」「血量低于 N」）**不在**遗物页那份里 ——
 					// 比集合时先把它们去掉，剩下的必须和遗物页**双向相等**（一条不多一条不少）。
 					var forgeSharedIds = forgeRelicIds
@@ -23340,7 +23341,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("锻造页专属的两条（当遗物被点击时 / 血量低于 N）是**唯一**的额外项（第 9 批 ④ 前半段那两条不动）",
 						forgeRelicIds.Where(id => !ForgeTimings.IsPluginTiming(id)).Except(pageRelicIds).OrderBy(x => x, StringComparer.Ordinal)
 						.SequenceEqual(new[] { ForgeTimings.HpBelow, ForgeTimings.RelicClicked })
-						&& pageRelicIds.Except(forgeRelicIds).All(id => varTriggerIds.Contains(id)),
+						&& pageRelicIds.Except(forgeRelicIds).All(id => varTriggerIds.Contains(id) || id == "AttackedAlways"),
 						"额外项=" + string.Join("/", forgeRelicIds.Except(pageRelicIds)) + "（正好这两条）");
 					// 补齐的那 20 条：Id / 显示名 / 钩子名都逐字照抄遗物页那条（copy 一份就够，别再自己写一套）
 					string[] addedIds =
@@ -24970,10 +24971,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				var forgePowerTimings = ForgeTimings.For(ForgeTimings.PowerScope);
 				Check("状态那一档的触发时机 = 「自定义状态」页那份（逐条对齐，一个不漏）",
 					// V0.3.219：变量触发时机本轮只在状态页的触发时机里提供，锻造图下一轮再接
-					forgePowerTimings.Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))
-					&& PowerTriggers.All.Where(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))
+					forgePowerTimings.Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind) && t.Kind != "AttackedAlways")
+					&& PowerTriggers.All.Where(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind) && t.Kind != "AttackedAlways")
 						.All(t => forgePowerTimings.Any(x => x.Id == t.Kind && x.Display == t.Display)),
-					$"Power {forgePowerTimings.Count} 条 / PowerTriggers（不含变量触发）{PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))} 条");
+					$"Power {forgePowerTimings.Count} 条 / PowerTriggers（不含变量触发 / 受击时）{PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind) && t.Kind != "AttackedAlways")} 条");
 				Check("状态那一档的钩子分组 = 「自定义状态」页那份（同一个本体钩子只生成一个 override）",
 					forgePowerTimings.Where(x => !ForgeTimings.IsPluginTiming(x.Id)).All(x => CustomPowerGen.PowerHookOf(x.Id) == x.Hook)
 					&& CustomPowerGen.PowerHookOf("PlayerTurnEnd") == "TurnEnd"
@@ -42060,6 +42061,49 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& atkPowerSrc.Contains("Where(r => r.Receiver == base.Owner)"), "对");
 			Check("自定义状态里的「自己受到伤害后（每一下）」也有 UnblockedDamage > 0 的判据",
 				perHitPowerSrc.Contains("if (result.UnblockedDamage <= 0) return;"), "有");
+			// V0.3.223：新增「自己受击时（连击只算一次）」—— 只要攻击命中了本人就触发，即使全被格挡。
+			Check("V0.3.223：遗物 / 自定义状态都新增「自己受击时（连击只算一次）」触发时机",
+				EffectCatalog.RelicTriggers.Any((TriggerOption t) => t.Id == "AttackedAlways" && t.Display == "自己受击时（连击只算一次）")
+				&& PowerTriggers.All.Any((PowerTriggerOption t) => t.Kind == "AttackedAlways" && t.Display == "自己受击时（连击只算一次）")
+				&& CSharpCodeGen.HasContext("AttackedAlways"), "两边都有");
+			CharacterProfile hitRelicProbe = ProfileFactory.Sample();
+			hitRelicProbe.Relics.Add(new RelicSpec
+			{
+				Name = "自检受击遗物", ClassName = "UiCheckHitAlways", Rarity = "Common", Trigger = "AttackedAlways",
+				Effects = { new EffectSpec { Kind = "Block", Amount = 3m } },
+			});
+			string hitRelicSrc = CSharpCodeGen.RelicSource(hitRelicProbe, hitRelicProbe.Relics[^1], 0);
+			Check("V0.3.223：遗物「自己受击时」只看有没有命中自己（不要求 UnblockedDamage > 0）",
+				hitRelicSrc.Contains("if (!command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner.Creature)) return;")
+				&& !hitRelicSrc.Contains("if (__takenThisAttack <= 0) return;"), "不设未格挡门槛");
+			CharacterProfile hitPowerProbe = ProfileFactory.Sample();
+			hitPowerProbe.CustomPowers.Clear();
+			hitPowerProbe.CustomPowers.Add(new CustomPowerSpec
+			{
+				Name = "自检受击状态", ClassName = "UiCheckHitAlwaysPower", Type = "Buff",
+				Triggers = { new PowerTriggerSpec { Kind = "AttackedAlways", Effects = { new EffectSpec { Kind = "Block", Amount = 2m } } } },
+			});
+			string hitPowerSrc = CustomPowerGen.Source(hitPowerProbe, hitPowerProbe.CustomPowers[0], 0);
+			Check("V0.3.223：自定义状态「自己受击时」只看有没有命中自己（连击只触发一次）",
+				hitPowerSrc.Contains("public override async Task AfterAttack(PlayerChoiceContext choiceContext, MegaCrit.Sts2.Core.Commands.Builders.AttackCommand command)")
+				&& hitPowerSrc.Contains("bool __wasAttacked = command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner);")
+				&& hitPowerSrc.Contains("if (__wasAttacked)"), "看命中");
+			// 同时选「受到攻击后」和「受击时」：合并进同一个 AfterAttack，各自按自己的门槛跑。
+			hitPowerProbe.CustomPowers.Clear();
+			var hitMix = new PowerTriggerSpec { Kind = "Attacked" };
+			hitMix.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+			var hitMixAlways = new PowerTriggerSpec { Kind = "AttackedAlways" };
+			hitMixAlways.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m });
+			hitPowerProbe.CustomPowers.Add(new CustomPowerSpec
+			{
+				Name = "自检受击混合状态", ClassName = "UiCheckHitMixedPower", Type = "Buff",
+				Triggers = { hitMix, hitMixAlways },
+			});
+			string hitMixSrc = CustomPowerGen.Source(hitPowerProbe, hitPowerProbe.CustomPowers[0], 0);
+			Check("V0.3.223：同时选「受到攻击后」和「受击时」共用 AfterAttack，不生成两个同名 override",
+				hitMixSrc.Split("public override async Task AfterAttack(").Length == 2
+				&& hitMixSrc.Contains("if (__takenThisAttack > 0)")
+				&& hitMixSrc.Contains("if (__wasAttacked)"), "合并且各自判据");
 
 			// ---- ④c 第 10 批 ②：「失去生命」不再算「受到伤害」（用户实测：血祭 / 献祭这种掉血也触发了「自己受到伤害后」）----
 			//     本体 DamageProps.cardHpLoss = Unblockable | Unpowered（穿盾 + 没有来源加成）= 血祭 / 献祭 / 中毒那类掉血；

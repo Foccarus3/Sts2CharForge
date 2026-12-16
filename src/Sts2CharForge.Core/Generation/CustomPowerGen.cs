@@ -419,7 +419,8 @@ public static class CustomPowerGen
                     EmitTurnEndMethod(w, items, power, profile);
                     continue;
                 }
-                EmitTriggerMethod(w, PowerTriggers.Canonical(items[0].Kind), items, profile);
+                // Attacked / AttackedAlways 共用 AfterAttack；传组名让 case 能按每条时机自己的判据生成
+                EmitTriggerMethod(w, hook == "Attacked" ? "Attacked" : PowerTriggers.Canonical(items[0].Kind), items, profile);
             }
 
             // 只配了衰减 / 移除、没有回合结束类触发时机时，也要有那个方法
@@ -497,6 +498,8 @@ public static class CustomPowerGen
         // 下面 4 对都是「同一个钩子方法、两种时机」—— 合并成一组后由 TryEmitMergedHook
         // 写成一个方法 + 每条时机各自的守卫（items.Count >= 2 时才走那条路）。
         "PowerChanged" or "PowerReached" => "PowerChanged",              // AfterPowerAmountChanged
+        // V0.3.223：「自己受击时」和「自己受到攻击后」都是 AfterAttack，但后者要求有未格挡伤害
+        "Attacked" or "AttackedAlways" => "Attacked",
         // V0.3.219：变量触发时机走变量写入事件，不是本体钩子
         "VarChanged" or "VarReached" or "VarAtLeast" => "ForgeVarTrigger",
         "DamageReceived" or "EnemyDamaged" => "DamageReceived",          // AfterDamageReceived
@@ -1465,17 +1468,38 @@ public static class CustomPowerGen
             // 自己受到攻击后（连击只算一次）：本体 AfterAttack 在**一次攻击的所有命中都结束之后**才跑一次
             //（AbstractModel.AfterAttack 的注释就是这么写的），所以敌人的多次连击在这里只触发一次。
             case "Attacked":
+            case "AttackedAlways":
                 // AttackCommand 在 MegaCrit.Sts2.Core.Commands.Builders，生成的 GlobalUsings 里没有这个命名空间
                 //（卡牌代码只用到 DamageCmd）—— 必须写全名，不然生成的工程 CS0246。
                 w.Open("public override async Task AfterAttack(PlayerChoiceContext choiceContext, MegaCrit.Sts2.Core.Commands.Builders.AttackCommand command)");
                 w.Line("// 多次连击只算一次：本体的 AfterAttack 是所有命中跑完之后才调一次");
-                w.Line("decimal __takenThisAttack = command.Results.SelectMany(hits => hits).Where(r => r.Receiver == base.Owner).Sum(r => r.UnblockedDamage);");
-                w.Line("if (__takenThisAttack <= 0) return;   // 这一次攻击没真的打到我（全被格挡 / 打的是别人）");
+                bool anyStrict = items.Any(t => t.Kind == "Attacked");
+                bool anyAlways = items.Any(t => t.Kind == "AttackedAlways");
+                if (anyAlways)
+                    w.Line("// CET:AttackedAlways=1");
+                if (anyStrict)
+                {
+                    w.Line("decimal __takenThisAttack = command.Results.SelectMany(hits => hits).Where(r => r.Receiver == base.Owner).Sum(r => r.UnblockedDamage);");
+                    if (!anyAlways)
+                        w.Line("if (__takenThisAttack <= 0) return;   // 这一次攻击没真的打到我（全被格挡 / 打的是别人）");
+                }
+                if (anyAlways)
+                    w.Line("bool __wasAttacked = command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner);");
                 // V0.2.139：本体 AfterAttack 在**一次攻击的所有命中都结束之后**才跑一次 —— 那么
-                //「这一击把我打死了」也是在这个时点才调到这里（__takenThisAttack 还是 > 0）。
-                // 不挡的话「受到攻击后回复生命」会把自己从 0 血拉回来（多人模式下 = 复活）。
+                //「这一击把我打死了」也是在这个时点才调到这里。不挡的话「受到攻击后回复生命」
+                // 会把自己从 0 血拉回来（多人模式下 = 复活）。
                 w.Line("if (base.Owner.IsDead) return;   // 自己已经死了：致死那一下不再跑（否则「回复生命」会把人拉回来）");
-                EmitItemsWithAmountGate(w, items, p, foeFrom: "command.Attacker");
+                if (!anyAlways)
+                    EmitItemsWithAmountGate(w, items, p, foeFrom: "command.Attacker");
+                else
+                {
+                    foreach (var t in items)
+                    {
+                        w.Open(t.Kind == "AttackedAlways" ? "if (__wasAttacked)" : "if (__takenThisAttack > 0)");
+                        EmitItemsWithAmountGate(w, new[] { t }, p, foeFrom: "command.Attacker");
+                        w.Close();
+                    }
+                }
                 w.Close();
                 break;
 

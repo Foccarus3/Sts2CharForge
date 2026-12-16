@@ -14079,9 +14079,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
              .Line("private bool _condUsedThisCombat;");
         }
 
-        w.Line()
-         .Line($"// 触发时机：{trigger.Display}")
-         .Open(signature);
+   w.Line()
+   .Line($"// 触发时机：{trigger.Display}")
+   .Open(signature);
+        if (trigger.Id == "AttackedAlways")
+            w.Line("// CET:AttackedAlways=1");
 
         // 「某个状态层数到达 N 层时」（用户要求）：盯哪个状态 / 到达多少层这两个参数从守卫语句里
         // 反推也行，但守卫一旦以后改写法就会丢配置 —— 所以照旧写一行标记（只在选了这个时机时写）。
@@ -14282,6 +14284,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 // 在这个时点才调到这里（__takenThisAttack 照样 > 0）。不挡的话「受到攻击后回复生命」
                 // 会把自己从 0 血拉回来（多人模式下 = 复活）。
                 lines.Add("if (base.Owner.Creature.IsDead) return;   // 自己已经死了：致死那一下不再跑（否则「回复生命」会把人拉回来）");
+                break;
+            case "AttackedAlways":
+                lines.Add("// 自己受击：只要这次攻击的命中里有自己（即使全被格挡也触发）");
+                lines.Add("if (!command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner.Creature)) return;");
+                lines.Add("if (base.Owner.Creature.IsDead) return;   // 自己已经死了：致死那一下不再跑");
                 break;
             case "GoldGained":
                 lines.Add("if (player != base.Owner) return;");
@@ -14537,6 +14544,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 // V0.2.139：同上 ——「这一击把我打死了」也是在所有命中结束之后才调到这里
                 //（__takenThisAttack 照样 > 0），不挡的话「受到攻击后回复生命」会把人从 0 血拉回来。
                 lines.Add("if (base.Owner.Creature.IsDead) return;   // 自己已经死了：致死那一下不再跑（否则「回复生命」会把人拉回来）");
+                break;
+            case "AttackedAlways":
+                lines.Add("// 自己受击：只要这次攻击的命中里有自己（即使全被格挡也触发）");
+                lines.Add("if (!command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner.Creature)) return;");
+                lines.Add("if (base.Owner.Creature.IsDead) return;   // 自己已经死了：致死那一下不再跑");
                 break;
             case "GoldGained":
                 lines.Add("if (player != base.Owner) return;");
@@ -14961,6 +14973,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line()
              .Line($"// 触发时机：{group[0].Display}" + (group.Count > 1 ? $"（这个方法里合并了 {group.Count} 条时机）" : ""))
              .Open(sig);
+            if (group.Any(pl => pl.Id == "AttackedAlways"))
+                w.Line("// CET:AttackedAlways=1");
             for (int gi = 0; gi < group.Count; gi++)
             {
                 var plan = group[gi];
@@ -15484,6 +15498,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // AttackCommand 在 MegaCrit.Sts2.Core.Commands.Builders，而生成的 GlobalUsings 里没有那个命名空间
         //（卡牌代码只用到 DamageCmd），所以这里必须写全名，不然生成的工程 CS0246。
         "Attacked" => "public override async Task AfterAttack(PlayerChoiceContext choiceContext, MegaCrit.Sts2.Core.Commands.Builders.AttackCommand command)",
+        "AttackedAlways" => "public override async Task AfterAttack(PlayerChoiceContext choiceContext, MegaCrit.Sts2.Core.Commands.Builders.AttackCommand command)",
         "GoldGained" => "public override async Task AfterGoldGained(Player player)",
         // ===== 用户要求新增的五条 =====
         // 造成伤害时（每一下）：本体 AfterDamageGiven（和 DamageReceived 是同一对钩子，方向相反）
@@ -15546,7 +15561,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 「一张牌结算完毕时」（AfterCardPlayedLate）带 ✓
             or "CardResolved"
             // V0.2.302：突破格挡时（AfterBlockBroken 自带 choiceContext）
-            or "BlockBroken"
+            or "BlockBroken" or "AttackedAlways"
             or "VarChanged" or "VarReached" or "VarAtLeast";
 
     /// <summary>

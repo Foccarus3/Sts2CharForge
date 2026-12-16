@@ -75,6 +75,8 @@ public static class PowerTriggers
         // 一次攻击只触发一次：本体的 AfterAttack 注释里写明了 —— multi-attack 时它在**所有命中结束之后**
         // 只跑一次（AfterDamageGiven / AfterDamageReceived 是每一下都跑）。
         new PowerTriggerOption("Attacked",      "自己受到攻击后（连击只算一次）", "AfterAttack：一次攻击的所有命中结束后只跑一次"),
+        new PowerTriggerOption("AttackedAlways", "自己受击时（连击只算一次）",
+            "AfterAttack：一次攻击的所有命中结束后只跑一次；只要这次攻击的命中里有自己，即使伤害全被格挡也触发。"),
         new PowerTriggerOption("DamageDealt",   "自己造成伤害后",     "AfterDamageGiven"),
         new PowerTriggerOption("BlockGained",   "自己获得格挡后",     "AfterBlockGained"),
         new PowerTriggerOption("EnemyDeath",    "一个敌人死亡后",     "AfterDeath"),

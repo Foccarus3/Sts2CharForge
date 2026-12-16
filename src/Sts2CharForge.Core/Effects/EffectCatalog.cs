@@ -2833,6 +2833,7 @@ public static class EffectCatalog
         // 受到攻击后 = 本体 AfterAttack：AbstractModel 的注释写明了 multi-attack 时它在**所有命中结束后只跑一次**，
         // 而且它同样带 choiceContext（AttackContext / AttackCommand 都把它传下去了）。
         new TriggerOption("Attacked",       "自己受到攻击后（连击只算一次）", "AfterAttack(choiceContext, command)"),
+        new TriggerOption("AttackedAlways", "自己受击时（连击只算一次）", "AfterAttack(choiceContext, command)"),
         new TriggerOption("GoldGained",     "获得金币时",   "AfterGoldGained(player)"),
         // V0.2.302（用户要求「突破格挡时」，参考本体「手钻」HandDrill.AfterBlockBroken）
         new TriggerOption("BlockBroken", "突破格挡时", "AfterBlockBroken(choiceContext, target, breaker)"),

@@ -3784,6 +3784,8 @@ public static class ProjectRecovery
         string singleHook = relicHooks.Count > 0 ? relicHooks[0].Hook : RelicHookOf(text);
         string singleKind = relicHooks.Count > 0 ? relicHooks[0].Kind
             : (RelicTriggerOfHook(singleHook) is { Length: > 0 } byHook ? byHook : RelicTriggerOfDisplay(text));
+        if (singleHook == "AfterAttack" && text.Contains("CET:AttackedAlways=1", StringComparison.Ordinal))
+            singleKind = "AttackedAlways";
         string singleBody = relicHooks.Count > 0 ? relicHooks[0].Body : BodyOfHook(text);
         // ⚠ 先把 Triggers 清空：RelicSpec 建出来时**自带一条占位时机**（字段初始化器 new() 那条），
         // 直接 Add 会留下「占位 + 真」两条 —— 回读结果凭空多一条空时机。
@@ -3916,6 +3918,8 @@ public static class ProjectRecovery
             // ⚠ 用 `text`（整个类）而不是 body 判「战斗结束时」：那个标记写在注释里、不会变；
             //   `power.Amount - amount <` / `side != CombatSide.Enemy` 两个判据一定在方法体里。
             string? kind = RelicTriggerOfHook(hook);
+            if (hook == "AfterAttack" && text.Contains("CET:AttackedAlways=1", StringComparison.Ordinal))
+                kind = "AttackedAlways";
             if (kind is null or "")
             {
                 if (hook == "AfterPowerAmountChanged")
@@ -4416,6 +4420,8 @@ public static class ProjectRecovery
             if (hook == "AfterPowerAmountChanged"
                 && text.Contains("power.Amount - amount <", StringComparison.Ordinal))
                 kind = "PowerReached";
+            if (hook == "AfterAttack" && text.Contains("CET:AttackedAlways=1", StringComparison.Ordinal))
+                kind = "AttackedAlways";
             if (PowerTriggers.Find(kind) is null) continue;
             if (kind == "PlayerTurnEnd" && power.Triggers.Any(t => t.Kind == "PlayerTurnEnd")) continue;
             var trigger = new PowerTriggerSpec { Kind = kind };
