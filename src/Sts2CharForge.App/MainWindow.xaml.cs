@@ -25871,6 +25871,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& petCs.Contains($"await PowerCmd.Apply<{guardName}>(choiceContext, __uiCheckPet, 1m, null, null);")
 				&& petCs.Contains($"if (!__uiCheckPet2.HasPower<{guardName}>())")
 				&& petCs.Contains($"await PowerCmd.Apply<{guardName}>(choiceContext, __uiCheckPet2, 1m, null, null);"), "两只都挂了");
+			// V0.3.224：孢子等「敌方死亡时召唤」的宠物：IsEnding 时 PowerCmd.Apply 会静默返回 null，
+			// 守卫没挂上，宠物召出来也照样不承伤。直接补挂隐藏守卫；已经在场的宠物也要补。
+			Check("V0.3.224：召唤守卫有兜底直接挂（敌方死亡 / 阶段切换时 IsEnding 会吞掉 PowerCmd.Apply）",
+				petCs.Contains($"MegaCrit.Sts2.Core.Models.ModelDb.Power<{guardName}>().ToMutable().ApplyInternal(")
+				&& petCs.Contains($"if (!alive.HasPower<{guardName}>() && alive.IsAlive && alive.CombatState is not null)"),
+				"有直接补挂");
 			Check("替主人承伤：守卫只吸「可格挡的攻击伤害」（中毒 / 失去生命照旧打在主人身上）",
 				petCs.Contains("if (!props.IsPoweredAttack()) return target;")
 				&& petCs.Contains("public override Creature ModifyUnblockedDamageTarget(Creature target, decimal amount, ValueProp props, Creature? dealer)"), "有判定");

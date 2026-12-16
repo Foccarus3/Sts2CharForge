@@ -12630,8 +12630,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         string power = Naming.From(p).GuardianPowerClass;
         if (on)
+        {
             w.Line($"await PowerCmd.Apply<{power}>({choiceExpr}, {petVar}, 1m, null, null);"
                 + "   // 共用守卫：多只都挂时由它自己仲裁（列表里第一只活着的承担）");
+            // V0.3.224：同 PetGen.EmitGuardEnsure —— 敌方死亡 / 阶段切换时 IsEnding 会让 PowerCmd.Apply 静默返回。
+            w.Open($"if (!{petVar}.HasPower<{power}>() && {petVar}.IsAlive && {petVar}.CombatState is not null)")
+             .Line($"MegaCrit.Sts2.Core.Models.ModelDb.Power<{power}>().ToMutable().ApplyInternal({petVar}, 1m, silent: true);")
+             .Close();
+        }
         else
             w.Line($"await PowerCmd.Remove<{power}>({petVar});"
                 + "   // 取消替主人承伤：多只都挂着时只摘这一只，剩下那只（若有）继续承担");

@@ -552,9 +552,11 @@ position = Vector2(2, -{spriteH + 60})
          .Line("//   所以删掉：再召唤一次只该让它更结实，不该把之前挨的打一笔勾销。")
          .Line("await CreatureCmd.GainMaxHp(alive, hp);")
          .Line("// 血条 / 站位也照修一次：本体 AddCreature 会把该玩家**所有**宠物重排 + 关掉交互（血条），")
-         .Line("// 这只即使是「上一只死了、这一只刚复活」之类的路径进来的，也要把自己的血条要回来。")
-         .Line("ForgePetLayout.RelayoutAll(player);")
-         .Line("return alive;")
+             .Line("// 这只即使是「上一只死了、这一只刚复活」之类的路径进来的，也要把自己的血条要回来。")
+             .Line("ForgePetLayout.RelayoutAll(player);");
+        if (d.Guardian)
+            EmitGuardEnsure(w, "alive", guardianPowerClass);
+        w.Line("return alive;")
          .Close()
          .Line()
          .Line("// 没有（或已经死了）：新召一只。死了的那只本体已经从 _pets 里摘掉了，所以 Get 返回 null。")
@@ -575,22 +577,40 @@ position = Vector2(2, -{spriteH + 60})
          .Line("ForgePetLayout.RelayoutAll(player);");;
 
         if (d.Guardian)
-        {
-            // 勾了几只都用同一个守卫类；真正由谁承担由守卫自己仲裁（见 EmitGuardianPower）
-            string power = guardianPowerClass;
-            w.Line()
-             .Line("// 替主人承伤：挂守卫（照本体 DieForYouPower 写）。")
-             .Line("// 多只都勾了这个选项时挂的是**同一个**守卫类，谁真正承担由守卫钩子里自己仲裁（列表里第一只活着的）。")
-             .Line("// 先查一次防止重复挂 —— PowerStackType.Single 的状态重复 Apply 不会有第二个实例，但多一次施加会多播一次特效。")
-             .Open($"if (!{petVar}.HasPower<{power}>())")
-             .Line($"await PowerCmd.Apply<{power}>(choiceContext, {petVar}, 1m, null, null);")
-             .Close();
-        }
+            EmitGuardEnsure(w, petVar, guardianPowerClass);
 
         w.Line($"return {petVar};")
          .Close()
          .Close()
          .Line();
+    }
+
+    /// <summary>
+    /// V0.3.224：确保宠物身上真的挂上了共用守卫。
+    ///
+    /// <para>为什么不能只写一句 <c>PowerCmd.Apply&lt;Guard&gt;(…)</c>：
+    /// 宠物可能是在**敌方死亡 / 阶段切换**的钩子里召出来的（例如「孢子」：自己死亡后召唤工蜂）。
+    /// 这时 <c>CombatManager.IsEnding</c> 可能为 true，<c>PowerCmd.Apply</c> 会**静默返回 null**
+    /// （连日志都没有）—— 宠物召出来了，但守卫没挂上，主人照样挨打。</para>
+    ///
+    /// <para>守卫是我们自己的隐藏内部标记、不需要走施加钩子，所以兜底直接
+    /// <c>ModelDb.Power&lt;T&gt;().ToMutable().ApplyInternal(pet, 1m, silent: true)</c> 补挂；
+    /// 正常战斗里仍然先走 <c>PowerCmd.Apply</c>（保留正常实例化 / 钩子行为）。</para>
+    /// </summary>
+    private static void EmitGuardEnsure(CodeWriter w, string petExpr, string power)
+    {
+        w.Line()
+         .Line("// 替主人承伤：挂守卫（照本体 DieForYouPower 写）。")
+         .Line("// 多只都勾了这个选项时挂的是**同一个**守卫类，谁真正承担由守卫钩子里自己仲裁（列表里第一只活着的）。")
+         .Line("// 先查一次防止重复挂 —— PowerStackType.Single 的状态重复 Apply 不会有第二个实例，但多一次施加会多播一次特效。")
+         .Open($"if (!{petExpr}.HasPower<{power}>())")
+         .Line($"await PowerCmd.Apply<{power}>(choiceContext, {petExpr}, 1m, null, null);")
+         .Close()
+         .Line("// V0.3.224：敌方死亡 / 阶段切换时 CombatManager.IsEnding 可能为 true，上面的 PowerCmd.Apply 会静默返回 null。")
+         .Line("// 这个守卫是隐藏的内部标记、不依赖施加钩子；直接补挂，否则宠物虽然召出来了却不会承伤。")
+         .Open($"if (!{petExpr}.HasPower<{power}>() && {petExpr}.IsAlive && {petExpr}.CombatState is not null)")
+         .Line($"MegaCrit.Sts2.Core.Models.ModelDb.Power<{power}>().ToMutable().ApplyInternal({petExpr}, 1m, silent: true);")
+         .Close();
     }
 
     /// <summary>
