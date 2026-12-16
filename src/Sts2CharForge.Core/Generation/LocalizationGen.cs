@@ -1205,6 +1205,15 @@ public static class LocalizationGen
             dict[$"{pendEntry}.smartDescription"] = dict[$"{pendEntry}.description"];
         }
 
+        // V0.3.221：生成的下回合格挡延迟状态（代替本体 BlockNextTurnPower 的 Unpowered + null 卡源）
+        if (CSharpCodeGen.UsesNextTurnBlock(p))
+        {
+            string blockEntry = Naming.EntryOf(CSharpCodeGen.NextTurnBlockPowerClass(p));
+            dict[$"{blockEntry}.title"] = "下回合格挡";
+            dict[$"{blockEntry}.description"] = "下回合开始时获得 {Amount} 点格挡。";
+            dict[$"{blockEntry}.smartDescription"] = "下回合开始时获得 {Amount} 点格挡。";
+        }
+
         foreach (var e in CSharpCodeGen.CollectDelayedEffects(p))
         {
             string entry = Naming.EntryOf(CSharpCodeGen.DelayedPowerClassName(e, p));

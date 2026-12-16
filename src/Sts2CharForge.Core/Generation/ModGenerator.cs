@@ -581,6 +581,11 @@ public static class ModGenerator
         var delayed = CSharpCodeGen.CollectDelayedEffects(profile).ToList();
         if (delayed.Count > 0)
             ProjectFilesGen.WriteText(Path.Combine(cs, "DelayedPowers.cs"), CSharpCodeGen.DelayedPowersSource(profile));
+        if (CSharpCodeGen.UsesNextTurnBlock(profile))
+        {
+            ProjectFilesGen.WriteText(Path.Combine(cs, "BlockNextTurnPowers.cs"), CSharpCodeGen.NextTurnBlockPowerSource(profile));
+            Log("  已生成下回合格挡的延迟 Power：cs/BlockNextTurnPowers.cs（用 ValueProp.Move + 原卡牌，吃敏捷 / 虚弱 / 臂甲）");
+        }
 
         // 临时增益（本回合 +X，回合结束撤掉）：每个状态一个临时 Power 类
         var tempPowers = CSharpCodeGen.CollectTempPowerEffects(profile).ToList();

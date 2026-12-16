@@ -49279,6 +49279,33 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				fgPowSrc.Contains("var choiceContext = new MegaCrit.Sts2.Core.GameActions.Multiplayer.HookPlayerChoiceContext", StringComparison.Ordinal)
 				&& fgPowSrc.Contains("CreatureCmd.Damage(choiceContext", StringComparison.Ordinal),
 				fgPowSrc.Contains("choiceContext", StringComparison.Ordinal) ? "有 bootstrap" : "没 bootstrap");
+			// V0.3.221：下回合格挡：本体 BlockNextTurnPower 用 Unpowered + 空卡源，吃不到敏捷 / 虚弱 / 臂甲。
+			var ntProf = ProfileFactory.Sample();
+			var ntCard = new CardSpec { Name = "自检下回合格挡", ClassName = "UiCheckNtBlock", CardType = "Skill", Rarity = "Common", Cost = 1 };
+			ntCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 16m, TargetSide = "Self", NextTurn = true });
+			ntProf.Cards.Add(ntCard);
+			string ntSrc = CSharpCodeGen.CardSource(ntProf, ntCard, ntProf.Cards.Count - 1);
+			Check("V0.3.221：下回合生效的格挡改用生成的延迟 Power（ValueProp.Move + 原卡牌）",
+				CSharpCodeGen.UsesNextTurnBlock(ntProf)
+				&& !ntSrc.Contains("PowerCmd.Apply<BlockNextTurnPower>", StringComparison.Ordinal)
+				&& ntSrc.Contains(CSharpCodeGen.NextTurnBlockPowerClass(ntProf), StringComparison.Ordinal)
+				&& CSharpCodeGen.NextTurnBlockPowerSource(ntProf).Contains("ValueProp.Move", StringComparison.Ordinal)
+				&& CSharpCodeGen.NextTurnBlockPowerSource(ntProf).Contains("new CardPlay", StringComparison.Ordinal),
+				"已改用生成类");
+			// V0.3.221：临时增益叠到 N 层的自定义状态带层数变化触发器 → 按 1 层一步施加 / 撤回。
+			var unitProf = ProfileFactory.Sample();
+			unitProf.CustomPowers.Clear();
+			var unitPower = new CustomPowerSpec { Name = "自检层数触发器", ClassName = "UiCheckUnitPower", Type = "Buff", Enabled = true };
+			unitPower.Triggers.Add(new PowerTriggerSpec { Kind = "PowerChanged", PowerId = "UiCheckUnitPower", PowerDirection = "Up" });
+			unitProf.CustomPowers.Add(unitPower);
+			var unitCard = new CardSpec { Name = "自检临时层数", ClassName = "UiCheckUnitTemp", CardType = "Skill", Rarity = "Common", Cost = 1 };
+			unitCard.Effects.Add(new EffectSpec { Kind = "TempPower", PowerId = "UiCheckUnitPower", Amount = 1m, TargetSide = "Self" });
+			unitProf.Cards.Add(unitCard);
+			string unitTpSrc = CSharpCodeGen.TempPowersSource(unitProf);
+			Check("V0.3.221：层数变化触发器的临时增益按 1 层一步施加 / 撤回（重放不会只撤 1 层加成）",
+				unitTpSrc.Contains("for (int __i = 0; __i < __n; __i++)", StringComparison.Ordinal)
+				&& unitTpSrc.Contains("decimal __step = base.Amount > 0m ? -1m : 1m;", StringComparison.Ordinal),
+				unitTpSrc.Contains("for (int __i = 0;", StringComparison.Ordinal) ? "已按层" : "没按层");
 		}
 		// ===== V0.2.201：锻造图里同一个【数值 / 能量】模块被**两个分支**各取一次 → CS0103 =====
 		// 用户实测报的：`MimikyuCard52.cs(80,122): error CS0103: 当前上下文中不存在名称"__fgf73650"`。
