@@ -21032,8 +21032,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Effects = { new EffectSpec { Kind = "Block", Amount = 1m, TargetSide = "Self" } },
 				});
 				ukProf.CustomPowers.Add(ukPower);
-				Check("V0.3.196：升级后获得的自定义关键词写进运行时标记（this.AddGivenCustomKeyword）",
-					CSharpCodeGen.CardSource(ukProf, ukCard, ukProf.Cards.Count - 1).Contains("this.AddGivenCustomKeyword(\"FATE\");"), "有 Add");
+			// V0.3.222：升级获得的关键词已经有静态卡面和 ExtraHoverTips，不再写 ForgeGivenKeywords；
+			// 否则运行时描述补丁会再加一行带句号的同名关键词（「步进。」+「步进」）。
+			Check("V0.3.222：升级后获得的自定义关键词不再写运行时标记（避免卡面关键词重复）",
+				!CSharpCodeGen.CardSource(ukProf, ukCard, ukProf.Cards.Count - 1).Contains("this.AddGivenCustomKeyword(\"FATE\");"), "不写 Add");
 				string ukPowSrc = CustomPowerGen.Source(ukProf, ukPower, 0);
 				Check("V0.3.196：「打出关键词牌」的触发条件也认「升级后才有这个关键词」的卡（IsUpgraded + 类型）",
 					ukPowSrc.Contains("IsUpgraded && cardPlay.Card is UiCheckUpKw"), "认升级后的卡");
@@ -49306,6 +49308,18 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				unitTpSrc.Contains("for (int __i = 0; __i < __n; __i++)", StringComparison.Ordinal)
 				&& unitTpSrc.Contains("decimal __step = base.Amount > 0m ? -1m : 1m;", StringComparison.Ordinal),
 				unitTpSrc.Contains("for (int __i = 0;", StringComparison.Ordinal) ? "已按层" : "没按层");
+			// V0.3.222：升级后获得的自定义关键词不再写运行时表（否则和 cards.json 静态行重复成「步进。」+「步进」）。
+			var upKwProf = ProfileFactory.Sample();
+			upKwProf.CustomKeywords.Clear();
+			upKwProf.CustomKeywords.Add(new CustomKeywordSpec { Name = "步进", Key = "STEPPING", Description = "自检" });
+			var upKwCard = new CardSpec { Name = "自检升级关键词", ClassName = "UiCheckUpKw", CardType = "Skill", Rarity = "Common" };
+			upKwCard.UpgradeAddedCustomKeywords.Add("STEPPING");
+			upKwProf.Cards.Add(upKwCard);
+			string upKwSrc = CSharpCodeGen.CardSource(upKwProf, upKwCard, upKwProf.Cards.Count - 1);
+			Check("V0.3.222：升级获得的关键词不写运行时表（只保留静态无句号那一行）",
+				!upKwSrc.Contains("AddGivenCustomKeyword(\"STEPPING\")", StringComparison.Ordinal)
+				&& upKwSrc.Contains("升级后获得的自定义关键词：STEPPING", StringComparison.Ordinal),
+				upKwSrc.Contains("AddGivenCustomKeyword", StringComparison.Ordinal) ? "还在写运行时表" : "已只走静态");
 		}
 		// ===== V0.2.201：锻造图里同一个【数值 / 能量】模块被**两个分支**各取一次 → CS0103 =====
 		// 用户实测报的：`MimikyuCard52.cs(80,122): error CS0103: 当前上下文中不存在名称"__fgf73650"`。

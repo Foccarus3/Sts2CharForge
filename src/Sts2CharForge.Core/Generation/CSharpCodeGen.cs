@@ -6801,7 +6801,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line($"RemoveKeyword(CardKeyword.{kw});   // 升级后失去「{Profile.KeywordUpgradeSpec.Zh(kw)}」");
             // V0.3.196：升级后获得 / 失去的**自定义关键词**（ForgeGivenKeywords 运行时标记）
             foreach (string kw in customKwAdd)
-                w.Line($"this.AddGivenCustomKeyword({Lit.Str(kw)});   // 升级后获得自定义关键词（运行时标记，触发时机按它筛牌）");
+                // V0.3.222：升级后获得的关键词**只走静态卡面描述 + ExtraHoverTips**。
+                // 不再写 ForgeGivenKeywords：否则 GivenKeywordTextPatch 会再拼一行「[gold]名字[/gold]。」，
+                // 和 cards.json 里的静态「[gold]名字[/gold]」重复（用户截图「步进。」+「步进」）。
+                // 条件判定（打关键词牌 / 上一张牌关键词）已由 IsUpgraded + 类型白名单兜底，不依赖这张表。
+                w.Line($"// 升级后获得的自定义关键词：{kw} 由静态卡面描述显示（不再写入运行时 ForgeGivenKeywords，避免重复行）");
             foreach (string kw in customKwDel)
                 w.Line($"this.RemoveGivenCustomKeyword({Lit.Str(kw)});   // 升级后失去自定义关键词（运行时标记）");
             w.Close();
