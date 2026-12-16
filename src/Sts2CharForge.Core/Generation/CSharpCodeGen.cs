@@ -2225,6 +2225,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
         {
             if (e.Kind is "ApplyPower" or "TempPower" && !string.IsNullOrWhiteSpace(e.PowerId))
             {
+                // V0.3.225：「隐藏状态」勾选后只是状态栏图标隐藏了；卡的 ExtraHoverTips 仍会按效果
+                // 自动 FromPower<该状态>，于是鼠标停在牌上还能看到它的说明。隐藏状态整条跳过。
+                if (IsHiddenCustomPower(owner, e.PowerId))
+                    continue;
                 // 临时增益指向的是**生成的那个临时 Power**（它自己有一条 powers 本地化：「临时 X / 本回合+X，回合结束消失」），
                 // 指向本体那个状态的话，悬停里就只会说「气势」而看不出这是临时的。
                 string type = e.Kind == "TempPower"
@@ -2243,7 +2247,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 条件里盯的状态：「拥有破绽至少 N 层」鼠标移上去也该有说明
             if (e.Condition is not null && !e.Condition.IsNone
                 && e.Condition.Kind == "HasPowerAtLeast" && !string.IsNullOrWhiteSpace(e.Condition.PowerId))
-                list.Add($"MegaCrit.Sts2.Core.HoverTips.HoverTipFactory.FromPower<{e.Condition.PowerId!.Trim()}>()");
+            {
+                if (!IsHiddenCustomPower(owner, e.Condition.PowerId))
+                    list.Add($"MegaCrit.Sts2.Core.HoverTips.HoverTipFactory.FromPower<{e.Condition.PowerId!.Trim()}>()");
+            }
             // V0.2.359：插件效果自己声明的悬停说明（原样写进 ExtraHoverTips，写错是编译期报错）
             if (PluginRegistry.EffectOf(e.Kind) is { HoverTip: { Length: > 0 } __ht })
                 list.Add(__ht.Trim());
@@ -2285,6 +2292,22 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
 
         return list.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// V0.3.225：这个状态是不是存档里勾了「隐藏状态」的自定义状态。
+    /// </summary>
+    /// <remarks>
+    /// 卡牌 / 遗物 / 药水 / 状态的 ExtraHoverTips 是按效果自动 FromPower 出来的；状态本身
+    /// IsVisibleInternal=false 只能让状态栏不显示它，拦不住模型自己声明的 ExtraHoverTips。
+    /// 所以悬停提示生成时也要按同名自定义状态查一次 HideInGame。
+    /// </remarks>
+    private static bool IsHiddenCustomPower(CharacterProfile? owner, string? powerId)
+    {
+        if (owner is null || string.IsNullOrWhiteSpace(powerId)) return false;
+        string id = powerId.Trim();
+        return owner.CustomPowers.Any(cp => cp is not null && cp.HideInGame
+            && string.Equals((cp.ClassName ?? "").Trim(), id, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

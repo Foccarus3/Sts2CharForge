@@ -35596,6 +35596,24 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						!new CustomPowerSpec().HideInGame
 						&& hidePowerSrc.Contains("protected override bool IsVisibleInternal => false;")
 						&& !shownPowerSrc.Contains("IsVisibleInternal"), "默认显示 / 勾选隐藏");
+					// V0.3.225：隐藏状态只隐藏状态栏图标还不够 —— 卡 / 遗物 / 药水的 ExtraHoverTips
+					// 是生成器按「施加了这个状态」自动 FromPower 的，必须一起跳过。
+					hidePowerProbe.CustomPowers.Clear();
+					hidePowerProbe.CustomPowers.Add(hidePower);
+					hidePowerProbe.CustomPowers.Add(shownPower);
+					var hideCardProbe = new CardSpec { Name = "自检隐藏状态卡", ClassName = "UiCheckHidePowCard", CardType = "Skill", Rarity = "Common", Cost = 1 };
+					hideCardProbe.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "UiCheckHiddenPower", Amount = 2m, TargetSide = "Self" });
+					hidePowerProbe.Cards.Add(hideCardProbe);
+					var shownCardProbe = new CardSpec { Name = "自检显示状态卡", ClassName = "UiCheckShowPowCard", CardType = "Skill", Rarity = "Common", Cost = 1 };
+					shownCardProbe.Effects.Add(new EffectSpec { Kind = "ApplyPower", PowerId = "UiCheckShownPower", Amount = 2m, TargetSide = "Self" });
+					hidePowerProbe.Cards.Add(shownCardProbe);
+					string hideCardSrc = CSharpCodeGen.CardSource(hidePowerProbe, hideCardProbe, hidePowerProbe.Cards.Count - 2);
+					string shownCardSrc = CSharpCodeGen.CardSource(hidePowerProbe, shownCardProbe, hidePowerProbe.Cards.Count - 1);
+					Check("V0.3.225：隐藏状态不再出现在卡牌悬停说明里（显示状态仍保留）",
+						!hideCardSrc.Contains("FromPower<UiCheckHiddenPower>", StringComparison.Ordinal)
+						&& hideCardSrc.Contains("Apply<UiCheckHiddenPower>", StringComparison.Ordinal)
+						&& shownCardSrc.Contains("FromPower<UiCheckShownPower>", StringComparison.Ordinal),
+						"隐藏跳过 / 显示保留");
 					// V0.3.217：诅咒 / 状态 / 先古卡的费用以对应卡页属性为准，布上固定能量模块不再生成/生效
 					var costProbe = ProfileFactory.Sample();
 					var costCurse = new CardSpec { Name = "自检费用诅咒", ClassName = "UiCheckCostCurse", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
