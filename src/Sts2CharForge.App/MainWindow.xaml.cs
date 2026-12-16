@@ -49273,6 +49273,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& !fgPowSrc.Contains(".FromCard(", StringComparison.Ordinal)
 				&& !fgPowSrc.Contains("DamageCmd.Attack(", StringComparison.Ordinal),
 				fgPowSrc.Contains(".FromCard(", StringComparison.Ordinal) ? "还有 FromCard！" : "干净");
+			// V0.3.220：锻造图状态挂在「没有 choiceContext 的本体钩子」（敌人回合开始）上时，
+			// 图正文用了 Damage / ApplyPower → 以前漏造 choiceContext，生成 CS0103（用户日志 PigThunderSignPower）。
+			Check("V0.3.220：锻造图状态在没有 choiceContext 的钩子上会自动补 choiceContext",
+				fgPowSrc.Contains("var choiceContext = new MegaCrit.Sts2.Core.GameActions.Multiplayer.HookPlayerChoiceContext", StringComparison.Ordinal)
+				&& fgPowSrc.Contains("CreatureCmd.Damage(choiceContext", StringComparison.Ordinal),
+				fgPowSrc.Contains("choiceContext", StringComparison.Ordinal) ? "有 bootstrap" : "没 bootstrap");
 		}
 		// ===== V0.2.201：锻造图里同一个【数值 / 能量】模块被**两个分支**各取一次 → CS0103 =====
 		// 用户实测报的：`MimikyuCard52.cs(80,122): error CS0103: 当前上下文中不存在名称"__fgf73650"`。

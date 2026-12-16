@@ -1953,8 +1953,13 @@ public static class CustomPowerGen
     {
         if (TriggerHasChoiceContext(kind)) return;
         bool graphPicks = _graphBody is not null && _graphBody.Contains("CardSelectCmd", StringComparison.Ordinal);
+        // V0.3.220：锻造图的正文可能直接用 choiceContext（PowerCmd.Apply / CreatureCmd.Damage 等），
+        // 但图上的触发时机绑定的是「没有 choiceContext 的本体钩子」（例：敌人回合开始时 AfterSideTurnStart）。
+        // 不能只看 items.Effects：图模式下那些效果是 _graphBody 里的文本，Effects 可能是空的 →
+        // 以前漏了 bootstrap，生成出来 CS0103。
+        bool graphNeedsContext = _graphBody is not null && _graphBody.Contains("choiceContext", StringComparison.Ordinal);
         // 只对**图纸正文**这条换 Blocking：其它钩子的文本保持原样（老断言 / 回读都靠它）
-        if (!graphPicks
+        if (!graphPicks && !graphNeedsContext
             && !items.Any(t => t.Effects.Any(x => NeedsChoiceContext(x) && !(roomInScope && x.Kind == "CardReward"))))
             return;
         // ⚠ 必须和下面 EmitItemsWithAmountGate 里那句 `choiceContext = new Blocking...` 判据一致：
