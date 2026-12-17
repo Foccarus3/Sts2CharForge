@@ -35614,6 +35614,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& hideCardSrc.Contains("Apply<UiCheckHiddenPower>", StringComparison.Ordinal)
 						&& shownCardSrc.Contains("FromPower<UiCheckShownPower>", StringComparison.Ordinal),
 						"隐藏跳过 / 显示保留");
+					// V0.3.226：状态链的「变化卡牌」把 decimal 张数传给 CardSelectorPrefs(int) → CS1503
+					var stProf = ProfileFactory.Sample();
+					stProf.CustomPowers.Clear();
+					var stPower = new CustomPowerSpec { Name = "自检状态变化", ClassName = "UiCheckStateTransform", Type = "Buff", Enabled = true };
+					var stTrigger = new PowerTriggerSpec { Kind = "PlayerTurnStartLate" };
+					stTrigger.Effects.Add(new EffectSpec
+					{
+						Kind = "TransformCard", Amount = 1m, TargetSide = "Self", CardPick = "Chosen",
+						SelectPile = "Hand", SpawnCardId = "Strike", ScopeCardId = "Defend",
+					});
+					stPower.Triggers.Add(stTrigger);
+					stProf.CustomPowers.Add(stPower);
+					string stSrc = CustomPowerGen.Source(stProf, stPower, 0);
+					Check("V0.3.226：状态链「变化卡牌」的张数已转 int（不再生成 CardSelectorPrefs(…, 1m)）",
+						!stSrc.Contains("CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 1m)", StringComparison.Ordinal)
+						&& stSrc.Contains("CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 1)", StringComparison.Ordinal),
+						"用 int 表达式");
 					// V0.3.217：诅咒 / 状态 / 先古卡的费用以对应卡页属性为准，布上固定能量模块不再生成/生效
 					var costProbe = ProfileFactory.Sample();
 					var costCurse = new CardSpec { Name = "自检费用诅咒", ClassName = "UiCheckCostCurse", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true, IsForged = true, ForgeGraph = new ForgeGraphSpec() };

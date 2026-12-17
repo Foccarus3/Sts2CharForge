@@ -2396,12 +2396,12 @@ public static class CustomPowerGen
                 break;
 
             case "TransformCard":
-                CSharpCodeGen.EmitTransformCardPublic(w, e, p, "null", amt, "base.Owner.Player",
+                CSharpCodeGen.EmitTransformCardPublic(w, e, p, "null", IntCountExpr(e, amt), "base.Owner.Player",
                     "base.Owner", "null", "base.Owner.CombatState", "choiceContext");
                 break;
 
             case "PlaceCard":
-                CSharpCodeGen.EmitPlaceCardPublic(w, e, p, useX: false, countExpr: amt,
+                CSharpCodeGen.EmitPlaceCardPublic(w, e, p, useX: false, countExpr: IntCountExpr(e, amt),
                     selfExpr: null, playerExpr: "base.Owner.Player", cardSource: null);
                 break;
 
@@ -2493,7 +2493,7 @@ public static class CustomPowerGen
             // 「瓶数 = 本状态的层数」那一档直接传 base.Amount（和别的效果同一套口径）。
             case "GainPotion":
                 CSharpCodeGen.EmitGainPotion(w, e, useX: false, playerExpr: "base.Owner.Player", p: p,
-                    countExpr: e.AmountIsStack ? "base.Amount" : null);
+                    countExpr: e.AmountIsStack ? "((int)base.Amount)" : null);
                 break;
 
             // 毒性爆发：状态里也能用（都是本体 API）。注意这里的 base.Owner 是 Creature（不是 Player），
@@ -3231,6 +3231,20 @@ public static class CustomPowerGen
     /// <c>dealer == null</c> 还顺带让荆棘/火焰屏障这类「被打就反弹」不会触发（它们都判 <c>dealer != null</c>）。
     /// 本体的「中毒跳伤 / 灭亡 / 窒息 / 闹鬼」这些状态造成的伤害就是这么写的（PoisonPower.Trigger 里 dealer 传 null）。
     /// </summary>
+    /// <summary>
+    /// V0.3.226：状态链里「张数」类效果要传给 CardSelectorPrefs / 循环的 int 表达式。
+    /// 状态链的 amt 是 decimal 字面量（例如 1m）或运行时 decimal 表达式；直接塞进
+    /// <c>new CardSelectorPrefs(prompt, 1m)</c> 在本体是 CS1503（构造第二个参数是 int）。
+    /// 固定值 / 层数 / 公式分别转成 int 表达式。
+    /// </summary>
+    private static string IntCountExpr(EffectSpec e, string amt)
+    {
+        if (e.AmountIsStack) return "((int)base.Amount)";
+        if (!e.UsesAmountFormula && !e.AmountIsXEffective)
+            return Math.Max(1, (int)e.Amount).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return $"((int)({amt}))";
+    }
+
     private static void EmitDamage(CodeWriter w, EffectSpec e, string amt, string? foeFrom)
     {
         const string props = "ValueProp.Unpowered";
