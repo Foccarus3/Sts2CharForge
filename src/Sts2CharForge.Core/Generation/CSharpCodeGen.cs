@@ -4593,7 +4593,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         || p.Potions.Any(s => s is not null && s.Effects.Any(HasFormulaVar))
         // V0.3.115：卡牌自定义描述里的 {=表达式} 也生成只用于显示的变量。
         || p.Cards.Any(c => c is not null && CardDescFormulaExprs(c).Count > 0)
-        || p.Curses.Any(c => c is not null && CardDescFormulaExprs(c).Count > 0);
+        || p.Curses.Any(c => c is not null && CardDescFormulaExprs(c).Count > 0)
+        // V0.3.227：固定值下回合格挡在「同牌有即时格挡」时改用 ForgeFormulaBlockVar（带预览开关）
+        || p.AllCards.Any(c => c is not null && NeedsDelayedBlockPreview(c));
     // ⚠ 自定义状态**不列进来**：状态类不声明 CanonicalVars（它的数值直接内联进钩子里），
     // 所以那三条链里只有遗物 / 药水会用到这些变量类。
 
@@ -4835,23 +4837,47 @@ public static class ExtraResourceEnergyCounterDiagPatch
         {
             string previewArgs = string.IsNullOrEmpty(props) ? "previewBase" : $"previewBase, {props}";
             string previewArgsNamed = string.IsNullOrEmpty(props) ? "previewBase" : $"previewBase, {props}";
+            // V0.3.227：Block 变量要能在卡面预览里跳过 Vambrace 这类按 cardSource 识别的
+            // 「每场第一次」修正（下回合格挡真正结算时已经不是第一次了）。只给 Block 变量
+            // 加可选开关，其它公式变量保持原来的构造函数与文本。
+            bool blockPreviewVar = string.Equals(baseCls, "BlockVar", StringComparison.Ordinal);
+            string ctorTail = blockPreviewVar ? ", bool ignoreCardSourceInPreview = false" : "";
+            string ctorAssign = blockPreviewVar ? " _ignoreCardSourceInPreview = ignoreCardSourceInPreview;" : "";
+            string previewGate = blockPreviewVar
+                ? "        if (_ignoreCardSourceInPreview && card.Owner is not null)\n"
+                  + "        {\n"
+                  + "            decimal __num = BaseValue;\n"
+                  + "            if (card.Enchantment is not null)\n"
+                  + "            {\n"
+                  + "                __num += card.Enchantment.EnchantBlockAdditive(__num);\n"
+                  + "                __num *= card.Enchantment.EnchantBlockMultiplicative(__num);\n"
+                  + "                if (!card.IsEnchantmentPreview) EnchantedValue = __num;\n"
+                  + "            }\n"
+                  + "            if (runGlobalHooks)\n"
+                  + "                __num = MegaCrit.Sts2.Core.Hooks.Hook.ModifyBlock(card.CombatState, card.Owner.Creature, BaseValue, Props, null, null, out _);\n"
+                  + "            PreviewValue = __num;\n"
+                  + "            return;\n"
+                  + "        }\n"
+                : "";
             w2.Line($"/// <summary>{baseCls} 的「公式现算」版本（卡面数字 = 公式值 + 升级增量 + 本体那些加成）。</summary>")
               .Open($"internal sealed class {cls} : {baseCls}")
               .Line("private readonly Func<CardModel, Creature?, decimal> _formula;")
               .Line("private readonly decimal _upgrade;")
-              .Line($"public {cls}(Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m) : base({ctorArgs}) {{ _formula = formula; _upgrade = upgrade; }}")
-              .Line($"public {cls}(string name, Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m) : base(name, {nameCtorArgs}) {{ _formula = formula; _upgrade = upgrade; }}")
+              .Line(blockPreviewVar ? "private readonly bool _ignoreCardSourceInPreview;" : "")
+              .Line($"public {cls}(Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m{ctorTail}) : base({ctorArgs}) {{ _formula = formula; _upgrade = upgrade;{ctorAssign} }}")
+              .Line($"public {cls}(string name, Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m{ctorTail}) : base(name, {nameCtorArgs}) {{ _formula = formula; _upgrade = upgrade;{ctorAssign} }}")
               // V0.3.97：带「百科基准值」的重载 —— 百科（主菜单图鉴）打开时卡片 Owner 是 null，
               // UpdateCardPreview 里 `if (card.Owner is not null)` 不成立、公式不会跑，基准值是多少就显示多少。
               // 以前基准值写死 0m → 公式卡在百科里全是 0；现在传「公式里所有变量当 0 折出来的数」
               //（见 ForgeFormula.PreviewBaseOf：2+A*2 → 2、6*A → 0、纯数字 2+3*2 → 8）。
-              .Line($"public {cls}(decimal previewBase, Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m) : base({previewArgs}) {{ _formula = formula; _upgrade = upgrade; }}")
-              .Line($"public {cls}(string name, decimal previewBase, Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m) : base(name, {previewArgsNamed}) {{ _formula = formula; _upgrade = upgrade; }}")
+              .Line($"public {cls}(decimal previewBase, Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m{ctorTail}) : base({previewArgs}) {{ _formula = formula; _upgrade = upgrade;{ctorAssign} }}")
+              .Line($"public {cls}(string name, decimal previewBase, Func<CardModel, Creature?, decimal> formula, decimal upgrade = 0m{ctorTail}) : base(name, {previewArgsNamed}) {{ _formula = formula; _upgrade = upgrade;{ctorAssign} }}")
               .Open("public override void UpdateCardPreview(CardModel card, CardPreviewMode previewMode, Creature? target, bool runGlobalHooks)")
               .Open("if (card.Owner is not null)")
               // 同上（见上面那条注释）：可无限升级的牌按层数线性叠加，普通牌照旧只算一次。
               .Line("BaseValue = _formula(card, target) + (card.MaxUpgradeLevel > 1 ? _upgrade * card.CurrentUpgradeLevel : (card.IsUpgraded ? _upgrade : 0m));   // 公式值 + 升级增量，下面的 base 再叠力量 / 敏捷那些加成")
               .Close()
+              .Raw(previewGate)
               .Line("base.UpdateCardPreview(card, previewMode, target, runGlobalHooks);")
               .Close()
               .Close();
@@ -5215,6 +5241,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string name = VarNameOf(e, map);
         bool named = name != VarNameOf(e);
         string prefix = named ? Lit.Str(name) + ", " : "";
+        // V0.3.227：同一张牌先给即时格挡、又给下回合格挡时，Vambrace 在打出时已经被即时格挡消耗。
+        // 下回合格挡的卡面数字不能再让 Vambrace 翻倍，否则卡面 32 / 实际 16。
+        bool delayedBlockPreview = card is not null && e.Kind == "Block" && e.NextTurn
+            && CardHasImmediateBlock(card);
         // 「数值公式」（用户要求：卡面要看到**算出来的数字**，不是「M/2」这种公式文本）：
         // 声明一个「现算预览值」的动态变量（见 FormulaVarsSource）—— 本体的 {Damage:diff()} 显示的是
         // PreviewValue，普通 DamageVar 只会拿固定基准值，填了公式就会在卡面骗人。
@@ -5242,12 +5272,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 折出来正好是 0 时**不写这个参数**，让那种卡的生成文本和以前逐字一致。
             decimal previewBase = ForgeFormula.PreviewBaseOf(e.AmountFormula, p);
             string fxBase = previewBase != 0m ? Lit.Dec(previewBase) + ", " : "";
-            return $"new {fxOpen}({prefix}{fxBase}static (card, target) => {FormulaPreviewExpr(p, e, card)}{fxUpgrade})";
+            string fxDelayed = delayedBlockPreview ? ", ignoreCardSourceInPreview: true" : "";
+            return $"new {fxOpen}({prefix}{fxBase}static (card, target) => {FormulaPreviewExpr(p, e, card)}{fxUpgrade}{fxDelayed})";
         }
         return e.Kind switch
         {
             "Damage" => $"new DamageVar({prefix}{Lit.Dec(e.Amount)}, ValueProp.Move)",
-            "Block" => $"new BlockVar({prefix}{Lit.Dec(e.Amount)}, ValueProp.Move)",
+            "Block" => delayedBlockPreview
+                ? DelayedBlockPreviewDecl(e, prefix)
+                : $"new BlockVar({prefix}{Lit.Dec(e.Amount)}, ValueProp.Move)",
             "Draw" => $"new CardsVar({prefix}{Lit.Int(VarAmount(e, p))})",
             // 升级卡牌 / 预见：数值也是「几张牌」，共用本体的 CardsVar（键 = Cards，同名时自动起别名）
             "UpgradeCard" => $"new CardsVar({prefix}{Lit.Int(e.Amount)})",
@@ -5317,6 +5350,28 @@ public static class ExtraResourceEnergyCounterDiagPatch
             _ => $"new DynamicVar({Lit.Str(name)}, {Lit.Dec(e.Amount)})",
         };
     }
+
+    /// <summary>
+    /// V0.3.227：同牌「即时格挡 + 下回合格挡」时，下回合格挡的 Block 变量改用
+    /// <c>ForgeFormulaBlockVar</c> 的「预览忽略 cardSource」开关：卡面预览时仍叠敏捷 / 虚弱，
+    /// 但不让 Vambrace 把它当作本场第一次卡牌格挡来翻倍（实际结算会在下回合，已经翻过一次）。
+    /// </summary>
+    private static string DelayedBlockPreviewDecl(EffectSpec e, string prefix)
+    {
+        string value = Lit.Dec(e.Amount);
+        string upgrade = e.UpgradeAmount != 0m ? ", " + Lit.Dec(e.UpgradeAmount) : "";
+        return $"new ForgeFormulaBlockVar({prefix}{value}, static (card, target) => {value}{upgrade}, ignoreCardSourceInPreview: true)";
+    }
+
+    /// <summary>V0.3.227：这张牌有没有一张「立刻获得」的正数格挡（会先把 Vambrace 的一次性翻倍用掉）。</summary>
+    private static bool CardHasImmediateBlock(CardSpec card) =>
+        CardHoverEffects(card).Any(x => x is not null && x.Kind == "Block" && !x.NextTurn
+            && !IsNegativeAmount(x, useX: false) && (x.Condition is null || x.Condition.IsNone));
+
+    /// <summary>V0.3.227：这张牌需要「下回合格挡预览跳过 cardSource 修正」。</summary>
+    private static bool NeedsDelayedBlockPreview(CardSpec card) =>
+        CardHasImmediateBlock(card)
+        && CardHoverEffects(card).Any(x => x is not null && x.Kind == "Block" && x.NextTurn);
 
     // ==================== 宠物效果（新增的那批）的动态变量 ====================
 

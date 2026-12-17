@@ -35631,6 +35631,29 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						!stSrc.Contains("CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 1m)", StringComparison.Ordinal)
 						&& stSrc.Contains("CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 1)", StringComparison.Ordinal),
 						"用 int 表达式");
+					// V0.3.227：同一张牌先给即时格挡、再给下回合格挡：Vambrace 已被即时格挡触发，
+					// 下回合的卡面预览不能显示翻倍后的数字（否则卡面 32 / 实际 16）。
+					var pbProf = ProfileFactory.Sample();
+					var pbCard = new CardSpec { Name = "自检延迟格挡预览", ClassName = "UiCheckDelayedPreview", CardType = "Skill", Rarity = "Common", Cost = 1 };
+					pbCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = false });
+					pbCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = true });
+					pbProf.Cards.Add(pbCard);
+					string pbSrc = CSharpCodeGen.CardSource(pbProf, pbCard, pbProf.Cards.Count - 1);
+					Check("V0.3.227：同牌有即时格挡时，下回合格挡卡面变量带「预览跳过 cardSource」开关",
+						pbSrc.Contains("ignoreCardSourceInPreview: true", StringComparison.Ordinal)
+						&& pbSrc.Contains("new ForgeFormulaBlockVar(\"Block2\"", StringComparison.Ordinal),
+						"Block2 带预览开关");
+					Check("V0.3.227：下回合格挡预览变量仍叠敏捷 / 虚弱，但跳过 Vambrace",
+						CSharpCodeGen.FormulaVarsSource(pbProf).Contains("if (_ignoreCardSourceInPreview && card.Owner is not null)", StringComparison.Ordinal)
+						&& CSharpCodeGen.FormulaVarsSource(pbProf).Contains("Hook.ModifyBlock(card.CombatState, card.Owner.Creature, BaseValue, Props, null, null, out _)", StringComparison.Ordinal),
+						"预览无 cardSource");
+					var onlyDelayedProf = ProfileFactory.Sample();
+					var onlyDelayedCard = new CardSpec { Name = "自检仅延迟格挡", ClassName = "UiCheckOnlyDelayed", CardType = "Skill", Rarity = "Common", Cost = 1 };
+					onlyDelayedCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = true });
+					onlyDelayedProf.Cards.Add(onlyDelayedCard);
+					string onlyDelayedSrc = CSharpCodeGen.CardSource(onlyDelayedProf, onlyDelayedCard, onlyDelayedProf.Cards.Count - 1);
+					Check("V0.3.227：只有下回合格挡的牌仍保留正常预览（可被尚未触发的 Vambrace 翻倍）",
+						!onlyDelayedSrc.Contains("ignoreCardSourceInPreview: true", StringComparison.Ordinal), "不带开关");
 					// V0.3.217：诅咒 / 状态 / 先古卡的费用以对应卡页属性为准，布上固定能量模块不再生成/生效
 					var costProbe = ProfileFactory.Sample();
 					var costCurse = new CardSpec { Name = "自检费用诅咒", ClassName = "UiCheckCostCurse", CardType = "Curse", Rarity = "Curse", Cost = -1, Unplayable = true, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
