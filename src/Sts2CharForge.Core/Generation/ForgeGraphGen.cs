@@ -1583,10 +1583,6 @@ public static class ForgeGraphGen
             sb.AppendLine("    public override bool HasTurnEndInHandEffect => true;");
         sb.AppendLine($"    {Signature(plan.Timing, ctx, methodName)}");
         sb.AppendLine("    {");
-        // V0.3.211：锻造遗物图自己生成的钩子也要受整只遗物的触发次数限制；
-        // 嵌进遗物自己钩子的那种（methodName 非空）由外层钩子统一计数，不能在这里重复加。
-        if (ctx.RelicLimit && methodName is null)
-            sb.AppendLine("        if (!__ForgeRelicLimitUse()) return;");
         // V0.2.176：「转化为先古卡」的预览收集列表（这条链上用到它才声明）
         if (ancientPreview)
         {
@@ -1673,6 +1669,16 @@ public static class ForgeGraphGen
         // 没写公式（默认档）时**还是老位置老文本**，一个字符都不动（红线）。
         bool deferGate = GateUsesFormula(p, plan);
         if (!deferGate) EmitTimingGate(sb, plan, ctx, p);
+
+        // V0.3.233：遗物的触发次数限制**不能**放在方法最开头 —— 那会在归属 / 时机守卫之前就把次数用掉：
+        //   · HpLost 钩子对**任何生物**的掉血 / 回血都会进方法，先扣次数再被 `creature != 自己` 挡掉；
+        //   · 「战斗开始时」这种时机即使图上根本没接线（空触发）也会白白扣 1 次。
+        // 现在挪到所有归属 / 时机守卫之后、执行链之前；只有真的有执行链时才扣次数。
+        bool hasMainChain = chainEffects.Count > 0;
+        bool hasExtraChain = extra is not null
+            && extra.Any(ep => WalkChain(g, ep.Trigger).Item1.Count > 0);
+        if (ctx.RelicLimit && methodName is null && (hasMainChain || hasExtraChain))
+            sb.AppendLine("        if (!__ForgeRelicLimitUse()) return;");
 
         // ---- 0.5) 需要 choiceContext、但钩子签名里没有的时机：按本体的做法自己造一个 ----
         // （见 EmitCtx.CtxFrom / RelicCtxFrom；「获得时」用阻塞式，战斗里那几条用 HookPlayerChoiceContext。

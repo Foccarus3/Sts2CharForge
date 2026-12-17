@@ -20348,6 +20348,26 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		string enemyTurnGraphSrc = CustomPowerGen.Source(enemyTurnGraphProf, enemyTurnGraphPower, enemyTurnGraphProf.CustomPowers.Count - 1);
 		Check("V0.3.232：锻造状态图里的选牌效果也生成敌人回合守卫",
 			enemyTurnGraphSrc.Contains("CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext()", StringComparison.Ordinal), "图模式也有守卫");
+		// V0.3.233：遗物的触发次数限制不能在任何生物的掉血 / 回血钩子入口先扣（否则敌人掉血就把次数用光）。
+		var relicLimitProf = ProfileFactory.Sample();
+		var relicLimitSpec = new RelicSpec
+		{
+			Name = "自检遗物次数限制", ClassName = "UiCheckRelicLimit", IsForged = true,
+			TriggerLimitMode = "PerCombat", TriggerLimitCount = 3, ForgeGraph = new ForgeGraphSpec(),
+		};
+		var relicLimitTrig = new ForgeNodeSpec { Kind = "Trigger" };
+		relicLimitTrig.SetField("Timing", "HpLost");
+		var relicLimitEff = new ForgeNodeSpec { Kind = "Effect" };
+		relicLimitEff.SetField("Effect", "Heal");
+		relicLimitEff.SetField("Amount", "6");
+		relicLimitSpec.ForgeGraph.Nodes.AddRange(new[] { relicLimitTrig, relicLimitEff });
+		relicLimitSpec.ForgeGraph.Links.Add(new ForgeLinkSpec { From = relicLimitTrig.Id, To = relicLimitEff.Id });
+		relicLimitProf.Relics.Add(relicLimitSpec);
+		string relicLimitSrc = CSharpCodeGen.RelicSource(relicLimitProf, relicLimitSpec, relicLimitProf.Relics.Count - 1);
+		int relicLimitDelta = relicLimitSrc.IndexOf("if (delta >= 0m) return;", StringComparison.Ordinal);
+		int relicLimitUse = relicLimitSrc.IndexOf("if (!__ForgeRelicLimitUse()) return;", StringComparison.Ordinal);
+		Check("V0.3.233：遗物次数限制放在「只认自己掉血」等守卫之后",
+			relicLimitDelta >= 0 && relicLimitUse > relicLimitDelta, $"delta={relicLimitDelta}, limit={relicLimitUse}");
 		DependencyObject root16 = SelectTabRoot("遗物");
 		if (RelicList.Items.Count > 0 && RelicList.SelectedItem == null) RelicList.SelectedIndex = 0;
 		if (RelicEffectList.Items.Count > 0) RelicEffectList.SelectedIndex = 0;
