@@ -2053,8 +2053,26 @@ public static class ForgeGraphGen
             }
 
             case "Effect":
-                EmitEffect(sb, p, g, node, ctx, st, indent);
-                break;
+            {
+                // V0.3.230：串联效果门控。效果模块后还接着下一块时，选牌类效果如果真的
+                // 没选到 / 没消耗到牌，后面的效果不再执行（例如「消耗卡牌 → 抽牌」在没牌可
+                // 消耗时不应该还抽牌）。
+                string kind = ForgeEffectBridge.Ensure(node).Kind;
+                bool gateWanted = HasOut(g, node, "Out") && EffectChainGateKind(kind);
+                if (!gateWanted)
+                {
+                    EmitEffect(sb, p, g, node, ctx, st, indent);
+                    break;
+                }
+                string gateVar = UniqueVar(node, "__fgDid");
+                sb.AppendLine(indent + $"bool {gateVar} = false;");
+                EmitEffect(sb, p, g, node, ctx, st, indent, gateVar);
+                sb.AppendLine(indent + $"if ({gateVar})");
+                sb.AppendLine(indent + "{");
+                EmitPortChain(sb, p, g, node, 0, ctx, st, indent + "    ");
+                sb.AppendLine(indent + "}");
+                return;
+            }
 
             case "If":
             {
@@ -3439,8 +3457,13 @@ public static class ForgeGraphGen
     /// <summary>
     /// 【效果】模块 → 本体 API 调用。
     /// </summary>
+    /// <summary>V0.3.230：这些效果在“没选到牌”时视为未生效，会阻断后面的串联效果。</summary>
+    private static bool EffectChainGateKind(string kind) =>
+        kind is "ExhaustCard" or "DiscardCard" or "UpgradeCard"
+            or "TakeFromDraw" or "TakeFromDiscard" or "TakeFromExhaust";
+
     private static void EmitEffect(StringBuilder sb, CharacterProfile p, ForgeGraphSpec g, ForgeNodeSpec node,
-        EmitCtx ctx, GenState st, string indent)
+        EmitCtx ctx, GenState st, string indent, string? gateVar = null)
     {
         // V0.2.129：【效果】模块和卡牌共用一套 EffectSpec 编辑器 —— 「用新编辑器改过」的模块
         // 先把 spec 回写成老字段（老模块不动），下面照旧全部读老字段，生成文本对老存档逐字不变。
@@ -3676,7 +3699,7 @@ public static class ForgeGraphGen
         // 只能内联生成（静态辅助类里没有 base）。这几句自己写进 sb，写完直接收工。
         if (kind is "ExhaustCard" or "DiscardCard" or "UpgradeCard")
         {
-            EmitCardPick(sb, ctx, node, kind, amount, indent, p, g);
+            EmitCardPick(sb, ctx, node, kind, amount, indent, p, g, gateVar);
             return;
         }
         if (kind is "TakeFromDraw" or "TakeFromDiscard" or "TakeFromExhaust")
@@ -3703,6 +3726,8 @@ public static class ForgeGraphGen
                     {
                         sb.AppendLine(__ind + $"var __fgAllTaken = CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.ToList();");
                         sb.AppendLine(__ind + "if (__fgAllTaken.Count > 0) await CardPileCmd.Add(__fgAllTaken, PileType.Hand);");
+                        if (gateVar is not null)
+                            sb.AppendLine(__ind + $"if (__fgAllTaken.Count > 0) {gateVar} = true;");
                         ViaCodeWriterAppend(sb, __ind, w => CSharpCodeGen.EmitDrawnKeyword(w, p, tfE, "__fgAllTaken", "__fgSelf", ctx.CardSelfExpr));
                     });
                     return;
@@ -3713,6 +3738,8 @@ public static class ForgeGraphGen
                     sb.AppendLine(__ind + "{");   // 这段自己的局部变量（__fgTake）包一层块作用域，和上面那档同名不冲突
                     sb.AppendLine(__ind + $"    var __fgTake = (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {pile}.GetPile(__fgPlayer), __fgPlayer, {kwPrefs}{GraphFilterArg(tfPred)})).ToList();");
                     sb.AppendLine(__ind + "    if (__fgTake.Count > 0) await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                    if (gateVar is not null)
+                        sb.AppendLine(__ind + $"    if (__fgTake.Count > 0) {gateVar} = true;");
                     ViaCodeWriterAppend(sb, __ind + "    ", w => CSharpCodeGen.EmitDrawnKeyword(w, p, tfE, "__fgTake", "__fgSelf", ctx.CardSelfExpr));
                     sb.AppendLine(__ind + "}");
                 });
@@ -3722,8 +3749,19 @@ public static class ForgeGraphGen
             {
                 EmitRepeatLoop(sb, indent, timesExpr, __ind =>
                 {
-                    sb.AppendLine(__ind + $"foreach (CardModel __fgTake in CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.ToList())");
-                    sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                    if (gateVar is null)
+                    {
+                        sb.AppendLine(__ind + $"foreach (CardModel __fgTake in CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.ToList())");
+                        sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                    }
+                    else
+                    {
+                        sb.AppendLine(__ind + $"foreach (CardModel __fgTake in CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.ToList())");
+                        sb.AppendLine(__ind + "{");
+                        sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                        sb.AppendLine(__ind + $"    {gateVar} = true;");
+                        sb.AppendLine(__ind + "}");
+                    }
                 });
                 return;
             }
@@ -3736,8 +3774,19 @@ public static class ForgeGraphGen
             // 这里用 base.SelectionScreenPrompt（图在卡牌上时由 NeedsSelectPrompt 保证本地化键存在）
             // + 0..实际候选数 的合法构造。
             string tfPrefsClamped = $"new CardSelectorPrefs(base.SelectionScreenPrompt, 0, (int)Math.Min((decimal)({CSharpCodeGen.RangeN(tfE, $"(int)({amount})")}), (decimal)(CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.Count())))";
-                sb.AppendLine(__ind + $"foreach (CardModel __fgTake in (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {pile}.GetPile(__fgPlayer), __fgPlayer, {tfPrefsClamped}{GraphFilterArg(tfPred)})).ToList())");
-                sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                if (gateVar is null)
+                {
+                    sb.AppendLine(__ind + $"foreach (CardModel __fgTake in (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {pile}.GetPile(__fgPlayer), __fgPlayer, {tfPrefsClamped}{GraphFilterArg(tfPred)})).ToList())");
+                    sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                }
+                else
+                {
+                    sb.AppendLine(__ind + $"foreach (CardModel __fgTake in (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {pile}.GetPile(__fgPlayer), __fgPlayer, {tfPrefsClamped}{GraphFilterArg(tfPred)})).ToList())");
+                    sb.AppendLine(__ind + "{");
+                    sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
+                    sb.AppendLine(__ind + $"    {gateVar} = true;");
+                    sb.AppendLine(__ind + "}");
+                }
             });
             return;
         }
@@ -4817,7 +4866,7 @@ public static class ForgeGraphGen
         s is null || string.IsNullOrWhiteSpace(s.SelectPile) || string.Equals(s.SelectPile, "Hand", StringComparison.OrdinalIgnoreCase);
 
     private static void EmitCardPick(StringBuilder sb, EmitCtx ctx, ForgeNodeSpec node, string kind, string amount, string indent,
-        CharacterProfile? p = null, ForgeGraphSpec? g = null)
+        CharacterProfile? p = null, ForgeGraphSpec? g = null, string? gateVar = null)
     {
         // V0.3.94：锻造图里的「消耗卡牌」以前不记 ForgeThisCardExhaust，
         // 于是同一张图上用 ThisCardExhaust 的后续效果永远读到 0。
@@ -4843,6 +4892,7 @@ public static class ForgeGraphGen
                 sb.AppendLine($"{indent}// fg:{node.Id}【{kind}】数值 0 = 这张牌自己：直接{(kind == "ExhaustCard" ? "消耗" : "丢弃")}自己（不弹 0 张选择框）");
                 sb.AppendLine(indent + selfAct);
                 if (countExhaust) sb.AppendLine(indent + countLine);
+                if (gateVar is not null) sb.AppendLine(indent + $"{gateVar} = true;");
             }
             else
             {
@@ -4893,11 +4943,20 @@ public static class ForgeGraphGen
                 sb.AppendLine(indent + "    {");
                 sb.AppendLine(indent + "        " + act);
                 sb.AppendLine(indent + "        " + countLine);
+                if (gateVar is not null) sb.AppendLine(indent + $"        {gateVar} = true;");
                 sb.AppendLine(indent + "    }");
                 sb.AppendLine(indent + "}");
             }
-            else
+            else if (gateVar is null)
                 sb.AppendLine(indent + $"foreach (CardModel __fgCard in ({GraphAllPickExpr(spec)}{GraphWhere(pred)}).ToList()) {act}");
+            else
+            {
+                sb.AppendLine(indent + $"foreach (CardModel __fgCard in ({GraphAllPickExpr(spec)}{GraphWhere(pred)}).ToList())");
+                sb.AppendLine(indent + "{");
+                sb.AppendLine(indent + "    " + act);
+                sb.AppendLine(indent + $"    {gateVar} = true;");
+                sb.AppendLine(indent + "}");
+            }
             return;
         }
         string prefs = CSharpCodeGen.SelectPrefsExpr(e, prompt, $"(int)({amount})");
@@ -4913,10 +4972,19 @@ public static class ForgeGraphGen
             sb.AppendLine(indent + "{");
             sb.AppendLine(indent + "    " + act);
             sb.AppendLine(indent + "    " + countLine);
+            if (gateVar is not null) sb.AppendLine(indent + $"    {gateVar} = true;");
             sb.AppendLine(indent + "}");
         }
-        else
+        else if (gateVar is null)
             sb.AppendLine(indent + $"foreach (CardModel __fgCard in {var}) {act}");
+        else
+        {
+            sb.AppendLine(indent + $"foreach (CardModel __fgCard in {var})");
+            sb.AppendLine(indent + "{");
+            sb.AppendLine(indent + "    " + act);
+            sb.AppendLine(indent + $"    {gateVar} = true;");
+            sb.AppendLine(indent + "}");
+        }
     }
 
     /// <summary>

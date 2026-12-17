@@ -37639,6 +37639,31 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& !takeChosen.Contains("UpToSelectionPrompt", StringComparison.Ordinal)
 					&& takeChosen.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 0,", StringComparison.Ordinal)
 					&& takeChosen.Contains(".Count()", StringComparison.Ordinal), "合法构造 + Count()");
+				// V0.3.230：两个【效果】串联时，前一条选牌类效果没做到事，后一条不能执行。
+				var serialProf = ProfileFactory.Sample();
+				var serialCard = new CardSpec { Name = "自检串联", ClassName = "UiCheckSerialChain", CardType = "Skill", Rarity = "Common", Cost = 1, IsForged = true, InCardPool = true };
+				serialCard.ForgeGraph = new ForgeGraphSpec();
+				var serialTrig = new ForgeNodeSpec { Kind = "Trigger" };
+				serialTrig.SetField("Timing", ForgeTimings.CardPlayed);
+				var serialExhaust = new ForgeNodeSpec { Kind = "Effect" };
+				serialExhaust.SetField("Effect", "ExhaustCard");
+				serialExhaust.SetField("Amount", "1");
+				var serialExhaustSpec = ForgeEffectBridge.Author(serialExhaust);
+				serialExhaustSpec.CardPick = "Chosen";
+				serialExhaustSpec.SelectPile = "Hand";
+				var serialDraw = new ForgeNodeSpec { Kind = "Effect" };
+				serialDraw.SetField("Effect", "Draw");
+				serialDraw.SetField("Amount", "1");
+				serialCard.ForgeGraph.Nodes.AddRange(new[] { serialTrig, serialExhaust, serialDraw });
+				serialCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = serialTrig.Id, To = serialExhaust.Id });
+				serialCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = serialExhaust.Id, To = serialDraw.Id });
+				serialProf.Cards.Add(serialCard);
+				string serialSrc = CSharpCodeGen.CardSource(serialProf, serialCard, serialProf.Cards.Count - 1);
+				Check("V0.3.230：效果串联时，前一条没消耗到牌就跳过后续抽牌",
+					serialSrc.Contains("bool __fgDid", StringComparison.Ordinal)
+					&& serialSrc.Contains("__fgDid", StringComparison.Ordinal)
+					&& serialSrc.Contains("if (__fgDid", StringComparison.Ordinal)
+					&& serialSrc.Contains("CardPileCmd.Draw", StringComparison.Ordinal), "有门控");
 				string copy = ForgeOneEffect("CopyCard", (EffectSpec s) => s.ScopeCardId = "Strike");
 				Check("V0.2.221：图上「复制卡牌 + 只对这张卡」也筛",
 					copy.Contains("filter: c => c.Id == ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Strike>().Id"), "筛了");
