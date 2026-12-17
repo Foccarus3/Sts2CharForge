@@ -577,6 +577,22 @@ public static class CustomPowerGen
     [ThreadStatic] private static string? _pendingPluginGuard;
 
     /// <summary>
+    /// V0.3.232：这个触发时机有没有可能在**敌人回合**里跑到？
+    /// 只有这些才需要「敌人回合改用阻塞式选牌上下文」的守卫；玩家回合开始 / 结束等
+    /// 纯玩家时机保持原样（否则会破坏 V0.3.192 的联机上下文同步）。
+    /// </summary>
+    private static bool MayRunOnEnemyTurn(string? kind)
+    {
+        string k = PowerTriggers.Canonical(kind ?? "");
+        return k is "PowerChanged" or "PowerReached" or "PowerRemoved"
+            or "DamageReceived" or "Attacked" or "AttackedAlways" or "HpLost"
+            or "BlockGained" or "BlockBroken" or "CardDrawn" or "CardDiscarded"
+            or "CardExhausted" or "Shuffle"
+            or "EnemyTurnStart" or "EnemyTurnEnd" or "EnemyDamaged" or "EnemyDealtDamage"
+            or "EnemyBlockGained" or "EnemyDeath";
+    }
+
+    /// <summary>
     /// V0.2.370：这条触发时机里有没有「会弹选牌界面」的效果（自己选 / 从某摞挑牌 / 升级某个牌…）。
     /// 判据用现成的 <see cref="EffectFieldPolicy.UsesCardPick"/> + 「从三摞拿牌」那一族
     /// （它们的选牌界面由 <c>CardPick == "Chosen"</c> 决定，但不在 UsesCardPick 名单里）。
@@ -671,10 +687,17 @@ public static class CustomPowerGen
         // 改成 BlockingPlayerChoiceContext（本体在敌人回合也这么处理）：选牌照弹、当场等玩家选完，不再排 action。
         // 只有「这条触发时机里真的有选牌」时才写这一句 —— 其它钩子的生成文本一个字都不变。
         var __gateItems = items as IReadOnlyList<PowerTriggerSpec> ?? items.ToList();
-        if (OpensCardSelection(__gateItems))
+        bool __gateGraphPicks = _graphBody is not null && _graphBody.Contains("CardSelectCmd", StringComparison.Ordinal);
+        bool __enemyTurnPossible = __gateItems.Any(t => MayRunOnEnemyTurn(t.Kind));
+        if ((OpensCardSelection(__gateItems) || __gateGraphPicks) && __enemyTurnPossible)
             // V0.3.192（联机实测：状态钩子里把引擎给的 context 换成 Blocking → 选牌没进同步队列，全队回合卡住）：
             // 引擎给了 choiceContext 就用引擎的（联机要靠它把「等选牌」排进同步队列）；只有真没有（null）时才造阻塞式。
-            w.Line("choiceContext ??= new BlockingPlayerChoiceContext();   // 钩子里选牌：有引擎上下文就用引擎的（联机要同步），没有才造阻塞式");
+            // V0.3.232：但**敌人回合**里如果继续用引擎上下文（常是「失去生命」遗物自己造的那个 Hook 上下文），
+            // 选牌会往队列里排一个 hook action，而当前敌方动作/遗物钩子正在等这次选牌结束 → 两边互相等，卡死。
+            // 本体 BlockingPlayerChoiceContext 的注释点名了这种「敌人回合里要让玩家选牌」的场景：用阻塞式当场等选完。
+            // 玩家回合仍保留引擎上下文（联机需要它把选牌排进同步队列）。
+            w.Line("if (base.Owner.CombatState?.CurrentSide == CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext();   // 敌人回合选牌：阻塞式，避免排队等不到而卡死");
+            w.Line("choiceContext ??= new BlockingPlayerChoiceContext();   // 玩家回合 / 没有引擎上下文时的兜底");
 
         // 插件触发时机（别名）：先把清单里那句额外守卫落下来（只落一次，落完就清）
         if (_pendingPluginGuard is { } plugGuard)
@@ -1803,6 +1826,16 @@ public static class CustomPowerGen
     private static void EmitEffects(CodeWriter w, PowerTriggerSpec t, string? foeFrom = null, string? roomVar = null,
         CharacterProfile? p = null, bool ownScope = false)
     {
+        // V0.3.232：状态钩子会选牌时，**敌人回合**要改用阻塞式上下文。
+        // 引擎传进来的常常是「失去生命 / 层数变化」那条链自己造的 Hook 上下文；在敌人动作里
+        // 再排队一个 hook action 等选牌，会和当前还没结束的敌方动作互相等待 → 卡死。
+        // 玩家回合仍保留引擎上下文（联机要靠它同步选牌）；这里的判断和 EmitItemsWithAmountGate 的同款。
+        bool __graphPicks = _graphBody is not null && _graphBody.Contains("CardSelectCmd", StringComparison.Ordinal);
+        if ((__graphPicks || OpensCardSelection(new[] { t })) && MayRunOnEnemyTurn(t.Kind))
+        {
+            w.Line("if (base.Owner.CombatState?.CurrentSide == CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext();   // 敌人回合选牌：改用阻塞式，避免卡死");
+            w.Line("choiceContext ??= new BlockingPlayerChoiceContext();");
+        }
         // V0.2.318（用户报「锻造状态某个状态层数到达 N 层触发时机不生效」）：**锻造状态**这块布上，
         // 「跑效果」那一步要用图上渲染好的正文（_graphBody）。以前只有 EmitItemsWithAmountGate 那条路
         // 会换正文，而「到达 N 层」这些档是直接调 EmitEffects 的 → 图上的效果被丢掉，退回老链发射器，

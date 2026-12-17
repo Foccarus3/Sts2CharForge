@@ -20317,6 +20317,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("V0.3.231：锻造【条件】模块有牌堆下拉和对应候选",
 			ForgeGraphCatalog.Find("Condition")?.Fields.Any(f => f.Key == "Pile") == true
 			&& ForgeGraphCatalog.ConditionPilePicks.Count == 5, "牌堆字段");
+		// V0.3.232：状态「层数变化后」里选牌，敌人回合要改用阻塞上下文，否则会和敌方动作互相等死。
+		var enemyTurnProf = ProfileFactory.Sample();
+		var enemyTurnPower = new CustomPowerSpec { Name = "自检敌方回合选牌", ClassName = "UiCheckEnemyTurnChoice", Type = "Buff" };
+		enemyTurnPower.Triggers.Add(new PowerTriggerSpec
+		{
+			Kind = "PowerChanged",
+			PowerId = "VulnerablePower",
+			PowerTarget = "Self",
+			Effects = { new EffectSpec { Kind = "TransformCard", Amount = 1m, CardPick = "Chosen", SelectPile = "Hand" } },
+		});
+		enemyTurnProf.CustomPowers.Add(enemyTurnPower);
+		string enemyTurnSrc = CustomPowerGen.Source(enemyTurnProf, enemyTurnPower, enemyTurnProf.CustomPowers.Count - 1);
+		Check("V0.3.232：状态层数变化后在敌人回合选牌，生成阻塞式上下文守卫",
+			enemyTurnSrc.Contains("CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext()", StringComparison.Ordinal)
+			&& enemyTurnSrc.Contains("choiceContext ??= new BlockingPlayerChoiceContext()", StringComparison.Ordinal), "有敌人回合守卫");
+		var enemyTurnGraphProf = ProfileFactory.Sample();
+		var enemyTurnGraphPower = new CustomPowerSpec { Name = "自检敌方回合锻造选牌", ClassName = "UiCheckEnemyTurnChoiceGraph", Type = "Buff", ForgeGraph = new ForgeGraphSpec() };
+		var enemyTurnTrig = new ForgeNodeSpec { Kind = "Trigger" };
+		enemyTurnTrig.SetField("Timing", "PowerChanged");
+		enemyTurnTrig.SetField("PowerId", "VulnerablePower");
+		var enemyTurnEff = new ForgeNodeSpec { Kind = "Effect" };
+		enemyTurnEff.SetField("Effect", "TransformCard");
+		enemyTurnEff.SetField("Pick", "Chosen");
+		enemyTurnEff.SetField("Amount", "1");
+		enemyTurnEff.SetField("SelectPile", "Hand");
+		enemyTurnGraphPower.ForgeGraph.Nodes.AddRange(new[] { enemyTurnTrig, enemyTurnEff });
+		enemyTurnGraphPower.ForgeGraph.Links.Add(new ForgeLinkSpec { From = enemyTurnTrig.Id, To = enemyTurnEff.Id });
+		enemyTurnGraphProf.CustomPowers.Add(enemyTurnGraphPower);
+		string enemyTurnGraphSrc = CustomPowerGen.Source(enemyTurnGraphProf, enemyTurnGraphPower, enemyTurnGraphProf.CustomPowers.Count - 1);
+		Check("V0.3.232：锻造状态图里的选牌效果也生成敌人回合守卫",
+			enemyTurnGraphSrc.Contains("CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext()", StringComparison.Ordinal), "图模式也有守卫");
 		DependencyObject root16 = SelectTabRoot("遗物");
 		if (RelicList.Items.Count > 0 && RelicList.SelectedItem == null) RelicList.SelectedIndex = 0;
 		if (RelicEffectList.Items.Count > 0) RelicEffectList.SelectedIndex = 0;
