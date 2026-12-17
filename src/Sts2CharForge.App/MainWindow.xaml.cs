@@ -37614,6 +37614,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string take = ForgeOneEffect("TakeFromDiscard", (EffectSpec s) => s.ScopeCardId = "Strike");
 				Check("V0.2.221：图上「从弃牌堆拿牌 + 只对这张卡」也筛",
 					take.Contains(", c => c.Id == ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Strike>().Id)"), "筛了");
+				// V0.3.228：图上「从弃牌堆拿牌（自己选）」曾生成 ExactSelectionPrompt / UpToSelectionPrompt
+				// （CardSelectorPrefs 没这两个成员）和 IEnumerable 的 .Count（应为 .Count()）→ CS0117 / CS1503。
+				string takeChosen = ForgeOneEffect("TakeFromDiscard");
+				Check("V0.3.228：图上从牌堆拿牌用合法的 CardSelectorPrefs 提示语，计数用 Count()",
+					!takeChosen.Contains("ExactSelectionPrompt", StringComparison.Ordinal)
+					&& !takeChosen.Contains("UpToSelectionPrompt", StringComparison.Ordinal)
+					&& takeChosen.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 0,", StringComparison.Ordinal)
+					&& takeChosen.Contains(".Count()", StringComparison.Ordinal), "合法构造 + Count()");
 				string copy = ForgeOneEffect("CopyCard", (EffectSpec s) => s.ScopeCardId = "Strike");
 				Check("V0.2.221：图上「复制卡牌 + 只对这张卡」也筛",
 					copy.Contains("filter: c => c.Id == ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Strike>().Id"), "筛了");

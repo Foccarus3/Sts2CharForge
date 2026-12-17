@@ -3727,11 +3727,15 @@ public static class ForgeGraphGen
                 });
                 return;
             }
-            string tfPrefs = CSharpCodeGen.SelectPrefsExpr(tfE, "base.SelectionScreenPrompt", $"(int)({amount})");
             EmitRepeatLoop(sb, indent, timesExpr, __ind =>
             {
             // V0.2.402：选牌张数按「这一摞里实际可选的数量」夹取 —— 否则「要求选 10 张、可选的只有 1 张」会永远确认不了（界面卡死）
-            string tfPrefsClamped = $"new CardSelectorPrefs({(tfE.CountMode == CountModes.Exact ? "CardSelectorPrefs.ExactSelectionPrompt" : "CardSelectorPrefs.UpToSelectionPrompt")}, 0, (int)Math.Min((decimal)({CSharpCodeGen.RangeN(tfE, $"(int)({amount})")}), (decimal)(CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.Count)))";
+            // V0.3.228：CardSelectorPrefs 没有 ExactSelectionPrompt / UpToSelectionPrompt 这两个成员
+            // （本体只有 Transform/Exhaust/Remove/Enchant/Discard/Upgrade/Absorb 等静态提示），
+            // 而且 CardPile.GetCards 返回 IEnumerable<CardModel>，计数要写 Count()。
+            // 这里用 base.SelectionScreenPrompt（图在卡牌上时由 NeedsSelectPrompt 保证本地化键存在）
+            // + 0..实际候选数 的合法构造。
+            string tfPrefsClamped = $"new CardSelectorPrefs(base.SelectionScreenPrompt, 0, (int)Math.Min((decimal)({CSharpCodeGen.RangeN(tfE, $"(int)({amount})")}), (decimal)(CardPile.GetCards(__fgPlayer, {pile}){GraphWhere(tfPred)}.Count())))";
                 sb.AppendLine(__ind + $"foreach (CardModel __fgTake in (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {pile}.GetPile(__fgPlayer), __fgPlayer, {tfPrefsClamped}{GraphFilterArg(tfPred)})).ToList())");
                 sb.AppendLine(__ind + "    await CardPileCmd.Add(__fgTake, PileType.Hand);");
             });
