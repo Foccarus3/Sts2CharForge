@@ -11574,6 +11574,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 
 	private enum AnimParamField { Scale, XOffset, YOffset, SpeedScale }
 
+	// V0.3.234：正在输入时的原始文本（如 "0."），避免界面刷新时被 getter 规范化成 "0"
+	// 把小数点吞掉；切动作 / 套用 / 恢复全局时清空。
+	private readonly Dictionary<(string Anim, AnimParamField Field), string> _animSlotRawText = new();
+
 	/// <summary>当前选中的动画槽位（没选中就 null）。</summary>
 	private AnimSlot? SelectedAnimSlot => AnimList?.SelectedItem as AnimSlot;
 
@@ -11629,6 +11633,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 	private string AnimSlotValueText(AnimParamField field, double global)
 	{
 		if (SelectedAnimSlot is not { } slot) return "";
+		if (_animSlotRawText.TryGetValue((slot.AnimName, field), out string? raw))
+			return raw;
 		var p = _profile.Animation.ParamsOf(slot.AnimName);
 		double? v = field switch
 		{
@@ -11646,6 +11652,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		if (SelectedAnimSlot is not { } slot) return;
 		var a = _profile.Animation;
 		string t = (text ?? "").Trim();
+		_animSlotRawText[(slot.AnimName, field)] = text ?? "";
 		AnimSlotParams p = a.EnsureParams(slot.AnimName);   // 第一次改 → 按当前全局值建一份，其余三项不变
 		bool ok = AnimationSpec.TryNum(t, out double v);
 		// 空串 = 这一项跟随全局；乱写 = 保持原值（别把用户正在输入的中间态清掉）
@@ -11660,17 +11667,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			case AnimParamField.YOffset: p.YOffset = next; break;
 			case AnimParamField.SpeedScale: p.SpeedScale = next; break;
 		}
-		RaiseAnimSlotParamTexts();
+		// V0.3.234：正在输入时不要回写四个文本框 —— 否则输入「0.」会被 getter 立刻改回「0」，
+		// 小数点被吃掉，看起来就像只能填整数。切动作 / 套用 / 恢复全局时才整格刷新。
+		RaiseAnimSlotParamTexts(includeTexts: false);
 		OnAnimSlotParamsChanged(slot.AnimName);
 	}
 
 	/// <summary>把四格文本 + 提示重新读一遍（切动作 / 改参数 / 恢复全局之后）。</summary>
-	private void RaiseAnimSlotParamTexts()
+	private void RaiseAnimSlotParamTexts(bool includeTexts = true)
 	{
-		Raise(nameof(AnimSlotScaleText));
-		Raise(nameof(AnimSlotXOffsetText));
-		Raise(nameof(AnimSlotYOffsetText));
-		Raise(nameof(AnimSlotSpeedScaleText));
+		if (includeTexts)
+		{
+			_animSlotRawText.Clear();
+			Raise(nameof(AnimSlotScaleText));
+			Raise(nameof(AnimSlotXOffsetText));
+			Raise(nameof(AnimSlotYOffsetText));
+			Raise(nameof(AnimSlotSpeedScaleText));
+		}
 		Raise(nameof(AnimSlotHasOwnParams));
 		Raise(nameof(AnimSlotParamsHint));
 	}
@@ -45045,6 +45058,26 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						HasBoxBoundTo(animRoot, "AnimSlotScaleText") && HasBoxBoundTo(animRoot, "AnimSlotXOffsetText")
 						&& HasBoxBoundTo(animRoot, "AnimSlotYOffsetText") && HasBoxBoundTo(animRoot, "AnimSlotSpeedScaleText")
 						&& !HasBoxBoundTo(animRoot, "ScaleText") && !HasBoxBoundTo(animRoot, "SpeedScaleText"), "绑对了");
+					// V0.3.234：模拟真键盘逐字输入「0.8」—— 输入「0.」时不能被 getter 改回「0」，否则小数点被吞。
+					AnimList.SelectedIndex = 0;
+					UpdateLayout();
+					var animScaleBox = FindFirstTextBoxBound(animRoot, "AnimSlotScaleText");
+					if (animScaleBox is not null)
+					{
+						animScaleBox.Text = "0";
+						animScaleBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+						animScaleBox.Text = animScaleBox.Text + ".";
+						animScaleBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+						Check("V0.3.234：输入「0.」时文本框不会被立刻改回「0」",
+							animScaleBox.Text == "0.", "变成「" + animScaleBox.Text + "」");
+						animScaleBox.Text = animScaleBox.Text + "8";
+						animScaleBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+						Check("V0.3.234：逐字输入「0.8」最终缩放是小数 0.8",
+							Math.Abs(Profile.Animation.ScaleOf("idle_loop") - 0.8) < 1e-9,
+							"缩放 " + Profile.Animation.ScaleOf("idle_loop"));
+						Profile.Animation.ClearParams("idle_loop");
+						RaiseAnimSlotParamTexts();
+					}
 					var rtProfile = ProfileFactory.Sample();
 					rtProfile.Animation.Scale = 0.85;
 					rtProfile.Animation.XOffset = -12.5;
