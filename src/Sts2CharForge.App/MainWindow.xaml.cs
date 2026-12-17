@@ -16110,8 +16110,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			string cfSrc = CSharpCodeGen.CardSource(cfProfile, cfCard, 0);
 			Check("「生效次数」公式 → 循环上界现算（夹到 0~20，不会让公式算出 999 把一局卡死）",
 				cfSrc.Contains("for (int i = 0; i < (int)System.Math.Clamp((__fgPlayer?.PlayerCombatState?.TurnNumber ?? 0), 0m, 20m); i++)"), "对");
-			Check("「命中次数」公式 → WithHitCount 里现算（夹到 0~20）",
-			cfSrc.Contains(".WithHitCount((int)System.Math.Clamp(((2m) + ((decimal)(__fgPlayer?.PlayerCombatState?.Hand?.Cards.Count ?? 0))), 0m, 20m))"), "对");
+			Check("「命中次数」公式 → WithHitCount 里现算（只夹下限 0，不再封顶 20）",
+				cfSrc.Contains(".WithHitCount((int)System.Math.Max(0m, ((2m) + ((decimal)(__fgPlayer?.PlayerCombatState?.Hand?.Cards.Count ?? 0)))))"), "对");
 			Check("生成时写一行回读标记（CET:CountFormulas=…，键=公式、| 分隔）",
 				cfSrc.Contains("// CET:CountFormulas=Times=Turn|Repeat=2 + HandCount"), "有标记");
 			Check("卡面印的是公式本身（不是那个固定次数）",
@@ -16135,9 +16135,26 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				hcProfile.Cards.Add(hitCard);
 				string hitSrc = CSharpCodeGen.CardSource(hcProfile, hitCard, 0);
 				Check("指定敌人的伤害 + 命中次数公式 → 生成 .WithHitCount(现算)（以前整条都不写，只打一下）",
-					hitSrc.Contains(".WithHitCount((int)System.Math.Clamp(((2m) + __pA), 0m, 20m))"), "打 N 下");
+				hitSrc.Contains(".WithHitCount((int)System.Math.Max(0m, ((2m) + __pA)))"), "打 N 下");
 				Check("公式用到的参数（A = 自己身上的易伤层数）在卡里先算好，用的是本体 API",
 					hitSrc.Contains("decimal __pA = ForgeFormulaRuntime.PowerAmount(__fgSelf, \"VulnerablePower\");"), "有 __pA");
+				// V0.3.229：命中次数不再封顶 20（固定值与公式都不封顶，只保留下限 0/固定至少 1）
+				var hitCapProfile = ProfileFactory.Sample();
+				var hitCapCard = new CardSpec { Name = "自检高命中", ClassName = "UiCheckHighHits", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+				hitCapCard.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 2m, TargetSide = "Enemy", RepeatCount = 25 });
+				hitCapProfile.Cards.Add(hitCapCard);
+				string hitCapSrc = CSharpCodeGen.CardSource(hitCapProfile, hitCapCard, hitCapProfile.Cards.Count - 1);
+				Check("V0.3.229：固定命中次数 25 不被校验器拦截，也不会被夹成 20",
+					!ProfileValidator.Validate(hitCapProfile).Any(i => i.IsError && i.Message.Contains("命中次数", StringComparison.Ordinal))
+					&& hitCapSrc.Contains(".WithHitCount(25)", StringComparison.Ordinal), "25 次");
+				var hitCapFormulaCard = new CardSpec { Name = "自检高命中公式", ClassName = "UiCheckHighHitsFormula", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+				var hitCapFormulaEff = new EffectSpec { Kind = "Damage", Amount = 2m, TargetSide = "Enemy", RepeatFormula = "100" };
+				hitCapFormulaCard.Effects.Add(hitCapFormulaEff);
+				hitCapProfile.Cards.Add(hitCapFormulaCard);
+				string hitCapFormulaSrc = CSharpCodeGen.CardSource(hitCapProfile, hitCapFormulaCard, hitCapProfile.Cards.Count - 1);
+				Check("V0.3.229：命中次数公式不再生成 Math.Clamp(…, 20)",
+					!hitCapFormulaSrc.Contains("WithHitCount((int)System.Math.Clamp(", StringComparison.Ordinal)
+					&& hitCapFormulaSrc.Contains("System.Math.Max(0m,", StringComparison.Ordinal), "无 20 封顶");
 				Check("卡面印的是公式本身（现在和实际打出去的次数一致了）",
 					LocalizationGen.CardsJson(hcProfile).Contains("点伤害 2+A 次"), "卡面写公式");
 				// 「全体敌人」那条分支同一个坑
@@ -16152,7 +16169,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string aoeSrc2 = CSharpCodeGen.CardSource(aoeProfile2, aoeCard2, 0);
 				Check("全体敌人的伤害 + 命中次数公式 → 也写 .WithHitCount(现算)",
 					aoeSrc2.Contains(".TargetingAllOpponents(base.CombatState)")
-					&& aoeSrc2.Contains(".WithHitCount((int)System.Math.Clamp(((2m) + __pA), 0m, 20m))"), "对");
+				&& aoeSrc2.Contains(".WithHitCount((int)System.Math.Max(0m, ((2m) + __pA)))"), "对");
 				Check("（红线）固定 1 次且没写公式时，一个 WithHitCount 都不多",
 					!CSharpCodeGen.CardSource(ProfileFactory.Sample(), new CardSpec
 					{
@@ -33530,9 +33547,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			eqCard.Effects.Clear(); eqCard.Effects.Add(repFlag);
 			string repByFlag2 = CSharpCodeGen.CardSource(eqProfile, eqCard, 0);
 			Check("「命中次数 = X」等价性：「次数公式 · 命中次数」框写 X 与老勾选框都会生成 WithHitCount(X)",
-				repByFormula.Contains(".WithHitCount((int)System.Math.Clamp(__X, 0m, 20m))")
+				repByFormula.Contains(".WithHitCount((int)System.Math.Max(0m, __X))")
 				&& repByFlag2.Contains(".WithHitCount(x)"),
-				"同一件事，新写法多一层 1~20 夹取（0~20，既有公式通道的规矩）");
+				"同一件事，新写法只夹下限 0、不封顶");
 			// ⑤ 老存档那三个字段一个都没删：老配置照旧读得回来、生成得出来
 			var legacy2 = new EffectSpec { Kind = "Damage", Amount = 6m, AmountIsX = true, TimesIsX = true, RepeatIsX = true, TargetSide = "Enemy" };
 			eqCard.Effects.Clear(); eqCard.Effects.Add(legacy2);
@@ -40549,9 +40566,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				repOkEff.RepeatFormula = "Turn";
 				repOkCard.Effects.Add(repOkEff);
 				repOkProfile.Cards.Add(repOkCard);
-				Check("生成端：会用到的那条把公式写进 .WithHitCount（夹到 0~20）",
+				Check("生成端：会用到的那条把公式写进 .WithHitCount（只夹下限 0，不封顶）",
 					CSharpCodeGen.CardSource(repOkProfile, repOkCard, 0)
-						.Contains(".WithHitCount((int)System.Math.Clamp((__fgPlayer?.PlayerCombatState?.TurnNumber ?? 0), 0m, 20m))"), "对");
+						.Contains(".WithHitCount((int)System.Math.Max(0m, (__fgPlayer?.PlayerCombatState?.TurnNumber ?? 0)))"), "对");
 			}
 
 			// ===== 「花掉 N 点」的数值 + 本回合 / 本场战斗（用户要求）=====

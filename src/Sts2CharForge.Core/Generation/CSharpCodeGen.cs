@@ -3565,7 +3565,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static string RepeatExpr(EffectSpec e, bool useX)
     {
         if (CountFormulaExpr(_formulaOwner, e, "Repeat", out _) is { } rf)
-            return $"(int)System.Math.Clamp({rf}, 0m, 20m)";
+            // V0.3.229：命中次数不再封顶 20（只保留下限 0）；公式能算多大就打多少下。
+            return $"(int)System.Math.Max(0m, {rf})";
         return useX && e.RepeatIsX ? XVar : Math.Max(1, e.RepeatCount).ToString();
     }
 

@@ -3654,8 +3654,8 @@ public static class ProfileValidator
                 if (e.VfxWait is < 0m or > 10m)
                     issues.Add(new("错误", $"{owner} 的「播放原版特效」等待秒数 {e.VfxWait:0.###} 超出范围（0~10）。"));
             }
-            if (e.RepeatCount is < 1 or > 20)
-                issues.Add(new("错误", $"{owner} 的重复次数 {e.RepeatCount} 超出范围（1~20）。"));
+            if (e.RepeatCount < 1)
+                issues.Add(new("错误", $"{owner} 的命中次数 {e.RepeatCount} 小于 1（固定次数至少填 1）。"));
             if (e.ChanceEnabled && e.ChancePercent is < 1 or > 100)
                 issues.Add(new("错误", $"{owner} 的「{kind.Display}」概率 {e.ChancePercent} 超出范围（1~100，单位是 %）。"));
             // 药水的「概率生效」是老缺口（V0.2.127 查明）：界面上药水效果一直有那个勾选框，

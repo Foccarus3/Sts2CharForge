@@ -484,7 +484,7 @@
                              x:Name="RepeatFormulaBox"
                              Text="{Binding RepeatFormula, UpdateSourceTrigger=PropertyChanged}"
                              Visibility="{Binding ShowRepeatFormulaBox, Converter={StaticResource BoolToVis}}"
-                             ToolTip="例：X（= 老勾选框「命中次数 = X」，本体「旋风斩 / 天际钻头」那种）、Turn、2+HandCount。算出来会夹到 1~20；留空 = 用左边那个固定次数。"/>
+                             ToolTip="例：X（= 老勾选框「命中次数 = X」，本体「旋风斩 / 天际钻头」那种）、Turn、2+HandCount。算出来是多少就打多少下（0 = 不打，不再封顶 20）；留空 = 用左边那个固定次数。"/>
                     <!-- V0.2.242（用户报「怎么没看到 ThisCardBlock / ThisCardExhaust …」）：公式框旁边直接给一个
                          「…」——点开就是参数 / 内置读数清单（卡牌专用那几条排最上面），不用去翻参数参考窗。 -->
                     <Button Content="…" Padding="6,1" Margin="4,0,0,0" Click="OnInsertFormulaParam"
