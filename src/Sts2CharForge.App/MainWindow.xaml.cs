@@ -1060,6 +1060,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// </summary>
 	public IReadOnlyList<KeywordChoiceOption> ConditionKeywordChoices => EffectCatalog.VanillaKeywordChoices;
 
+	/// <summary>V0.3.231：条件「某牌堆中存在某类牌」的牌堆候选项。</summary>
+	public IReadOnlyList<PileChoiceOption> ConditionPileChoices => EffectCatalog.ConditionPiles;
+
 	/// <summary>
 	/// 「刮削」那一栏「其中符合条件的牌」（条件）的候选：非 0 费 / 不限 + 上面那份范围限定
 	/// （攻击 / 技能 / 能力 / 诅咒 / 状态 / **每个自定义关键词一组**）。
@@ -20282,6 +20285,38 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		}
 		Check("「拥有额外资源量至少 N 点」这个条件存在（#3）", EffectCatalog.Conditions.Any((ConditionOption c) => c.Id == "ExtraResourceAtLeast" && c.Display.Contains("额外资源量") && c.NeedsAmount), "在条件表里");
 		Check("「指向对象」四个选项的名字对得上（自己 / 指定敌人 / 任意一个敌人 / 全部敌人）", ConditionTargets.Select((ConditionTargetOption t) => t.Display).SequenceEqual(new string[4] { "自己", "指定敌人（这张牌打的目标）", "任意一个敌人", "全部敌人" }), string.Join(" / ", ConditionTargets.Select((ConditionTargetOption t) => t.Display)));
+		// V0.3.231：新增「某牌堆中存在某类牌」条件（牌堆 / 关键词 / 范围）
+		ConditionOption pileCondOpt = EffectCatalog.FindCondition("PileHasCard");
+		Check("V0.3.231：条件表有「某牌堆中存在某类牌」，并开放牌堆 / 关键词 / 范围三个子选项",
+			pileCondOpt is not null && pileCondOpt.NeedsPile && pileCondOpt.NeedsKeyword && pileCondOpt.NeedsScope && pileCondOpt.ForPower
+			&& ConditionPileChoices.Select(p => p.Id).SequenceEqual(new[] { "Draw", "Hand", "Discard", "Exhaust", "Top" }),
+			string.Join(" / ", ConditionPileChoices.Select(p => p.Display)));
+		var pileCondProf = ProfileFactory.Sample();
+		var pileCondCard = new CardSpec { Name = "自检牌堆条件", ClassName = "UiCheckPileCond", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		var pileCondEff = new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self", Condition = new ConditionSpec { Kind = "PileHasCard", Pile = "Discard", Scope = "Attack" } };
+		pileCondCard.Effects.Add(pileCondEff);
+		pileCondProf.Cards.Add(pileCondCard);
+		string pileCondSrc = CSharpCodeGen.CardSource(pileCondProf, pileCondCard, pileCondProf.Cards.Count - 1);
+		Check("V0.3.231：「弃牌堆里有没有攻击牌」生成 PileType.Discard + CardType.Attack",
+			pileCondSrc.Contains("PileType.Discard.GetPile(base.Owner).Cards.Any(c =>", StringComparison.Ordinal)
+			&& pileCondSrc.Contains("CardType.Attack", StringComparison.Ordinal), "弃牌堆 + 攻击牌");
+		var pileTopProf = ProfileFactory.Sample();
+		var pileTopCard = new CardSpec { Name = "自检牌顶条件", ClassName = "UiCheckPileTopCond", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		var pileTopEff = new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self", Condition = new ConditionSpec { Kind = "PileHasCard", Pile = "Top", Keyword = "Exhaust" } };
+		pileTopCard.Effects.Add(pileTopEff);
+		pileTopProf.Cards.Add(pileTopCard);
+		string pileTopSrc = CSharpCodeGen.CardSource(pileTopProf, pileTopCard, pileTopProf.Cards.Count - 1);
+		Check("V0.3.231：抽牌堆顶部 + 本体关键词「消耗」只查第一张",
+			pileTopSrc.Contains("PileType.Draw.GetPile(base.Owner).Cards.Take(1)", StringComparison.Ordinal)
+			&& pileTopSrc.Contains("c.Keywords.Contains(CardKeyword.Exhaust)", StringComparison.Ordinal), "Take(1) + 关键词");
+		Check("V0.3.231：条件文案写出牌堆和关键词 / 范围",
+			EffectCatalog.ConditionZh("PileHasCard", 1, 0, null, "自己", null, "Start", keyword: "Exhaust", scope: null, pile: "Top")
+				.Contains("牌堆：抽牌堆顶部", StringComparison.Ordinal)
+			&& EffectCatalog.ConditionZh("PileHasCard", 1, 0, null, "自己", null, "Start", keyword: null, scope: "Attack", pile: "Hand")
+				.Contains("范围：攻击", StringComparison.Ordinal), "文案带参数");
+		Check("V0.3.231：锻造【条件】模块有牌堆下拉和对应候选",
+			ForgeGraphCatalog.Find("Condition")?.Fields.Any(f => f.Key == "Pile") == true
+			&& ForgeGraphCatalog.ConditionPilePicks.Count == 5, "牌堆字段");
 		DependencyObject root16 = SelectTabRoot("遗物");
 		if (RelicList.Items.Count > 0 && RelicList.SelectedItem == null) RelicList.SelectedIndex = 0;
 		if (RelicEffectList.Items.Count > 0) RelicEffectList.SelectedIndex = 0;

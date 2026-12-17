@@ -6112,6 +6112,8 @@ public sealed class ConditionSpec : SpecBase
     // V0.2.247：「上一张打出的牌带有某关键词 / 是某范围」用得到（默认空串 = 没填）
     private string _keyword = "";
     private string _scope = "";
+    // V0.3.231：「某牌堆中存在某类牌」用：Draw / Hand / Discard / Exhaust / Top
+    private string _pile = "Draw";
     // V0.2.288（用户要求「条件增加『指定敌人的意图为（）』」）：下拉选的那个意图（本体 IntentType 的名字）
     private string _intent = "Attack";
     // V0.3.219（用户要求）：自定义变量条件 —— 变量名列表（逗号分隔）/ 变化方向
@@ -6133,6 +6135,7 @@ public sealed class ConditionSpec : SpecBase
                 Raise(nameof(NeedsTiming));
                 Raise(nameof(NeedsKeyword));
                 Raise(nameof(NeedsScope));
+                Raise(nameof(NeedsPile));
                 Raise(nameof(NeedsIntent));
                 Raise(nameof(NeedsVars));
                 Raise(nameof(NeedsVarDirection));
@@ -6312,6 +6315,18 @@ public sealed class ConditionSpec : SpecBase
         set { if (Set(ref _scope, value ?? "")) Raise(nameof(Summary)); }
     }
 
+    /// <summary>V0.3.231：「某牌堆中存在某类牌」检查的牌堆（Draw / Hand / Discard / Exhaust / Top）。</summary>
+    public string Pile
+    {
+        get => _pile;
+        set
+        {
+            string v = (value ?? "").Trim();
+            if (v.Length == 0) v = "Draw";
+            if (Set(ref _pile, v)) { Raise(nameof(DisplayShort)); Raise(nameof(Summary)); }
+        }
+    }
+
     /// <summary>卡牌专用：条件不满足时 Unplayable = 不能打出 / NoEffect = 能打出但效果不生效</summary>
     public string WhenUnmet
     {
@@ -6342,6 +6357,7 @@ public sealed class ConditionSpec : SpecBase
 
     /// <summary>界面用：这个条件底下要不要再显示「范围（可按组）」下拉（V0.2.247）。</summary>
     [JsonIgnore] public bool NeedsScope => EffectCatalog.FindCondition(_kind)?.NeedsScope == true;
+    [JsonIgnore] public bool NeedsPile => EffectCatalog.FindCondition(_kind)?.NeedsPile == true;
     /// <summary>V0.2.288：这个条件底下要不要再选「敌人的哪种意图」。</summary>
     [JsonIgnore] public bool NeedsIntent => EffectCatalog.FindCondition(_kind)?.NeedsIntent == true;
     /// <summary>V0.3.219：条件底下要不要显示「变量名（逗号分隔）」。</summary>
@@ -6413,7 +6429,7 @@ public sealed class ConditionSpec : SpecBase
     public string DisplayShort =>
         EffectCatalog.ConditionZh(_kind, _amount, _amount2, _powerId, TargetZh, ResourceDisplayName, _timing,
             UsesAmountFormula ? _amountFormula : null, UsesAmount2Formula ? _amount2Formula : null,
-            _keyword, _scope, _varNames, _varDirection);
+            _keyword, _scope, _varNames, _varDirection, _pile);
 
     /// <summary>
     /// 「额外资源量」在界面上的名字（「额外资源量/状态」页里用户填的那个）。

@@ -798,6 +798,7 @@ public sealed class ForgeCanvasView : Grid
             "PowerId" => opt?.NeedsPower == true,
             "Keyword" => opt?.NeedsKeyword == true,
             "Scope" => opt?.NeedsScope == true,
+            "Pile" => opt?.NeedsPile == true,
             "Intent" => opt?.NeedsIntent == true,
             _ => true,
         };

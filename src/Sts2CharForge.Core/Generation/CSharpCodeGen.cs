@@ -1443,6 +1443,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 : $"{lastCardGuard} && ({lastScopeCond})",
             "DrawPileEmpty" => $"{player} is not null && !PileType.Draw.GetPile({player}).Cards.Any()",
             "DiscardPileEmpty" => $"{player} is not null && !PileType.Discard.GetPile({player}).Cards.Any()",
+            "PileHasCard" => PileHasCardCondition(c, player),
             // 生命值 / 状态层数：按「指向对象」看自己 / 指定敌人 / 敌人群体
             "HpBelowPercent" => target switch
             {
@@ -1536,6 +1537,40 @@ public static class ExtraResourceEnergyCounterDiagPatch
             "CardTiming" => "true",
             _ => "true",
         };
+    }
+
+    /// <summary>
+    /// V0.3.231：「某牌堆中存在某类牌」。
+    /// 牌堆用本体 PileType 取牌；「抽牌堆顶部」只取第一张（Take(1)）。
+    /// 类别支持：关键词（本体 CardKeyword）/ 范围（卡牌类型 / 自定义关键词组 / 组 / 标签）；
+    /// 两者都填 = 同时满足；都不填 = 任意牌。
+    /// </summary>
+    private static string PileHasCardCondition(ConditionSpec c, string player)
+    {
+        string pile = (c.Pile ?? "").Trim();
+        string cards = pile switch
+        {
+            "Hand" => $"PileType.Hand.GetPile({player}).Cards",
+            "Discard" => $"PileType.Discard.GetPile({player}).Cards",
+            "Exhaust" => $"PileType.Exhaust.GetPile({player}).Cards",
+            "Top" => $"PileType.Draw.GetPile({player}).Cards.Take(1)",
+            _ => $"PileType.Draw.GetPile({player}).Cards",
+        };
+        var terms = new List<string>();
+        string scope = (c.Scope ?? "").Trim();
+        if (scope.Length > 0)
+        {
+            string? scopeCond = KeywordScopeCond(_formulaOwner ?? EffectCatalog.DisplayProfile, scope, "c", nullSafe: true);
+            terms.Add(scopeCond is null ? "false" : $"({scopeCond})");
+        }
+        string keyword = (c.Keyword ?? "").Trim();
+        if (keyword.Length > 0)
+        {
+            string? normalized = EffectCatalog.NormalizeVanillaKeyword(keyword);
+            terms.Add(normalized is null ? "false" : $"c.Keywords.Contains(CardKeyword.{normalized}) == true");
+        }
+        string category = terms.Count == 0 ? "true" : string.Join(" && ", terms);
+        return $"{player} is not null && {cards}.Any(c => {category})";
     }
 
     /// <summary>
@@ -3080,7 +3115,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     public static string ConditionText(ConditionSpec c, string? resourceName = null) =>
         EffectCatalog.ConditionZh(c.Kind, c.Amount, c.Amount2, c.PowerId, c.TargetZh, resourceName, c.Timing,
-            keyword: c.Keyword, scope: c.Scope, varNames: c.VarNames, varDirection: c.VarDirection);
+            keyword: c.Keyword, scope: c.Scope, varNames: c.VarNames, varDirection: c.VarDirection, pile: c.Pile);
 
     /// <summary>
     /// 同上，但把「数值 N / 数值 M 写了公式」那一档也带上（V0.2.128：锻造页【条件】模块的数值栏
@@ -3088,7 +3123,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     public static string ConditionText(ConditionSpec c, string? resourceName, string? amountFormula, string? amount2Formula) =>
         EffectCatalog.ConditionZh(c.Kind, c.Amount, c.Amount2, c.PowerId, c.TargetZh, resourceName, c.Timing,
-            amountFormula, amount2Formula, varNames: c.VarNames, varDirection: c.VarDirection);
+            amountFormula, amount2Formula, varNames: c.VarNames, varDirection: c.VarDirection, pile: c.Pile);
 
     // ==================== 三个池 ====================
     public static string CardPoolSource(CharacterProfile p)
@@ -3618,6 +3653,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
             parts.Add("VarNames=" + Esc(c.VarNames));
         if (c.Kind == "VarChanged")
             parts.Add("VarDirection=" + Esc(c.VarDirection));
+        // V0.3.231：牌堆/关键词/范围条件（某牌堆中存在某类牌）回读也要认得回来
+        if (!string.IsNullOrWhiteSpace(c.Keyword))
+            parts.Add("Keyword=" + Esc(c.Keyword));
+        if (!string.IsNullOrWhiteSpace(c.Scope))
+            parts.Add("Scope=" + Esc(c.Scope));
+        if (string.Equals(c.Kind, "PileHasCard", StringComparison.Ordinal))
+            parts.Add("Pile=" + Esc(c.Pile));
         return string.Join("|", parts);
     }
 
@@ -6448,7 +6490,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 「整张牌」这个条件的数值写了公式时（用户要求⑦）：IsPlayable / 描金边里只剩算完的表达式，
             // 从它反推不回公式 —— 写一行**整张牌专用**的标记（不用效果那一行的 CET:CondFull，
             // 不然回读会把「某条效果的条件」认成「整张牌的条件」，反过来也一样）。
-            if (c.Condition.UsesAnyFormula)
+            if (c.Condition.UsesAnyFormula || c.Condition.Kind == "PileHasCard")
                 w.Line("// CET:CardCondFull=" + EscapeMarker(ConditionMarker(c.Condition)));
         }
         // V0.3.190：两条效果写同一个条件时，注释 / 表达式只输出一次（以前会重复一行一模一样的注释）。
@@ -10927,8 +10969,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 条件数值的公式（用户要求⑦）：条件守卫那一行里已经变成算完的表达式，反推不回来 —— 所以整条条件
         // （种类 + 固定数值 + 状态 + 指向对象 + 两个公式）都写进一行标记，回读直接按它重建。
         // （标记写在条件守卫的**块内**：回读时由这一块里那条效果认领，见 ProjectRecovery 的 Done。）
-        if (e.Condition is { } condWithFormula && condWithFormula.UsesAnyFormula)
-            w.Line("// CET:CondFull=" + EscapeMarker(ConditionMarker(condWithFormula)));
+   if (e.Condition is { } condWithFormula && (condWithFormula.UsesAnyFormula || condWithFormula.Kind == "PileHasCard"))
+        w.Line("// CET:CondFull=" + EscapeMarker(ConditionMarker(condWithFormula)));
         // 数值 0、靠升级才有数值：没升级时整条跳过（不然 0 点伤害会被力量加成、0 点格挡会被敏捷加成）
         string? zeroGuard = UpgradeOnlyGuard(e, isCard: true);
         if (zeroGuard is not null) w.Open(zeroGuard);

@@ -90,7 +90,9 @@ public sealed record ConditionOption(string Id, string Display, bool ForCard, bo
     bool NeedsIntent = false,
     // V0.3.219（用户要求）：变量条件 —— 变量名列表 / 变化方向
     bool NeedsVars = false,
-    bool NeedsVarDirection = false);
+    bool NeedsVarDirection = false,
+    // V0.3.231：某牌堆中存在某类牌 —— 底下还要选「牌堆」
+    bool NeedsPile = false);
 
 /// <summary>
 /// 「卡牌时机」的一个子时机（需求⑩）。
@@ -1520,6 +1522,25 @@ public static class EffectCatalog
         _ => "手牌",
     };
 
+    /// <summary>V0.3.231：「某牌堆中存在某类牌」条件可选的牌堆。</summary>
+    public static IReadOnlyList<PileChoiceOption> ConditionPiles { get; } = new[]
+    {
+        new PileChoiceOption("Draw", "抽牌堆"),
+        new PileChoiceOption("Hand", "手牌"),
+        new PileChoiceOption("Discard", "弃牌堆"),
+        new PileChoiceOption("Exhaust", "消耗牌堆"),
+        new PileChoiceOption("Top", "抽牌堆顶部（最上面那张）"),
+    };
+
+    public static string ConditionPileZh(string? v) => (v ?? "").Trim() switch
+    {
+        "Hand" => "手牌",
+        "Discard" => "弃牌堆",
+        "Exhaust" => "消耗牌堆",
+        "Top" => "抽牌堆顶部",
+        _ => "抽牌堆",
+    };
+
     /// <summary>
     /// 「放置卡牌」放到哪一摞（用户要求：抽牌堆 / 弃牌堆 / 手牌 / 消耗牌堆 / 牌顶）。
     /// 「牌顶」= 抽牌堆**最上面**那张的位置（本体 <c>CardPilePosition.Top</c>），
@@ -2084,6 +2105,10 @@ public static class EffectCatalog
         new ConditionOption("DrawPileEmpty", "抽牌堆为空", true, true, false, false,
             "本体「GrandFinale」的做法：抽牌堆已经抽空。", true),
         new ConditionOption("DiscardPileEmpty", "弃牌堆为空", true, true, false, false, "弃牌堆里一张牌都没有。", true),
+        new ConditionOption("PileHasCard", "某牌堆中存在某类牌", true, true, false, false,
+            "检查指定牌堆里有没有符合类别的牌：牌堆可选抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部；"
+            + "类别可选卡牌类型、本体关键词、自定义关键词组或组（也可同时选关键词 + 范围）。都不选类别 = 任意牌。",
+            ForPower: true, NeedsKeyword: true, NeedsScope: true, NeedsPile: true),
         new ConditionOption("HpBelowPercent", "生命值低于 N%", true, true, true, false,
             "按最大生命的百分比判断（含等于）。填负数 = 反向（生命值**高于** N%）。可以选看谁：自己 / 任意一个敌人 / 全部敌人。",
             true, true, false, "生命值高于 N%", true),
@@ -2407,7 +2432,7 @@ public static class EffectCatalog
         string targetZh, string? resourceName = null, string? timing = null,
         string? amountFormula = null, string? amount2Formula = null,
         string? keyword = null, string? scope = null,
-        string? varNames = null, string? varDirection = null)
+        string? varNames = null, string? varDirection = null, string? pile = null)
     {
         var opt = FindCondition(kind);
         if (opt is null || string.Equals(opt.Id, "None", StringComparison.Ordinal)) return "";
@@ -2441,10 +2466,23 @@ public static class EffectCatalog
             text = text.Replace("额外资源量", resourceName.Trim());
         // V0.2.247：上一张打出的牌的两条新条件 —— 把选的关键词 / 范围也写进文案
         //（范围可能是「组：暗器」，组名要靠当前存档查，见 SetDisplayProfile）
-        if (opt.NeedsKeyword)
-            text += $"（关键词：{(string.IsNullOrWhiteSpace(keyword) ? "没选" : VanillaKeywordZh(keyword))}）";
-        if (opt.NeedsScope)
-            text += $"（范围：{(string.IsNullOrWhiteSpace(scope) ? "不限" : SpawnFilterZhFor(_displayProfile, scope))}）";
+        if (opt.NeedsPile)
+        {
+            bool hasKw = !string.IsNullOrWhiteSpace(keyword);
+            bool hasScope = !string.IsNullOrWhiteSpace(scope);
+            var catBits = new List<string>();
+            if (hasKw) catBits.Add("关键词：" + VanillaKeywordZh(keyword));
+            if (hasScope) catBits.Add("范围：" + SpawnFilterZhFor(_displayProfile, scope));
+            string cat = catBits.Count == 0 ? "任意牌" : string.Join("，", catBits);
+            text += $"（牌堆：{ConditionPileZh(pile)}；{cat}）";
+        }
+        else
+        {
+            if (opt.NeedsKeyword)
+                text += $"（关键词：{(string.IsNullOrWhiteSpace(keyword) ? "没选" : VanillaKeywordZh(keyword))}）";
+            if (opt.NeedsScope)
+                text += $"（范围：{(string.IsNullOrWhiteSpace(scope) ? "不限" : SpawnFilterZhFor(_displayProfile, scope))}）";
+        }
         // V0.3.219：自定义变量条件 —— 把变量名列表 / 变化方向写进说明
         if (opt.NeedsVars)
         {

@@ -2341,6 +2341,9 @@ public static class ForgeGraphGen
                 Amount = (decimal)amt.Value,
                 Amount2 = (decimal)amt2.Value,
                 PowerId = string.IsNullOrWhiteSpace(n.Get("PowerId")) ? null : n.Get("PowerId"),
+                Keyword = n.Get("Keyword") ?? "",
+                Scope = n.Get("Scope") ?? "",
+                Pile = string.IsNullOrWhiteSpace(n.Get("Pile")) ? "Draw" : n.Get("Pile"),
             };
             string expr = CSharpCodeGen.ConditionExpr(spec, CSharpCodeGen.CondCtx.Card, inOnPlay: false);
             if (!string.IsNullOrWhiteSpace(expr)) list.Add(expr);
@@ -2494,6 +2497,7 @@ public static class ForgeGraphGen
                         // V0.2.247（用户要求）：「上一张打出的牌带有某关键词 / 是某范围（可按组）」
                         Keyword = node.Get("Keyword") ?? "",
                         Scope = node.Get("Scope") ?? "",
+                        Pile = string.IsNullOrWhiteSpace(node.Get("Pile")) ? "Draw" : node.Get("Pile"),
             // V0.2.300（用户报「锻造的条件模块怎么没修」）：条件「指定敌人的意图为（）」在图上也要有「意图」下拉
             Intent = node.Get("Intent") ?? "Attack",
                     };

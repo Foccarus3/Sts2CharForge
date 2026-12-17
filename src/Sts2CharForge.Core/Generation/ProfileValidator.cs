@@ -4902,15 +4902,30 @@ public static class ProfileValidator
         else if (opt.NeedsPower && EffectCatalog.FindPower(cond.PowerId) is null && !EffectCatalog.IsCustomPower(cond.PowerId))
             issues.Add(new("错误", $"{owner} 的条件「{opt.Display}」里的状态找不到：{cond.PowerId}。"));
         // V0.2.247（用户要求）：「上一张打出的牌带有某关键词 / 是某范围（可按组）」的两条漏填检查
+        bool pileCondition = string.Equals(cond.Kind, "PileHasCard", StringComparison.Ordinal);
         if (opt.NeedsKeyword)
         {
-            if (EffectCatalog.NormalizeVanillaKeyword(cond.Keyword) is null)
+            string keyword = (cond.Keyword ?? "").Trim();
+            if (keyword.Length > 0 && EffectCatalog.NormalizeVanillaKeyword(keyword) is null)
+                issues.Add(new("错误", $"{owner} 的条件「{opt.Display}」里的关键词认不出来：{keyword}"
+                    + "（可选：" + string.Join(" / ", EffectCatalog.VanillaKeywordChoices.Select(k => k.Display)) + "）。"));
+            else if (keyword.Length == 0 && !pileCondition)
                 issues.Add(new("错误", $"{owner} 的条件「{opt.Display}」还没选关键词"
                     + "（可选：" + string.Join(" / ", EffectCatalog.VanillaKeywordChoices.Select(k => k.Display)) + "）。"));
         }
-        if (opt.NeedsScope && string.IsNullOrWhiteSpace(cond.Scope))
+        if (opt.NeedsScope && string.IsNullOrWhiteSpace(cond.Scope) && !pileCondition)
             issues.Add(new("提示", $"{owner} 的条件「{opt.Display}」范围留空了：留空 = **任意牌**，"
                 + "这条条件等于没判（一定会成立）。想判某个组 / 某类牌请在下拉里选一个。"));
+        if (pileCondition && string.IsNullOrWhiteSpace(cond.Keyword) && string.IsNullOrWhiteSpace(cond.Scope))
+            issues.Add(new("提示", $"{owner} 的条件「{opt.Display}」关键词和范围都没选：等于「牌堆里有一张任意牌」"
+                + "（只要这个牌堆不是空的就成立）。想判某类牌请选关键词或范围。"));
+        if (opt.NeedsPile)
+        {
+            string pile = (cond.Pile ?? "").Trim();
+            if (pile.Length > 0 && EffectCatalog.ConditionPiles.All(p => !string.Equals(p.Id, pile, StringComparison.Ordinal)))
+                issues.Add(new("错误", $"{owner} 的条件「{opt.Display}」的牌堆认不出来：{pile}"
+                    + "（可选：" + string.Join(" / ", EffectCatalog.ConditionPiles.Select(p => p.Display)) + "）。"));
+        }
         else if (opt.NeedsScope && EffectCatalog.IsCardGroupFilter(cond.Scope))
         {
             // 组是空的（组里一张牌都没勾）→ 生成出来的判据恒为 false，等于效果永远不生效

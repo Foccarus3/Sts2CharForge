@@ -1220,6 +1220,7 @@
                         <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="条件" Style="{StaticResource Label}"/>
                     <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Pick}"
@@ -1335,6 +1336,15 @@
                                       SelectedValue="{Binding Condition.VarDirection}"/>
                         </StackPanel>
                     </StackPanel>
+                    <!-- V0.3.231：某牌堆中存在某类牌 -->
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="牌堆" Style="{StaticResource Label}"
+                               Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"/>
+                    <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
+                              Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding ConditionPileChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                              DisplayMemberPath="Display" SelectedValuePath="Id"
+                              SelectedValue="{Binding Condition.Pile}"
+                              ToolTip="「某牌堆中存在某类牌」用得到：抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部。"/>
                 </Grid>
             </GroupBox>
         </DataTemplate>
@@ -1351,6 +1361,8 @@
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="条件" Style="{StaticResource Label}"/>
                     <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Pick}"
@@ -1441,6 +1453,15 @@
                                       SelectedValue="{Binding Condition.VarDirection}"/>
                         </StackPanel>
                     </StackPanel>
+                    <!-- V0.3.231：某牌堆中存在某类牌（遗物 / 状态用） -->
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="牌堆" Style="{StaticResource Label}"
+                               Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"/>
+                    <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
+                              Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding ConditionPileChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                              DisplayMemberPath="Display" SelectedValuePath="Id"
+                              SelectedValue="{Binding Condition.Pile}"
+                              ToolTip="「某牌堆中存在某类牌」用得到：抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部。"/>
                 </Grid>
             </GroupBox>
         </DataTemplate>
@@ -1458,6 +1479,9 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="条件" Style="{StaticResource Label}"/>
                     <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Pick}"
@@ -1531,6 +1555,15 @@
                                       SelectedValue="{Binding Condition.VarDirection}"/>
                         </StackPanel>
                     </StackPanel>
+                    <!-- V0.3.231：某牌堆中存在某类牌（状态用） -->
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="牌堆" Style="{StaticResource Label}"
+                               Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"/>
+                    <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
+                              Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding ConditionPileChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                              DisplayMemberPath="Display" SelectedValuePath="Id"
+                              SelectedValue="{Binding Condition.Pile}"
+                              ToolTip="「某牌堆中存在某类牌」用得到：抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部。"/>
                 </Grid>
             </GroupBox>
         </DataTemplate>

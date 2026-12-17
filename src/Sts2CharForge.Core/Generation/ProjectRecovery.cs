@@ -3469,6 +3469,9 @@ public static class ProjectRecovery
         if (S("Amount2Formula").Length > 0) cond.Amount2Formula = S("Amount2Formula");
         if (S("VarNames").Length > 0) cond.VarNames = S("VarNames");
         if (S("VarDirection").Length > 0) cond.VarDirection = S("VarDirection");
+        if (S("Keyword").Length > 0) cond.Keyword = S("Keyword");
+        if (S("Scope").Length > 0) cond.Scope = S("Scope");
+        if (S("Pile").Length > 0) cond.Pile = S("Pile");
         return cond;
     }
 
@@ -3575,6 +3578,32 @@ public static class ProjectRecovery
         return null;
     }
 
+    /// <summary>
+    /// V0.3.231：把「某牌堆中存在某类牌」的表达式反推回条件。
+    /// 新条件在卡牌链上会写 CET:CondFull 标记；遗物 / 状态 / 药水那条老链没有标记，用这里的兜底。
+    /// </summary>
+    private static ConditionSpec? RecoverPileHasCard(string e)
+    {
+        var m = Regex.Match(e,
+            @"PileType\.(Hand|Draw|Discard|Exhaust)\.GetPile\(.+?\)\.Cards(\.Take\(1\))?\.Any\(c =>");
+        if (!m.Success) return null;
+        var cond = new ConditionSpec
+        {
+            Kind = "PileHasCard",
+            Pile = m.Groups[2].Success
+                ? "Top"
+                : m.Groups[1].Value,
+        };
+        var type = Regex.Match(e, @"\bc\.Type == CardType\.(\w+)");
+        if (type.Success) cond.Scope = type.Groups[1].Value;
+        var givenKw = Regex.Match(e, @"ForgeGivenKeywords\.Get\(c\)\.Contains\(""([^""]+)""\)");
+        if (givenKw.Success && string.IsNullOrEmpty(cond.Scope))
+            cond.Scope = EffectCatalog.KeywordFilterPrefix + givenKw.Groups[1].Value;
+        var keyword = Regex.Match(e, @"\bc\.Keywords\.Contains\(CardKeyword\.(\w+)\)");
+        if (keyword.Success) cond.Keyword = keyword.Groups[1].Value;
+        return cond;
+    }
+
     /// <summary>条件表达式 → ConditionSpec（认不出来返回 null）。</summary>
     internal static ConditionSpec? ConditionFromExpr(string? expr, Dictionary<string, string> nameToPowerId)
     {
@@ -3639,6 +3668,7 @@ public static class ProjectRecovery
             if (scryAtLeast.Success) return new ConditionSpec { Kind = "ScryAtLeast", Amount = -Num(scryAtLeast.Groups[1].Value) };
             return new ConditionSpec { Kind = "ScryThisTurn" };
         }
+        if (RecoverPileHasCard(e) is { } pileCond) return pileCond;
         if (e.Contains("CardType.Attack") && e.Contains("PileType.Hand")) return new ConditionSpec { Kind = "HandOnlyAttack" };
         if (e.Contains("CardType.Skill") && e.Contains("PileType.Hand")) return new ConditionSpec { Kind = "HandOnlySkill" };
         if (e.Contains("PileType.Draw")) return new ConditionSpec { Kind = "DrawPileEmpty" };

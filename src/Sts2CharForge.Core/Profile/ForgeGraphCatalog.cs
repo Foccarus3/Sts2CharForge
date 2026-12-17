@@ -666,6 +666,10 @@ public static class ForgeGraphCatalog
         EffectCatalog.AllConditions.Where(c => c.ForCard)
             .Select(c => new ForgeFieldOption(c.Id, c.Display)).ToList();
 
+    /// <summary>V0.3.231：「某牌堆中存在某类牌」条件可选的牌堆。</summary>
+    public static IReadOnlyList<ForgeFieldOption> ConditionPilePicks =>
+        EffectCatalog.ConditionPiles.Select(p => new ForgeFieldOption(p.Id, p.Display)).ToList();
+
     /// <summary>「且 / 或」的门没有下拉，只把端口摆好。</summary>
     /// <remarks>
     /// ⚠ A / B 两个入口**必须带类型 "Bool"**（和【if】的「条件」那一口一样）：
@@ -960,6 +964,9 @@ public static class ForgeGraphCatalog
                 new ForgeNodeField("Scope", "范围（上一张打出的牌是某种范围的牌用）", ForgeFieldType.Pick,
                     "只有「上一张打出的牌是某范围」用得到：攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务 / 自定义关键词那一组 / 每个组。",
                     null, "", true),
+                new ForgeNodeField("Pile", "牌堆（某牌堆中存在某类牌用）", ForgeFieldType.Pick,
+                    "只有「某牌堆中存在某类牌」用得到：抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部。",
+                    null, "Draw", OptionsFactory: () => ConditionPilePicks),
                 // V0.2.300（用户报「锻造的条件模块怎么没修」）：条件「指定敌人的意图为（）」用的意图下拉
                 new ForgeNodeField("Intent", "意图（指定敌人的意图为…用）", ForgeFieldType.Pick,
                     "只有「指定敌人的意图为（）」用得到：本体 IntentType 那 15 个（攻击 / 增益 / 减益 / 强减益 / 防御 / 逃跑 / 治疗 / 隐藏 / 召唤 / 睡眠 / 眩晕 / 塞状态牌 / 卡牌减益 / 斩杀 / 未知）。",
