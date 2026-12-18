@@ -20390,6 +20390,31 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		string combatEndSrc = CustomPowerGen.Source(combatEndProf, combatEndPower, combatEndProf.CustomPowers.Count - 1);
 		Check("V0.3.235：战斗结束的全局删牌不生成 choiceContext 守卫",
 			!combatEndSrc.Contains("choiceContext", StringComparison.Ordinal), "战斗结束没有 choiceContext");
+		// V0.3.236：随机生成 / 变化的候选池，单人不能抽到多人卡，也不能抽到初始卡（自定义组 / 关键词池同样过滤）
+		var spawnFilterProf = ProfileFactory.Sample();
+		spawnFilterProf.CardGroups.Clear();
+		var spawnFilterGroup = new CardGroupSpec { Id = "uiPoolGroup", Name = "自检随机池" };
+		spawnFilterProf.CardGroups.Add(spawnFilterGroup);
+		var spawnFilterStarter = new CardSpec { Name = "初始牌", ClassName = "UiCheckPoolStarter", CardType = "Skill", Rarity = "Basic", Cost = 1, InStartingDeck = true, StartingCopies = 1, GroupIds = { spawnFilterGroup.Id } };
+		var spawnFilterMp = new CardSpec { Name = "多人牌", ClassName = "UiCheckPoolMp", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true, MultiplayerOnly = true, GroupIds = { spawnFilterGroup.Id } };
+		var spawnFilterNormal = new CardSpec { Name = "普通牌", ClassName = "UiCheckPoolNormal", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true, GroupIds = { spawnFilterGroup.Id } };
+		spawnFilterProf.Cards.Add(spawnFilterStarter);
+		spawnFilterProf.Cards.Add(spawnFilterMp);
+		spawnFilterProf.Cards.Add(spawnFilterNormal);
+		var spawnFilterGen = new CardSpec { Name = "自检随机池生成", ClassName = "UiCheckPoolGen", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		spawnFilterGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Group:" + spawnFilterGroup.Id, SpawnTo = "Hand", TargetSide = "Self" });
+		spawnFilterProf.Cards.Add(spawnFilterGen);
+		string spawnFilterGenSrc = CSharpCodeGen.CardSource(spawnFilterProf, spawnFilterGen, spawnFilterProf.Cards.Count - 1);
+		Check("V0.3.236：随机生成卡牌的组池按当前模式 / 初始牌组过滤",
+			spawnFilterGenSrc.Contains("c.IsAllowedInRun(base.Owner.RunState)", StringComparison.Ordinal)
+			&& spawnFilterGenSrc.Contains("!base.Owner.Character.StartingDeck.Any(s => s.Id == c.Id)", StringComparison.Ordinal), "生成池有过滤");
+		var spawnFilterTrans = new CardSpec { Name = "自检随机池变化", ClassName = "UiCheckPoolTrans", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		spawnFilterTrans.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Group:" + spawnFilterGroup.Id, SelectPile = "Hand", CardPick = "Random", TargetSide = "Self" });
+		spawnFilterProf.Cards.Add(spawnFilterTrans);
+		string spawnFilterTransSrc = CSharpCodeGen.CardSource(spawnFilterProf, spawnFilterTrans, spawnFilterProf.Cards.Count - 1);
+		Check("V0.3.236：随机变化卡牌的组池也按当前模式 / 初始牌组过滤",
+			spawnFilterTransSrc.Contains("c.IsAllowedInRun(base.Owner.RunState)", StringComparison.Ordinal)
+			&& spawnFilterTransSrc.Contains("!base.Owner.Character.StartingDeck.Any(s => s.Id == c.Id)", StringComparison.Ordinal), "变化池有过滤");
 		// V0.3.233：遗物的触发次数限制不能在任何生物的掉血 / 回血钩子入口先扣（否则敌人掉血就把次数用光）。
 		var relicLimitProf = ProfileFactory.Sample();
 		var relicLimitSpec = new RelicSpec
@@ -40019,7 +40044,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& EffectCatalog.KeywordFilterKey("Keyword:FATE") == "FATE", "认得出");
 			string kwSrc = CSharpCodeGen.CardSource(kwProbe, kwGen, 0);
 			Check("按关键词组随机生成 → 直接列出这一组牌（走 GetDistinctForCombat 抽，不重复）",
-				kwSrc.Contains("var __genPool = new List<CardModel> { ModelDb.Card<UiCheckFateA>(), ModelDb.Card<UiCheckFateB>() };")
+				kwSrc.Contains("var __genPool = (new List<CardModel> { ModelDb.Card<UiCheckFateA>(), ModelDb.Card<UiCheckFateB>() }).Where(c => c.IsAllowedInRun(base.Owner.RunState)")
 				&& kwSrc.Contains("CardFactory.GetDistinctForCombat(base.Owner, __genPool, 1,"), "显式牌表");
 			// ===== V0.2.308（用户报「使用自定义组进行生成卡牌的选择时，无法正常进行」）=====
 			// 真因：那个组里全是「基础（Basic）」稀有度的令牌牌（利刃 / 长槊 / 篡改），

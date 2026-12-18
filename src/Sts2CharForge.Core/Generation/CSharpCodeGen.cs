@@ -8205,6 +8205,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     private static string SpawnPoolExpr(EffectSpec e, CharacterProfile? p = null, string owner = "base.Owner")
     {
+        // V0.3.236：单人随机生成 / 变化时，不能再把**初始卡组**和**多人卡**抽出来。
+        // 本体随机生成用 CardFactory.FilterForCombat / FilterForRun 会排掉 Basic 和当前模式不允许的卡，
+        // 但这里对「自定义组 / 自定义关键词」是直接列 CardModel 名单的（V0.2.308 绕过卡池过滤），
+        // 名单里如果含初始卡或多人卡，原来会原样被抽中。所以所有来源统一再加一层运行时筛选：
+        //   · IsAllowedInRun：单人过滤 MultiplayerOnly、多人过滤 SingleplayerOnly（含 Blitz 限制）；
+        //   · 不在角色初始牌组里：初始卡（哪怕被加进了自定义组 / 关键词组）不参与随机生成或变化。
+        string allowed = $"c => c.IsAllowedInRun({owner}.RunState) && !{owner}.Character.StartingDeck.Any(s => s.Id == c.Id)";
         // 自定义关键词 / 组：直接列出那一组牌的类
         if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
         {
@@ -8212,7 +8219,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (group.Count == 0)
                 return "new List<CardModel>()";
             var kn = Naming.From(p!);
-            return "new List<CardModel> { " + string.Join(", ", group.Select(c => $"ModelDb.Card<{kn.CardClassName(p!, c)}>()")) + " }";
+            return "(new List<CardModel> { " + string.Join(", ", group.Select(c => $"ModelDb.Card<{kn.CardClassName(p!, c)}>()")) + " })"
+                + $".Where({allowed}).ToList()";
         }
         string charPool = $"{owner}.Character.CardPool.GetUnlockedCards({owner}.UnlockState, {owner}.RunState.CardMultiplayerConstraint)";
         string filter = e.SpawnFilter switch
@@ -8233,7 +8241,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             "Status" => $"{charPool}.Concat(ModelDb.CardPool<StatusCardPool>().GetUnlockedCards({owner}.UnlockState, {owner}.RunState.CardMultiplayerConstraint))",
             _ => charPool,
         };
-        return $"{extra}.Where({filter}).Distinct().ToList()";
+        return $"{extra}.Where({filter}).Where({allowed}).Distinct().ToList()";
     }
 
     /// <summary>
