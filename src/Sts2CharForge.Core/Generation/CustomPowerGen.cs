@@ -689,15 +689,18 @@ public static class CustomPowerGen
         var __gateItems = items as IReadOnlyList<PowerTriggerSpec> ?? items.ToList();
         bool __gateGraphPicks = _graphBody is not null && _graphBody.Contains("CardSelectCmd", StringComparison.Ordinal);
         bool __enemyTurnPossible = __gateItems.Any(t => MayRunOnEnemyTurn(t.Kind));
-        if ((OpensCardSelection(__gateItems) || __gateGraphPicks) && __enemyTurnPossible)
+        if (OpensCardSelection(__gateItems) || __gateGraphPicks)
+        {
             // V0.3.192（联机实测：状态钩子里把引擎给的 context 换成 Blocking → 选牌没进同步队列，全队回合卡住）：
             // 引擎给了 choiceContext 就用引擎的（联机要靠它把「等选牌」排进同步队列）；只有真没有（null）时才造阻塞式。
             // V0.3.232：但**敌人回合**里如果继续用引擎上下文（常是「失去生命」遗物自己造的那个 Hook 上下文），
             // 选牌会往队列里排一个 hook action，而当前敌方动作/遗物钩子正在等这次选牌结束 → 两边互相等，卡死。
             // 本体 BlockingPlayerChoiceContext 的注释点名了这种「敌人回合里要让玩家选牌」的场景：用阻塞式当场等选完。
             // 玩家回合仍保留引擎上下文（联机需要它把选牌排进同步队列）。
-            w.Line("if (base.Owner.CombatState?.CurrentSide == CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext();   // 敌人回合选牌：阻塞式，避免排队等不到而卡死");
+            if (__enemyTurnPossible)
+                w.Line("if (base.Owner.CombatState?.CurrentSide == CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext();   // 敌人回合选牌：阻塞式，避免排队等不到而卡死");
             w.Line("choiceContext ??= new BlockingPlayerChoiceContext();   // 玩家回合 / 没有引擎上下文时的兜底");
+        }
 
         // 插件触发时机（别名）：先把清单里那句额外守卫落下来（只落一次，落完就清）
         if (_pendingPluginGuard is { } plugGuard)

@@ -20361,6 +20361,35 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		string enemyTurnGraphSrc = CustomPowerGen.Source(enemyTurnGraphProf, enemyTurnGraphPower, enemyTurnGraphProf.CustomPowers.Count - 1);
 		Check("V0.3.232：锻造状态图里的选牌效果也生成敌人回合守卫",
 			enemyTurnGraphSrc.Contains("CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext()", StringComparison.Ordinal), "图模式也有守卫");
+		// V0.3.235：不需要选牌的效果不能也被塞入 choiceContext ??=（否则 CardPlayed / CombatEnd / EnemyTurnStart
+		// 这些没有 choiceContext 的钩子会 CS0103；有 var Hook 的钩子会 CS0019）。
+		var plainHookProf = ProfileFactory.Sample();
+		var plainHookPower = new CustomPowerSpec { Name = "自检无选牌钩子", ClassName = "UiCheckPlainHooks", Type = "Buff" };
+		plainHookPower.Triggers.Add(new PowerTriggerSpec
+		{
+			Kind = "CardPlayed",
+			Effects = { new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self", CardPick = "Random" } },
+		});
+		plainHookPower.Triggers.Add(new PowerTriggerSpec
+		{
+			Kind = "EnemyTurnStart",
+			Effects = { new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self", CardPick = "Random" } },
+		});
+		plainHookProf.CustomPowers.Add(plainHookPower);
+		string plainHookSrc = CustomPowerGen.Source(plainHookProf, plainHookPower, plainHookProf.CustomPowers.Count - 1);
+		Check("V0.3.235：没有选牌的钩子不再生成 choiceContext ??=",
+			!plainHookSrc.Contains("choiceContext", StringComparison.Ordinal), "没有多余 choiceContext");
+		var combatEndProf = ProfileFactory.Sample();
+		var combatEndPower = new CustomPowerSpec { Name = "自检战斗结束全局选牌", ClassName = "UiCheckCombatEndPick", Type = "Buff" };
+		combatEndPower.Triggers.Add(new PowerTriggerSpec
+		{
+			Kind = "CombatEnd",
+			Effects = { new EffectSpec { Kind = "RemoveCardGlobal", Amount = 1m, CardPick = "Chosen" } },
+		});
+		combatEndProf.CustomPowers.Add(combatEndPower);
+		string combatEndSrc = CustomPowerGen.Source(combatEndProf, combatEndPower, combatEndProf.CustomPowers.Count - 1);
+		Check("V0.3.235：战斗结束的全局删牌不生成 choiceContext 守卫",
+			!combatEndSrc.Contains("choiceContext", StringComparison.Ordinal), "战斗结束没有 choiceContext");
 		// V0.3.233：遗物的触发次数限制不能在任何生物的掉血 / 回血钩子入口先扣（否则敌人掉血就把次数用光）。
 		var relicLimitProf = ProfileFactory.Sample();
 		var relicLimitSpec = new RelicSpec
