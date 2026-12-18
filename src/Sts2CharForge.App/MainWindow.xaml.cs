@@ -20440,6 +20440,40 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("V0.3.237：随机变化也按稀有度过滤（Rare）",
 			rarityTransSrc.Contains("c.Rarity == CardRarity.Rare", StringComparison.Ordinal)
 			&& rarityTransSrc.Contains("CET:SpawnRarity=Rare", StringComparison.Ordinal), "变化按稀有度过滤");
+		// V0.3.238：变量公式里的金币数等运行时读数，在变量条件里要实时求值（不能读复位成 0 的存储值）。
+		var dynVarProf = ProfileFactory.Sample();
+		dynVarProf.Variables.Clear();
+		dynVarProf.Variables.Add(new VarSpec { Name = "uiGoldM", Formula = "MyGold", Global = true, Private = false });
+		dynVarProf.Variables.Add(new VarSpec { Name = "uiCnt", Formula = "2" });
+		var dynVarCard = new CardSpec { Name = "自检金币变量条件", ClassName = "UiCheckGoldVarCond", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		var dynVarFx = new EffectSpec { Kind = "Gold", Amount = -100m, TargetSide = "Self" };
+		dynVarFx.Condition.Kind = "VarAtLeast";
+		dynVarFx.Condition.VarNames = "uiGoldM";
+		dynVarFx.Condition.Amount = 100m;
+		dynVarFx.Condition.AmountFormula = "100";
+		dynVarCard.Effects.Add(dynVarFx);
+		var dynStaticFx = new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" };
+		dynStaticFx.Condition.Kind = "VarAtLeast";
+		dynStaticFx.Condition.VarNames = "uiCnt";
+		dynStaticFx.Condition.Amount = 2m;
+		dynVarCard.Effects.Add(dynStaticFx);
+		// 残值：条件种类被保存成「无条件」，但变量名和 N 还在（用户这份存档的「投资」就是这种状态）。
+		var dynOrphanFx = new EffectSpec { Kind = "Block", Amount = 4m, TargetSide = "Self" };
+		dynOrphanFx.Condition.Kind = "None";
+		dynOrphanFx.Condition.VarNames = "uiGoldM";
+		dynOrphanFx.Condition.Amount = 100m;
+		dynOrphanFx.Condition.AmountFormula = "100";
+		dynVarCard.Effects.Add(dynOrphanFx);
+		dynVarProf.Cards.Add(dynVarCard);
+		string dynVarSrc = CSharpCodeGen.CardSource(dynVarProf, dynVarCard, dynVarProf.Cards.Count - 1);
+		Check("V0.3.238：变量公式是金币时，VarAtLeast 条件实时读金币而不是复位成 0 的存储值",
+			dynVarSrc.Contains("IsPlayable =>", StringComparison.Ordinal)
+			&& dynVarSrc.Contains("base.Owner?.Gold ?? 0", StringComparison.Ordinal)
+			&& dynVarSrc.Contains("Get_uiCnt(base.Owner.Creature) >= 2m", StringComparison.Ordinal), "金币实时读 / 普通计数器仍读存储值");
+		var dynVarIssues = ProfileValidator.Validate(dynVarProf);
+		Check("V0.3.238：条件种类是无条件却残留变量名时给出警告（不能默默当成条件生效）",
+			dynVarIssues.Any(i => !i.IsError && i.Message.Contains("无条件", StringComparison.Ordinal)
+				&& i.Message.Contains("uiGoldM", StringComparison.Ordinal) && i.Message.Contains("条件不会生效", StringComparison.Ordinal)), "有警告");
 		// V0.3.233：遗物的触发次数限制不能在任何生物的掉血 / 回血钩子入口先扣（否则敌人掉血就把次数用光）。
 		var relicLimitProf = ProfileFactory.Sample();
 		var relicLimitSpec = new RelicSpec

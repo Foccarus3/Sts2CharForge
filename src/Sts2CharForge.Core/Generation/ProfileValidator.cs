@@ -4856,7 +4856,16 @@ public static class ProfileValidator
     /// </summary>
     internal static void ValidateCondition(List<ValidationIssue> issues, string owner, ConditionSpec? cond, string ctx)
     {
-        if (cond is null || cond.IsNone) return;
+        if (cond is null) return;
+        if (cond.IsNone)
+        {
+            // V0.3.238：变量条件被保存成「无条件」时只剩变量名 / N 的残值，生成端不会把它当成条件。
+            // 这类存档用户以为条件还在，实际根本没有生效 —— 明说，别让人继续按「无条件」测。
+            if (!string.IsNullOrWhiteSpace(cond.VarNames))
+                issues.Add(new("警告", $"{owner} 的条件种类是「无条件」，但还留着变量名「{cond.VarNames}」——"
+                    + " 这条条件不会生效。请把条件重新选成「某个范围的变量的值大于等于 N 时」（或「到达 N」）再保存。"));
+            return;
+        }
         // V0.2.316：插件条件也算认识（FindCondition 已经会去 AllConditions 里找）
         var opt = EffectCatalog.FindCondition(cond.Kind);
         if (opt is null)

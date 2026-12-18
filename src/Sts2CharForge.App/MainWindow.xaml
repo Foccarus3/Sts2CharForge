@@ -1426,10 +1426,10 @@
                                                 ToolTip="插入参数 / 内置读数（变量名也可以直接写）"/>
                                         <TextBox x:Name="VarFormulaBox" Style="{StaticResource Field}"
                                                  Text="{Binding Formula, UpdateSourceTrigger=PropertyChanged}"
-                                                 ToolTip="例：cnt + 1、max(0, Turn - 2)。可以引用别的变量（会做循环引用检测）、自定义参数、X / Y、内置只读量。&#10;⚠ 初值在战斗开始时就要算出来：只含数字 / 别的变量的公式会按它复位；含 X / Y / 内置读数 / 参数的公式会按 0 复位（下面会实时说明）。"/>
+                                 ToolTip="例：cnt + 1、max(0, Turn - 2)。可以引用别的变量（会做循环引用检测）、自定义参数、X / Y、内置只读量。&#10;⚠ 初值在战斗开始时就要算出来：只含数字 / 别的变量的公式会按它复位；含 X / Y / 内置读数 / 参数的公式会按 0 复位（下面会实时说明）。&#10;这类动态公式在「变量到达 / 大于等于 / 变化」条件里会按公式实时求值（例 MyGold 直接读当前金币）。"/>
                                     </DockPanel>
                                     <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="0,2,0,0"
-                                               Text="初值在战斗开始时折算成常数；折不出来（用到 X / Y / 内置读数 / 参数）就按 0 复位。"/>
+                                               Text="初值在战斗开始时折算成常数；折不出来（用到 X / Y / 内置读数 / 参数）就按 0 复位。动态公式在「变量到达 / 大于等于 / 变化」条件里会按公式实时求值。"/>
 
                                     <CheckBox Style="{StaticResource Check}" Margin="0,10,0,0"
                                               Content="私有（每个单位一份独立值；不勾 = 全角色一份公共变量）"

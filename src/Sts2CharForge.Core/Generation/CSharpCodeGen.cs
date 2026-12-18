@@ -1260,6 +1260,42 @@ public static class ExtraResourceEnergyCounterDiagPatch
         ConditionExpr(c, isCard ? CondCtx.Card : CondCtx.Relic);
 
     /// <summary>
+    /// V0.3.238：变量公式里的运行时读数（MyGold / MyHp / Turn / X / Y / 参数…）在条件里按公式实时求值。
+    /// 这些公式生成期折不出初值，变量页此前会按 0 复位；于是「变量值 &gt;= N」永远不成立。
+    /// 常量初值（例如 cnt = 2）仍读存储值，不能把可写的计数器变成恒等于初值。
+    /// </summary>
+    private static string? DynamicVarFormulaExpr(CharacterProfile p, VarSpec v, string playerExpr, string selfExpr,
+        string? targetExpr, string? varOwnerExpr, HashSet<string> visiting)
+    {
+        if (ForgeVarsGen.TryInitialValue(p, v, out _)) return null;
+        if (!visiting.Add(v.Name)) return null;
+        try
+        {
+            string formula = EffectSpec.FormulaText(v.Formula);
+            if (formula.Length == 0) return null;
+            var root = ForgeFormula.TryParse(formula, out _);
+            if (root is null) return null;
+            var fallback = ForgeFormula.InlineResolver(p, playerExpr, selfExpr, targetExpr, varOwnerExpr);
+            string? expr = ForgeFormula.Emit(root, id =>
+            {
+                var other = p.Variables.FirstOrDefault(x => x is not null
+                    && string.Equals((x.Name ?? "").Trim(), id, StringComparison.Ordinal));
+                if (other is not null)
+                {
+                    string? live = DynamicVarFormulaExpr(p, other, playerExpr, selfExpr, targetExpr, varOwnerExpr, visiting);
+                    if (live is not null) return live;
+                }
+                return fallback(id);
+            }, out _);
+            return string.IsNullOrWhiteSpace(expr) ? null : expr;
+        }
+        finally
+        {
+            visiting.Remove(v.Name);
+        }
+    }
+
+    /// <summary>
     /// 条件表达式里要引用的「工具战斗计数器」类名（敌人死亡 / 预见次数）。
     /// 条件生成这一步拿不到 <see cref="CharacterProfile"/>，所以优先用生成期的 <see cref="_formulaOwner"/>，
     /// 退回 <see cref="Naming.AmbientCombatCountersClass"/>（两条路都指向同一个类名）。
@@ -1408,6 +1444,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 string expr = vr.Private
                     ? $"{varClass}.Get_{name}({ownerCreature})"
                     : $"{varClass}.{name}";
+                // V0.3.238：公式含运行时读数的变量在条件里实时求值（否则兜底初值 0，条件永远不成立）。
+                string? live = DynamicVarFormulaExpr(varProfile, vr, player, ownerCreature,
+                    inOnPlay ? "cardPlay.Target" : null, ownerCreature, new HashSet<string>(StringComparer.Ordinal));
+                if (live is not null) expr = $"({live})";
                 varExprs.Add((name, expr, vr.Private));
             }
         }
