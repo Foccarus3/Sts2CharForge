@@ -533,6 +533,9 @@ public static class CustomPowerGen
     /// 老路（null）逐字不变。用法见 <see cref="Source"/>（每个钩子发之前设，发完清）。
     /// </summary>
     [ThreadStatic] private static string? _graphBody;
+    // V0.3.239：当前钩子里的 choiceContext 能不能被重新赋值成 BlockingPlayerChoiceContext。
+    // 只有签名给的参数 / 自动补的 base 类型局部变量可以；var choiceContext = new HookPlayerChoiceContext(...) 不行。
+    [ThreadStatic] private static bool _choiceContextCanReassignToBlocking;
 
     /// <summary>
     /// 「要和其他时机同时成立」（用户要求）：包一层「等所有参与时机都成立过才跑」。
@@ -697,9 +700,13 @@ public static class CustomPowerGen
             // 选牌会往队列里排一个 hook action，而当前敌方动作/遗物钩子正在等这次选牌结束 → 两边互相等，卡死。
             // 本体 BlockingPlayerChoiceContext 的注释点名了这种「敌人回合里要让玩家选牌」的场景：用阻塞式当场等选完。
             // 玩家回合仍保留引擎上下文（联机需要它把选牌排进同步队列）。
-            if (__enemyTurnPossible)
+            // V0.3.239：只有 choiceContext 真是可写的 base 类型（PlayerChoiceContext / 参数）才生成兜底。
+            // 签名没给 context 且自动补的是 var choiceContext = new HookPlayerChoiceContext(...) 时，
+            // ??= 会因两种类型不能互转报 CS0019；完全没有这个变量时报 CS0103。
+            if (__enemyTurnPossible && _choiceContextCanReassignToBlocking)
                 w.Line("if (base.Owner.CombatState?.CurrentSide == CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext();   // 敌人回合选牌：阻塞式，避免排队等不到而卡死");
-            w.Line("choiceContext ??= new BlockingPlayerChoiceContext();   // 玩家回合 / 没有引擎上下文时的兜底");
+            if (_choiceContextCanReassignToBlocking)
+                w.Line("choiceContext ??= new BlockingPlayerChoiceContext();   // 玩家回合 / 没有引擎上下文时的兜底");
         }
 
         // 插件触发时机（别名）：先把清单里那句额外守卫落下来（只落一次，落完就清）
@@ -1329,9 +1336,16 @@ public static class CustomPowerGen
         w.Line();
         w.Line($"// ===== 触发时机：{when}（插件自定义钩子 {plug.Hook}）=====");
         w.Open(CSharpCodeGen.OverrideModifier(sig) + " override " + sig);   // V0.3.147：protected 钩子别写成 public（CS0507）
-        // 签名里声明了 choiceContext 才补它（否则会 CS0103 / 多余的局部变量）
-        if (sig.Contains("PlayerChoiceContext choiceContext", StringComparison.Ordinal))
-            EmitChoiceContextBootstrap(w, kind, items);
+        // V0.3.239：签名里声明了 choiceContext 就用它（只有 base 类型 PlayerChoiceContext 能拿 Blocking 赋值）；
+        // 没有这个变量、但效果需要它时按本体做法补一个局部 context（否则会 CS0103）。
+        bool sigHasCtx = System.Text.RegularExpressions.Regex.IsMatch(sig,
+            @"\b[A-Za-z_][A-Za-z0-9_.]*\??\s+choiceContext\b");
+        bool sigHasBaseCtx = System.Text.RegularExpressions.Regex.IsMatch(sig,
+            @"\bPlayerChoiceContext\??\s+choiceContext\b");
+        if (!sigHasCtx)
+            EmitChoiceContextBootstrap(w, kind, items, forceNoHookContext: true);
+        else
+            _choiceContextCanReassignToBlocking = sigHasBaseCtx;
         if (!string.IsNullOrWhiteSpace(plug.Guard))
         {
             w.Line(plug.Guard.Trim());
@@ -1365,6 +1379,8 @@ public static class CustomPowerGen
             kind = plugTr.Hook.Trim();
             _pendingPluginGuard = string.IsNullOrWhiteSpace(plugTr.Guard) ? null : plugTr.Guard.Trim();
         }
+        // 默认看这个本体钩子的签名有没有 PlayerChoiceContext 参数；没有签名的会在下面 bootstrap 里按实际声明更新。
+        _choiceContextCanReassignToBlocking = TriggerHasChoiceContext(kind);
         w.Line();
         w.Line($"// ===== 触发时机：{when} =====");
 
@@ -1834,7 +1850,8 @@ public static class CustomPowerGen
         // 再排队一个 hook action 等选牌，会和当前还没结束的敌方动作互相等待 → 卡死。
         // 玩家回合仍保留引擎上下文（联机要靠它同步选牌）；这里的判断和 EmitItemsWithAmountGate 的同款。
         bool __graphPicks = _graphBody is not null && _graphBody.Contains("CardSelectCmd", StringComparison.Ordinal);
-        if ((__graphPicks || OpensCardSelection(new[] { t })) && MayRunOnEnemyTurn(t.Kind))
+        if ((__graphPicks || OpensCardSelection(new[] { t })) && MayRunOnEnemyTurn(t.Kind)
+            && _choiceContextCanReassignToBlocking)
         {
             w.Line("if (base.Owner.CombatState?.CurrentSide == CombatSide.Enemy) choiceContext = new BlockingPlayerChoiceContext();   // 敌人回合选牌：改用阻塞式，避免卡死");
             w.Line("choiceContext ??= new BlockingPlayerChoiceContext();");
@@ -2009,9 +2026,14 @@ public static class CustomPowerGen
     /// 所以「敌人回合开始时造成伤害 / 上状态」这类效果也能正常用（不造的话会 CS0103）。
     /// roomInScope = 钩子里有 CombatRoom 的那几条：那种地方卡牌奖励走 room.AddExtraReward，不需要 choiceContext。
     /// </summary>
-    private static void EmitChoiceContextBootstrap(CodeWriter w, string kind, IEnumerable<PowerTriggerSpec> items, bool roomInScope = false)
+    private static void EmitChoiceContextBootstrap(CodeWriter w, string kind, IEnumerable<PowerTriggerSpec> items,
+        bool roomInScope = false, bool forceNoHookContext = false)
     {
-        if (TriggerHasChoiceContext(kind)) return;
+        if (!forceNoHookContext && TriggerHasChoiceContext(kind))
+        {
+            _choiceContextCanReassignToBlocking = true;   // 钩子签名给的 PlayerChoiceContext 参数
+            return;
+        }
         bool graphPicks = _graphBody is not null && _graphBody.Contains("CardSelectCmd", StringComparison.Ordinal);
         // V0.3.220：锻造图的正文可能直接用 choiceContext（PowerCmd.Apply / CreatureCmd.Damage 等），
         // 但图上的触发时机绑定的是「没有 choiceContext 的本体钩子」（例：敌人回合开始时 AfterSideTurnStart）。
@@ -2021,11 +2043,16 @@ public static class CustomPowerGen
         // 只对**图纸正文**这条换 Blocking：其它钩子的文本保持原样（老断言 / 回读都靠它）
         if (!graphPicks && !graphNeedsContext
             && !items.Any(t => t.Effects.Any(x => NeedsChoiceContext(x) && !(roomInScope && x.Kind == "CardReward"))))
+        {
+            _choiceContextCanReassignToBlocking = false;
             return;
+        }
         // ⚠ 必须和下面 EmitItemsWithAmountGate 里那句 `choiceContext = new Blocking...` 判据一致：
         // 否则先 `var ...Hook...` 再赋 Blocking 会 CS0029（探针真编译抓到的）。
         bool itemsPick = OpensCardSelection(items as IReadOnlyList<PowerTriggerSpec> ?? items.ToList());
-        EmitChoiceContextBootstrapRaw(w, blocking: graphPicks || itemsPick);
+        bool blocking = graphPicks || itemsPick;
+        EmitChoiceContextBootstrapRaw(w, blocking: blocking);
+        _choiceContextCanReassignToBlocking = blocking;   // blocking=true 时声明的是 base 类型 PlayerChoiceContext
     }
 
     /// <summary>无条件造一个 choiceContext（调用方自己判断要不要）。衰减那一段（见 <see cref="EmitDecay"/>）也用它。</summary>

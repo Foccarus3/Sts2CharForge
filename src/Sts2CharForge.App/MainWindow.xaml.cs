@@ -20392,6 +20392,40 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		string combatEndSrc = CustomPowerGen.Source(combatEndProf, combatEndPower, combatEndProf.CustomPowers.Count - 1);
 		Check("V0.3.235：战斗结束的全局删牌不生成 choiceContext 守卫",
 			!combatEndSrc.Contains("choiceContext", StringComparison.Ordinal), "战斗结束没有 choiceContext");
+		// V0.3.239：插件自定义签名的 BeforeCardPlayed（没有 choiceContext 参数）里有选牌时，
+		// 不能只生成 choiceContext ??= 而没有任何声明（CS0103）；要自动补一个 base 类型 Blocking 上下文。
+		{
+			var pluginTriggers = typeof(Sts2CharForge.Core.Plugins.PluginRegistry)
+				.GetField("_triggersById", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)?
+				.GetValue(null) as Dictionary<string, Sts2CharForge.Core.Plugins.PluginTriggerSpec>;
+			if (pluginTriggers is not null)
+			{
+				pluginTriggers["UiCheckBeforeHook239"] = new Sts2CharForge.Core.Plugins.PluginTriggerSpec
+				{
+					Id = "UiCheckBeforeHook239", Display = "自检打出前自定义钩子",
+					Hook = "BeforeCardPlayed", Signature = "async Task BeforeCardPlayed(CardPlay cardPlay)", HasChoiceContext = false,
+				};
+				try
+				{
+					var customHookProf = ProfileFactory.Sample();
+					var customHookPower = new CustomPowerSpec { Name = "自检自定义钩子选牌", ClassName = "UiCheckBeforeCustomPick239", Enabled = true };
+					var customHookTrig = new PowerTriggerSpec { Kind = "UiCheckBeforeHook239" };
+					customHookTrig.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, SelectPile = "Hand", CardPick = "Chosen", TargetSide = "Self" });
+					customHookPower.Triggers.Add(customHookTrig);
+					customHookProf.CustomPowers.Add(customHookPower);
+					string customHookSrc = CustomPowerGen.Source(customHookProf, customHookPower, customHookProf.CustomPowers.Count - 1);
+					Check("V0.3.239：无 choiceContext 参数的自定义 BeforeCardPlayed 选牌会自动补 base 类型上下文（不再 CS0103 / CS0019）",
+						customHookSrc.Contains("BeforeCardPlayed(CardPlay cardPlay)", StringComparison.Ordinal)
+						&& customHookSrc.Contains("PlayerChoiceContext choiceContext = new MegaCrit.Sts2.Core.GameActions.Multiplayer.BlockingPlayerChoiceContext();", StringComparison.Ordinal)
+						&& !customHookSrc.Contains("var choiceContext = new MegaCrit.Sts2.Core.GameActions.Multiplayer.HookPlayerChoiceContext", StringComparison.Ordinal),
+						"补了 base 类型 context");
+				}
+				finally
+				{
+					pluginTriggers.Remove("UiCheckBeforeHook239");
+				}
+			}
+		}
 		// V0.3.236：随机生成 / 变化的候选池，单人不能抽到多人卡，也不能抽到初始卡（自定义组 / 关键词池同样过滤）
 		var spawnFilterProf = ProfileFactory.Sample();
 		spawnFilterProf.CardGroups.Clear();
