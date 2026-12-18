@@ -169,6 +169,7 @@ public static class ForgeEffectBridge
             SpawnPick = Canonical(node.Get("SpawnPick"), "Fixed", "Fixed", "Random"),
             SpawnChosen = node.GetFlag("SpawnChosen"),
             SpawnFilter = (node.Get("SpawnFilter") ?? "").Trim(),
+            SpawnRarity = (node.Get("SpawnRarity") ?? "").Trim(),
             SpawnUpgraded = node.GetFlag("SpawnUpgraded"),
             SpawnFree = node.GetFlag("SpawnFree"),
             SpawnFreeThisTurn = node.GetFlag("SpawnFreeThisTurn"),
@@ -251,6 +252,8 @@ public static class ForgeEffectBridge
                 e.SpawnFilter = bound.SpawnFilter;
             if ((e.ScopeCardId ?? "").Trim().Length == 0 && bound.HasScopeCardId)
                 e.ScopeCardId = bound.ScopeCardId;
+            if ((e.SpawnRarity ?? "").Trim().Length == 0 && !string.IsNullOrWhiteSpace(bound.SpawnRarity))
+                e.SpawnRarity = bound.SpawnRarity;
         }
         return e;
     }
@@ -284,6 +287,7 @@ public static class ForgeEffectBridge
         node.SetField("SpawnPick", string.Equals(e.SpawnPick, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Fixed");
         node.SetField("SpawnChoice", e.SpawnChoice.ToString("0.####", CultureInfo.InvariantCulture));
         node.SetField("SpawnFilter", (e.SpawnFilter ?? "").Trim());
+        node.SetField("SpawnRarity", (e.SpawnRarity ?? "").Trim());
         node.SetField("SpawnChosen", e.SpawnChosen ? "1" : "0");
         node.SetField("SpawnUpgraded", e.SpawnUpgraded ? "1" : "0");
         node.SetField("SpawnFree", e.SpawnFree ? "1" : "0");

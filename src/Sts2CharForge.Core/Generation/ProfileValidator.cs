@@ -3841,6 +3841,12 @@ public static class ProfileValidator
             // 两套共用同一个 SpawnFilter 字段和同一份选项表，所以检查也只有一份（措辞按当前是哪一套换）。
             bool spawnScope = e.UsesSpawnOptions && e.IsSpawnRandom;
             bool cardScope = e.HasCardScope;
+            // V0.3.237：生成 / 变化的稀有度限定
+            if (!string.IsNullOrWhiteSpace(e.SpawnRarity) && !EffectCatalog.IsSpawnRarity(e.SpawnRarity))
+                issues.Add(new("错误", $"{owner} 的「{kind.Display}」稀有度限定认不出来：{e.SpawnRarity}（可选：不限 / 普通 / 罕见 / 稀有）。"));
+            else if (!string.IsNullOrWhiteSpace(e.SpawnRarity) && (!e.UsesSpawnOptions || !e.IsSpawnRandom))
+                issues.Add(new("提示", $"{owner} 的「{kind.Display}」填了稀有度限定「{e.SpawnRarityZh}」，"
+                    + "但它只在「生成 / 变化卡牌的取卡方式 = 按范围随机」时生效 —— 这条会被忽略。"));
             if ((spawnScope || cardScope) && EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
             {
                 bool byGroup = EffectCatalog.IsCardGroupFilter(e.SpawnFilter);

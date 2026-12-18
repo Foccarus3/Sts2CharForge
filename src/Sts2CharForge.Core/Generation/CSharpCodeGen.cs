@@ -1969,6 +1969,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             SpawnCardId = e.SpawnCardId,
             CardPick = e.CardPick,
             SpawnFilter = e.SpawnFilter,
+            SpawnRarity = e.SpawnRarity,
             // V0.2.170：取卡方式四档 / 取几张四档 / 生成出来的卡怎么处理
             SpawnPick = e.SpawnPick,
             SpawnChoice = e.SpawnChoice,
@@ -7795,6 +7796,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static string SpawnMarker(EffectSpec e, bool withKind = false) =>
         $"// CET:SpawnPick={e.SpawnPick} CET:SpawnFilter={(string.IsNullOrWhiteSpace(e.SpawnFilter) ? "-" : e.SpawnFilter)}"
         + $" CET:SpawnChoice={(int)Math.Max(1m, e.SpawnChoice)}"
+        // V0.3.237：稀有度限定。默认（不限）不写，老存档标记行逐字不变。
+        + (!string.IsNullOrWhiteSpace(e.SpawnRarity) ? $" CET:SpawnRarity={e.SpawnRarity.Trim()}" : "")
         + $" CET:SpawnUp={(e.SpawnUpgraded ? 1 : 0)} CET:SpawnFree={(e.SpawnFree ? 1 : 0)}"
         + $" CET:SpawnFreeTurn={(e.SpawnFreeThisTurn ? 1 : 0)} CET:SpawnUpTurn={(e.SpawnUpgradedThisTurn ? 1 : 0)}"
         // 「范围界定」（需求 ③）的标记行只多带一个种类：这种标记是给选牌类效果写的，
@@ -8211,7 +8214,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 名单里如果含初始卡或多人卡，原来会原样被抽中。所以所有来源统一再加一层运行时筛选：
         //   · IsAllowedInRun：单人过滤 MultiplayerOnly、多人过滤 SingleplayerOnly（含 Blitz 限制）；
         //   · 不在角色初始牌组里：初始卡（哪怕被加进了自定义组 / 关键词组）不参与随机生成或变化。
-        string allowed = $"c => c.IsAllowedInRun({owner}.RunState) && !{owner}.Character.StartingDeck.Any(s => s.Id == c.Id)";
+        // V0.3.237：随机生成的稀有度限定（不限 / 普通 / 罕见 / 稀有）。空串 = 不限。
+        string rarity = (e.SpawnRarity ?? "").Trim() switch
+        {
+            "Common" => " && c.Rarity == CardRarity.Common",
+            "Uncommon" => " && c.Rarity == CardRarity.Uncommon",
+            "Rare" => " && c.Rarity == CardRarity.Rare",
+            _ => "",
+        };
+        string allowed = $"c => c.IsAllowedInRun({owner}.RunState) && !{owner}.Character.StartingDeck.Any(s => s.Id == c.Id){rarity}";
         // 自定义关键词 / 组：直接列出那一组牌的类
         if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
         {

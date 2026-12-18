@@ -528,6 +528,7 @@ public sealed class EffectSpec : SpecBase
                 // 不通知的话：把「效果种类」改成「生成卡牌」时那几行**不会出现**（用户报过「找不到在哪限定范围」）。
                 Raise(nameof(UsesSpawnOptions));
                 Raise(nameof(ShowSpawnFilter));
+                Raise(nameof(ShowSpawnRarity));
                 Raise(nameof(ShowSpawnPickHint));
                 Raise(nameof(ShowSpawnChoice));   // 「多选1」那一行的显隐绑的就是它
                 Raise(nameof(ShowCopies));        // 「复制的份数」那一行的显隐绑的就是它
@@ -1067,6 +1068,7 @@ public sealed class EffectSpec : SpecBase
     // ===== 生成 / 变化卡牌：范围限定 + 「生成出来的卡」的附加处理 =====
     private string _spawnPick = "Fixed";
     private string _spawnFilter = "";
+    private string _spawnRarity = "";
     // 「多选1（候选张数）」：1 = 直接生成；> 1 = 抽这么多张候选让玩家挑 1 张
     private decimal _spawnChoice = 1m;
     private bool _spawnUpgraded, _spawnFree, _spawnFreeThisTurn, _spawnUpgradedThisTurn;
@@ -1087,6 +1089,7 @@ public sealed class EffectSpec : SpecBase
             {
                 Raise(nameof(IsSpawnRandom));
                 Raise(nameof(ShowSpawnFilter));   // 「范围限定」那一行的显隐绑的是它（不通知就不会出现）
+                Raise(nameof(ShowSpawnRarity));
                 Raise(nameof(ShowSpawnPickHint));
                 Raise(nameof(ShowSpawnChoice));   // 「多选1」只在「按范围随机」时出现
                 Raise(nameof(Display));
@@ -1107,6 +1110,27 @@ public sealed class EffectSpec : SpecBase
         get => _spawnFilter;
         set { if (Set(ref _spawnFilter, value ?? "")) { Raise(nameof(SpawnFilterZh)); Raise(nameof(HasCardScope)); Raise(nameof(Display)); } }
     }
+
+    /// <summary>
+    /// V0.3.237：随机生成 / 变化时的稀有度限定：空 = 不限；Common / Uncommon / Rare。
+    /// 只对「按范围随机」的候选池生效。
+    /// </summary>
+    public string SpawnRarity
+    {
+        get => _spawnRarity;
+        set
+        {
+            string v = (value ?? "").Trim();
+            if (Set(ref _spawnRarity, v))
+            {
+                Raise(nameof(SpawnRarityZh));
+                Raise(nameof(Display));
+            }
+        }
+    }
+
+    [JsonIgnore]
+    public string SpawnRarityZh => EffectCatalog.SpawnRarityZh(SpawnRarity);
 
     /// <summary>范围限定的中文（界面 / 描述里用）。</summary>
     [JsonIgnore]
@@ -1804,6 +1828,10 @@ public sealed class EffectSpec : SpecBase
     /// <summary>「范围限定」那一行要不要显示（只有「按范围随机」才有意义）。</summary>
     [JsonIgnore]
     public bool ShowSpawnFilter => ShowSpawnPickRow && IsSpawnRandom;
+
+    /// <summary>「稀有度（随机出什么）」那一行：只有按范围随机才显示。</summary>
+    [JsonIgnore]
+    public bool ShowSpawnRarity => EffectFieldPolicy.UsesSpawnPick(Kind) && IsSpawnRandom;
 
     /// <summary>「指定卡」时在下面提示一句「范围限定」在哪（用户报过「找不到在哪限定范围」）。</summary>
     [JsonIgnore]

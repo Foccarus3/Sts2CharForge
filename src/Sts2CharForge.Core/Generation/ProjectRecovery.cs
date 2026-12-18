@@ -1144,6 +1144,7 @@ public static class ProjectRecovery
             {
                 e.SpawnPick = pendingSpawn.SpawnPick;
                 e.SpawnFilter = pendingSpawn.SpawnFilter;
+                e.SpawnRarity = pendingSpawn.SpawnRarity;
                 e.SpawnChoice = pendingSpawn.SpawnChoice;
                 e.SpawnUpgraded = pendingSpawn.SpawnUpgraded;
                 e.SpawnFree = pendingSpawn.SpawnFree;
@@ -1550,6 +1551,7 @@ public static class ProjectRecovery
                     {
                         SpawnPick = spawnPick,
                         SpawnFilter = flt is null or "-" ? "" : flt,
+                        SpawnRarity = Match(line, @"CET:SpawnRarity=(\w+)") ?? "",
                         SpawnChoice = choice is not null && int.TryParse(choice, out int ch) && ch > 1 ? ch : 1m,
                         SpawnUpgraded = line.Contains("CET:SpawnUp=1", StringComparison.Ordinal),
                         SpawnFree = line.Contains("CET:SpawnFree=1", StringComparison.Ordinal),

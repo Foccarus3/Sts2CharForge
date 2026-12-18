@@ -584,6 +584,10 @@ public static class ForgeGraphCatalog
         new ForgeFieldOption("Exhaust", "消耗牌堆"),
     };
 
+    /// <summary>V0.3.237：随机生成 / 变化时的稀有度限定。</summary>
+    public static IReadOnlyList<ForgeFieldOption> SpawnRarityPicks { get; } =
+        EffectCatalog.SpawnRarityOptions.Select(o => new ForgeFieldOption(o.Id, o.Display)).ToList();
+
     /// <summary>
     /// 【效果】模块上「从哪里选牌」那一栏的候选 —— **直接复用「卡牌」页那份**
     ///（<see cref="EffectCatalog.SelectPiles"/>：手牌 / 抽牌堆 / 弃牌堆 / 消耗牌堆 / 牌顶），
@@ -899,6 +903,10 @@ public static class ForgeGraphCatalog
                     "限定「哪一类牌」：减少卡牌费用 / 消耗 / 丢弃 / 升级 / 给关键词 / 抽牌类效果都用它。"
                     + "攻击 / 技能 / 能力按类型，诅咒 / 状态按稀有度；「自定义关键词：…」= 把某个关键词当成一套卡的组；"
                     + "「组：…」= 你在「组」页建的那一组。留空 = 不限。", null, ""),
+                // V0.3.237（用户要求）：生成 / 变化随机池再选稀有度（不限 / 普通 / 罕见 / 稀有）。
+                new ForgeNodeField("SpawnRarity", "稀有度（随机生成 / 变化出来的卡）", ForgeFieldType.Pick,
+                    "只在「按范围随机」的池子里筛：不限（默认）/ 普通（Common）/ 罕见（Uncommon）/ 稀有（Rare）。"
+                    + "留空 = 不限。", SpawnRarityPicks, ""),
                 new ForgeNodeField("CostDownThisTurn", "只持续本回合（减少卡牌费用用）", ForgeFieldType.Check,
                     "不勾 = 本场战斗一直有效（像本体「腐化」）；勾上 = 玩家回合结束时自动撤掉。", null, ""),
                 // V0.2.212（用户问「放置卡牌怎么选择放在哪里」）：这两栏以前**只有卡牌 / 遗物 / 药水 / 状态页

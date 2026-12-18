@@ -71,6 +71,7 @@ public static class EffectFieldUsage
         new("BoostStat", "强化什么", s => { s.SpawnCardId = "<card>"; s.BoostStat = "Block"; }),
         new("SpawnPick", "取卡方式", s => { s.SpawnPick = "Random"; s.SpawnCardId = ""; }),
         new("SpawnFilter", "范围限定 / 范围界定", s => { s.SpawnPick = "Random"; s.SpawnFilter = "Attack"; }),
+        new("SpawnRarity", "生成 / 变化的稀有度", s => { s.SpawnPick = "Random"; s.SpawnRarity = "Rare"; }),
         new("SpawnChosen", "从范围里自己挑", s => { s.SpawnPick = "Random"; s.SpawnChosen = true; }),
         new("SpawnChoice", "多选1", s => { s.SpawnPick = "Random"; s.SpawnChoice = 121m; }),
         new("SpawnUpgraded", "附加处理：升级", s => { s.SpawnPick = "Random"; s.SpawnUpgraded = true; }),

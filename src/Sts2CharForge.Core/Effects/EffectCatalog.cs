@@ -2000,6 +2000,25 @@ public static class EffectCatalog
     };
 
     /// <summary>
+    /// V0.3.237：「生成 / 变化卡牌」随机池的稀有度限定：不限 / 普通 / 罕见 / 稀有。
+    /// 空串 = 不限（默认，老存档生成文本不变）。
+    /// </summary>
+    public static IReadOnlyList<RarityOption> SpawnRarityOptions { get; } = new[]
+    {
+        new RarityOption("", "不限"),
+        new RarityOption("Common", "普通"),
+        new RarityOption("Uncommon", "罕见"),
+        new RarityOption("Rare", "稀有"),
+    };
+
+    public static bool IsSpawnRarity(string? id) =>
+        string.IsNullOrWhiteSpace(id) || SpawnRarityOptions.Any(o => string.Equals(o.Id, id.Trim(), StringComparison.Ordinal));
+
+    public static string SpawnRarityZh(string? id) =>
+        SpawnRarityOptions.FirstOrDefault(o => string.Equals(o.Id, (id ?? "").Trim(), StringComparison.Ordinal))?.Display
+        ?? (string.IsNullOrWhiteSpace(id) ? "不限" : id!.Trim());
+
+    /// <summary>
     /// 「获得药水」（需求 ⑨）是「指定药水」还是「随机药水」。
     /// 单独一份、不复用 <see cref="SpawnPicks"/>：那一份的文案是「用上面的「目标卡」」，
     /// 套到药水上会指错栏位（「目标药水」那一行在效果面板里的位置不一样）。

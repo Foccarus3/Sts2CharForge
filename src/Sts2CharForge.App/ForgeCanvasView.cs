@@ -773,6 +773,7 @@ public sealed class ForgeCanvasView : Grid
         // V0.2.250（用户问「这个范围怎么不能选组或者特定关键词」）：【效果】模块的「范围」只在**真的读它**的
         // 那几档上出现（判据和「卡牌」页「范围界定」那一行同一份）；「只持续本回合」只有「减少卡牌费用」用。
         "SpawnFilter" => Core.Effects.EffectFieldPolicy.UsesCardScopeFilter(effectKind),
+        "SpawnRarity" => Core.Effects.EffectFieldPolicy.UsesSpawnPick(effectKind),
         "CostDownThisTurn" => string.Equals(effectKind, "CostDown", StringComparison.Ordinal),
         // 「增益 / 减益」那一栏不藏：它是可搜索下拉，而且「临时增益 / 清除状态」等好几种都要看它，
         // 这里宁可贵一点也不要让用户找不到自己在哪选状态。
@@ -1184,6 +1185,7 @@ public sealed class ForgeCanvasView : Grid
             // V0.2.250（用户问「这个范围怎么不能选组或者特定关键词」）：【效果】模块新加的「范围」一栏，
             // 判据和画布上那份 EffectFieldApplies 同一套（EffectFieldPolicy.UsesCardScopeFilter）。
             "SpawnFilter" => Core.Effects.EffectFieldPolicy.UsesCardScopeFilter(effectKind),
+            "SpawnRarity" => Core.Effects.EffectFieldPolicy.UsesSpawnPick(effectKind),
             "CostDownThisTurn" => string.Equals(effectKind, "CostDown", StringComparison.Ordinal),
             _ => false,
         };

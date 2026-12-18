@@ -1053,6 +1053,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// 关键词是配置里随时能改的，所以这里每次都重新取一份（绑的是窗口属性，改完关键词 Raise 一下就行）。
 	/// </summary>
 	public IReadOnlyList<SpawnFilterOption> SpawnFilters => EffectCatalog.SpawnFiltersFor(_profile);
+	/// <summary>V0.3.237：「生成 / 变化卡牌」随机池的稀有度限定（不限 / 普通 / 罕见 / 稀有）。</summary>
+	public IReadOnlyList<RarityOption> SpawnRarityOptions => EffectCatalog.SpawnRarityOptions;
 	/// <summary>
 	/// V0.2.247（用户要求「上一张打出的牌带有某关键词」）那个下拉的候选：**只列本体的 7 个**。
 	/// 自定义关键词不在这个下拉里 —— 本体 CardKeyword 是封闭枚举，模组加不了新值；
@@ -20415,6 +20417,29 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("V0.3.236：随机变化卡牌的组池也按当前模式 / 初始牌组过滤",
 			spawnFilterTransSrc.Contains("c.IsAllowedInRun(base.Owner.RunState)", StringComparison.Ordinal)
 			&& spawnFilterTransSrc.Contains("!base.Owner.Character.StartingDeck.Any(s => s.Id == c.Id)", StringComparison.Ordinal), "变化池有过滤");
+		// V0.3.237：生成 / 变化的随机池可选稀有度（不限 / 普通 / 罕见 / 稀有）。
+		Check("V0.3.237：稀有度候选只有 不限 / 普通 / 罕见 / 稀有 四档，且默认不限",
+			EffectCatalog.SpawnRarityOptions.Select(o => o.Id).SequenceEqual(new[] { "", "Common", "Uncommon", "Rare" })
+			&& EffectCatalog.SpawnRarityOptions.Select(o => o.Display).SequenceEqual(new[] { "不限", "普通", "罕见", "稀有" })
+			&& new EffectSpec { Kind = "GenerateCard", SpawnPick = "Random" }.SpawnRarity == "",
+			string.Join("/", EffectCatalog.SpawnRarityOptions.Select(o => o.Display)));
+		var rarityGen = new CardSpec { Name = "自检稀有度生成", ClassName = "UiCheckRarityGen", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		rarityGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Attack", SpawnRarity = "Uncommon", SpawnTo = "Hand", TargetSide = "Self" });
+		spawnFilterProf.Cards.Add(rarityGen);
+		string rarityGenSrc = CSharpCodeGen.CardSource(spawnFilterProf, rarityGen, spawnFilterProf.Cards.Count - 1);
+		Check("V0.3.237：随机生成按稀有度过滤（Uncommon），且写进回读标记",
+			rarityGenSrc.Contains("c.Rarity == CardRarity.Uncommon", StringComparison.Ordinal)
+			&& rarityGenSrc.Contains("CET:SpawnRarity=Uncommon", StringComparison.Ordinal)
+			&& rarityGen.Effects[0].ShowSpawnRarity
+			&& !new EffectSpec { Kind = "GenerateCard", SpawnPick = "Fixed" }.ShowSpawnRarity
+			&& !new EffectSpec { Kind = "Damage", SpawnPick = "Random" }.ShowSpawnRarity, "生成按稀有度过滤");
+		var rarityTrans = new CardSpec { Name = "自检稀有度变化", ClassName = "UiCheckRarityTrans", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		rarityTrans.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Skill", SpawnRarity = "Rare", SelectPile = "Hand", CardPick = "Random", TargetSide = "Self" });
+		spawnFilterProf.Cards.Add(rarityTrans);
+		string rarityTransSrc = CSharpCodeGen.CardSource(spawnFilterProf, rarityTrans, spawnFilterProf.Cards.Count - 1);
+		Check("V0.3.237：随机变化也按稀有度过滤（Rare）",
+			rarityTransSrc.Contains("c.Rarity == CardRarity.Rare", StringComparison.Ordinal)
+			&& rarityTransSrc.Contains("CET:SpawnRarity=Rare", StringComparison.Ordinal), "变化按稀有度过滤");
 		// V0.3.233：遗物的触发次数限制不能在任何生物的掉血 / 回血钩子入口先扣（否则敌人掉血就把次数用光）。
 		var relicLimitProf = ProfileFactory.Sample();
 		var relicLimitSpec = new RelicSpec
@@ -37364,6 +37389,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnPickRow, "SpawnPick", "取卡方式"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k) || EffectFieldPolicy.UsesCardScopeFilter(k),
 						s => s.ShowSpawnFilter || s.ShowCardScopeFilter, "SpawnFilter", "范围限定 / 范围界定"),
+					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnRarity, "SpawnRarity", "稀有度"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnChosen, "SpawnChosen", "从范围里自己挑"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnChoice, "SpawnChoice", "多选1"),
 					// V0.2.231：只有「播放音频文件」读它（勾了才改生成 —— 走 cs/ForgeSfx.cs）
@@ -37413,7 +37439,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				// TextBlock + ComboBox（没有外层 Grid），随机允许重复是 CheckBox，只收 Panel 会漏。
 				var fxPanelPaths = CollectBoundPaths(SelectTabRoot("卡牌"));
 				foreach (string path in new[] { "ShowTargetSideRow", "ShowPowerRow", "ShowTargetCardRow", "ShowSpawnToRow",
-					"ShowCardPickRow", "ShowUpgradeAmountRow", "ShowCountModeRow", "ShowSpawnPickRow", "ShowAllowDuplicatesRow" })
+					"ShowCardPickRow", "ShowUpgradeAmountRow", "ShowCountModeRow", "ShowSpawnPickRow", "ShowSpawnRarity", "ShowAllowDuplicatesRow" })
 					Check($"V0.2.150：（界面）卡牌页有一行的显隐绑在 {path} 上", fxPanelPaths.Contains(path), "在");
 
 				// ===== V0.2.220：抽牌 / 拿牌时「为抽到的牌加永久 / 临时关键词」（用户要求）=====

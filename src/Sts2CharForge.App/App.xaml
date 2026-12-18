@@ -800,6 +800,17 @@
                                   DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding SpawnFilter}"
                                   ToolTip="攻击 / 技能 / 能力按牌的类型挑；诅咒 / 状态从那两个本体卡池 + 你自己的卡池里挑（你自己的诅咒 / 状态牌也在候选里）；下面「自定义关键词：…」那些 = 把某个自定义关键词当成一套**卡的组**，只从带这个关键词的牌里出（这一组牌在卡牌页勾关键词就能改）。"/>
                     </Grid>
+                    <!-- V0.3.237：生成 / 变化随机池的稀有度限定（不限 / 普通 / 罕见 / 稀有） -->
+                    <Grid Visibility="{Binding ShowSpawnRarity, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="稀有度（随机出什么）" Style="{StaticResource Label}" MinWidth="96"/>
+                        <ComboBox Grid.Column="1" Style="{StaticResource Pick}"
+                                  ItemsSource="{Binding SpawnRarityOptions, RelativeSource={RelativeSource AncestorType=Window}}"
+                                  DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding SpawnRarity}"
+                                  ToolTip="随机生成 / 变化出来的卡只从这个稀有度里抽：不限 / 普通（Common）/ 罕见（Uncommon）/ 稀有（Rare）。和「范围限定」一起用时两个条件同时满足。"/>
+                    </Grid>
                     <!-- 范围界定（需求 ③）：**选牌类**效果（消耗 / 丢弃 / 升级 / 给关键词 / 复制 / 重放 /
                          回合结束自动打出 / 从三摞牌拿牌 / 预见）也限定「只对哪一类牌 / 哪一组牌动手」。
                          和上面「范围限定」共用同一份候选（MainWindow.SpawnFilters）与同一个 SpawnFilter 字段
