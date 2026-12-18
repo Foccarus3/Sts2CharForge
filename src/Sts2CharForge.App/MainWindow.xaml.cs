@@ -20426,6 +20426,41 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				}
 			}
 		}
+		// V0.3.240：「燃尽诅咒」这类牌：先消耗牌，再用 A（消耗牌堆里的诅咒数）决定伤害次数。
+		// 参数必须在后面那个效果执行前重读，不能用 OnPlay 开头算的旧值。
+		var pileCountProf = ProfileFactory.Sample();
+		pileCountProf.CustomParams.Add(new ParamSpec { Name = "A", Source = "ExhaustCurseCount", Target = "Self" });
+		var pileCountCard = new CardSpec { Name = "自检牌堆计数公式", ClassName = "UiCheckPileCountLive240", CardType = "Attack", Rarity = "Rare", Cost = 1, InCardPool = true };
+		pileCountCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, CardPick = "All", CountMode = "All", SelectPile = "Hand", SpawnFilter = "Curse", TargetSide = "Self" });
+		pileCountCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, CardPick = "All", CountMode = "All", SelectPile = "Discard", SpawnFilter = "Curse", TargetSide = "Self" });
+		pileCountCard.Effects.Add(new EffectSpec { Kind = "Damage", AmountFormula = "6", RepeatFormula = "A", RepeatCount = 1, TargetSide = "AllEnemies" });
+		pileCountProf.Cards.Add(pileCountCard);
+		string pileCountSrc = CSharpCodeGen.CardSource(pileCountProf, pileCountCard, pileCountProf.Cards.Count - 1);
+		int pileCountExhaustAt = pileCountSrc.LastIndexOf("CardCmd.Exhaust(", StringComparison.Ordinal);
+		int pileCountRefreshAt = pileCountSrc.IndexOf("该效果执行前重读", StringComparison.Ordinal);
+		int pileCountHitCountAt = pileCountSrc.IndexOf(".WithHitCount((int)System.Math.Max(0m, __pA))", StringComparison.Ordinal);
+		Check("V0.3.240：先消耗牌再用牌堆计数公式时，效果执行前要重读参数（不能用 OnPlay 开头的旧值）",
+			pileCountExhaustAt >= 0 && pileCountRefreshAt > pileCountExhaustAt && pileCountHitCountAt > pileCountRefreshAt
+			&& pileCountSrc.Contains("__pA = (decimal)(__fgPlayer?.PlayerCombatState?.ExhaustPile?.Cards.Where(__fgC => __fgC.Type == CardType.Curse).Count() ?? 0);", StringComparison.Ordinal),
+			$"Exhaust@{pileCountExhaustAt} < Refresh@{pileCountRefreshAt} < HitCount@{pileCountHitCountAt}");
+		var pileCountSingleCard = new CardSpec { Name = "自检单效果计数公式", ClassName = "UiCheckPileCountSingle240", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+		pileCountSingleCard.Effects.Add(new EffectSpec { Kind = "Damage", AmountFormula = "8 + A * 3", TargetSide = "Enemy" });
+		pileCountProf.Cards.Add(pileCountSingleCard);
+		string pileCountSingleSrc = CSharpCodeGen.CardSource(pileCountProf, pileCountSingleCard, pileCountProf.Cards.Count - 1);
+		Check("V0.3.240：只有一个公式效果的老牌（咒恶拳式）不额外多写重读行",
+			!pileCountSingleSrc.Contains("该效果执行前重读", StringComparison.Ordinal)
+			&& pileCountSingleSrc.Contains("__pA", StringComparison.Ordinal), "没有多余重读");
+		var pileCountCondCard = new CardSpec { Name = "自检条件公式重读", ClassName = "UiCheckPileCondLive240", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		pileCountCondCard.Effects.Add(new EffectSpec { Kind = "ExhaustCard", Amount = 1m, CardPick = "All", CountMode = "All", SelectPile = "Discard", SpawnFilter = "Curse", TargetSide = "Self" });
+		var pileCountCondFx = new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" };
+		pileCountCondFx.Condition.Kind = "HandAtLeast";
+		pileCountCondFx.Condition.AmountFormula = "A";
+		pileCountCondCard.Effects.Add(pileCountCondFx);
+		pileCountProf.Cards.Add(pileCountCondCard);
+		string pileCountCondSrc = CSharpCodeGen.CardSource(pileCountProf, pileCountCondCard, pileCountProf.Cards.Count - 1);
+		Check("V0.3.240：后面效果的条件守卫里用 A 时，也在守卫前重读",
+			pileCountCondSrc.Contains("该效果执行前重读", StringComparison.Ordinal)
+			&& pileCountCondSrc.Contains("手牌", StringComparison.Ordinal), "条件公式也重读");
 		// V0.3.236：随机生成 / 变化的候选池，单人不能抽到多人卡，也不能抽到初始卡（自定义组 / 关键词池同样过滤）
 		var spawnFilterProf = ProfileFactory.Sample();
 		spawnFilterProf.CardGroups.Clear();

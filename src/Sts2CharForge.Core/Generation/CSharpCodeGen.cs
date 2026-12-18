@@ -5270,6 +5270,45 @@ public static class ExtraResourceEnergyCounterDiagPatch
         return ForgeFormula.Emit(root, ForgeFormula.CardResolver(p), out error);
     }
 
+    /// <summary>
+    /// V0.3.240：同一张牌的后续效果会改变牌堆 / 状态时，公式用到的自定义参数要在这个效果执行前重读。
+    /// V0.3.164 只给锻造图的循环每轮重读；卡牌效果列表此前只在 OnPlay 开头算一次 ——
+    /// 例如「燃尽诅咒」先消耗手里 / 抽牌堆 / 弃牌堆的诅咒，最后伤害次数用 A（消耗牌堆诅咒数）时，
+    /// 拿到的却是消耗前的旧值，次数和实际消耗牌堆的诅咒数不一样。
+    /// </summary>
+    private static void EmitCardFormulaParamRefresh(CodeWriter w, CharacterProfile p, EffectSpec e)
+    {
+        if (p.CustomParams.Count == 0) return;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        if (e.UsesAmountFormula) AddIdentifiers(e.AmountFormula);
+        foreach (string key in EffectSpec.CountFormulaKeys)
+            if (e.UsesCountFormula(key)) AddIdentifiers(e.CountFormula(key));
+        if (e.Condition is { } cond)
+        {
+            AddIdentifiers(cond.AmountFormula);
+            AddIdentifiers(cond.Amount2Formula);
+        }
+        if (ids.Count == 0) return;
+        foreach (var param in p.CustomParams)
+        {
+            if (param is null) continue;
+            string n = ParamNames.Normalize(param.Name);
+            if (!ids.Any(id => string.Equals(id, n, StringComparison.OrdinalIgnoreCase))) continue;
+            // 和 EmitCardFormulaPrologue 同一口径：同名变量优先时不声明 / 不重读这个参数。
+            if (p.Variables.Any(v => v is not null
+                && ids.Contains((v.Name ?? "").Trim())
+                && string.Equals((v.Name ?? "").Trim(), n, StringComparison.OrdinalIgnoreCase))) continue;
+            w.Line($"{ForgeFormula.ParamVar(n)} = {ForgeFormula.ParamExpr(param, p)};   // 该效果执行前重读（{n}= {param.Summary}）");
+        }
+
+        void AddIdentifiers(string? formula)
+        {
+            if (string.IsNullOrWhiteSpace(formula)) return;
+            var root = ForgeFormula.TryParse(formula, out _);
+            foreach (string id in ForgeFormula.Identifiers(root)) ids.Add(id);
+        }
+    }
+
 
     /// <summary>
     /// 格挡数值。统一用 decimal 那条重载（BlockVar 重载内部也只是转发 BaseValue + Props），
@@ -6795,6 +6834,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (fatalDmgIdx >= 0 && ei == fatalDmgIdx)
                 EmitFatalHoist(w, p, onPlayList[fatalDmgIdx], fatalHoisted, cardVars, usesX);
             if (fatalHoisted.Contains(e)) continue;   // 已经挪到伤害之前跑过了
+
+            // V0.3.240：后续效果里的公式参数要按执行到这里时的状态重读（前面的效果可能刚消耗 / 抽了牌）。
+            if (ei > 0) EmitCardFormulaParamRefresh(w, p, e);
 
             // 条件里也能写「数值公式」（用户要求⑦）：求值同样要 __fgPlayer / __fgSelf ——
             // 所以这里先告诉 ConditionExpr「现在生成的是这张卡」（和次数公式共用那个生成期变量）。
