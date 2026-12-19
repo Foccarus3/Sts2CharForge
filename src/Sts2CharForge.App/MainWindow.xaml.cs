@@ -21600,8 +21600,25 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					compSrc.Contains("NRelicCollectionCategory), \"LoadRelicNodes\"")
 					&& compSrc.Contains("seenRelics.Add(relic)") && compSrc.Contains("unlockedRelics.Add(relic)")
 					&& compSrc.Contains($"ModelDb.Relic<{compRelic}>()"), "遗物补丁");
+				Check("V0.3.252：局内遗物检视屏也补进 _allUnlockedRelics（没进池的起始遗物不再被锁）",
+					compSrc.Contains("NInspectRelicScreen), \"UpdateRelicDisplay\"")
+					&& compSrc.Contains("_allUnlockedRelics") && compSrc.Contains("unlocked.Add(relic)")
+					&& compSrc.Contains($"ModelDb.Relic<{compRelic}>()"), "遗物检视补丁");
 				Check("V0.3.186：只影响百科显示（补丁不改卡池 / 奖励）",
 					!compSrc.Contains("FilterThroughEpochs") && !compSrc.Contains("CardFactory"), "不碰池子");
+			}
+			// ===== V0.3.252（用户报「弃牌堆显示 0 张牌但实际有牌」）=====
+			{
+				var gpcProf = ProfileFactory.Sample();
+				var gpcCard = new CardSpec { Name = "生成落堆计数探针", ClassName = "GpcProbeCard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				gpcCard.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 2m, TargetSide = "Self", SpawnTo = "Discard", SpawnFilter = "Curse", SpawnPick = "Random" });
+				gpcProf.Cards.Add(gpcCard);
+				string gpcSrc = GeneratedCardPileCountGen.Source(gpcProf);
+				Check("V0.3.252：生成卡牌进弃牌堆 → 生成补发 CardAddFinished 的牌堆计数补丁",
+					GeneratedCardPileCountGen.Needs(gpcProf)
+					&& gpcSrc.Contains("AddGeneratedCardsToCombat")
+					&& gpcSrc.Contains("InvokeCardAddFinished()")
+					&& gpcSrc.Contains("PileType.Draw") && gpcSrc.Contains("PileType.Discard") && gpcSrc.Contains("PileType.Exhaust"), "计数补丁");
 			}
 			Check("V0.3.83：StartingDeck 用上原卡 + 两个副本类（不再重复同一个 ModelDb.Card<T>()）",
 				scpDeck.Contains("ModelDb.Card<ScpStrike>()")
