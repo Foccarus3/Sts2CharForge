@@ -211,7 +211,7 @@ public static class ForgeVarsGen
     }
 
     /// <summary>
-    /// 变量重置补丁（战斗开始 + 新开一局）。
+    /// 变量重置补丁（战斗开始 + 战斗结束 + 新开一局）。
     ///
     /// <para>为什么不用「角色类里 override BeforeCombatStart」：本体 <c>Hook.BeforeCombatStart</c>
     /// 只遍历 <c>IRunState.IterateHookListeners</c> 里的模型（卡牌 / 遗物 / 药水 / 修正 / 订阅者 / 战斗内模型），
@@ -236,6 +236,24 @@ public static class ForgeVarsGen
          .Close()
          .Open("catch (Exception e)")
          .Line("Log.Warn(\"[变量页] 战斗开始重置变量失败：\" + e.Message);")
+         .Close()
+         .Close()
+         .Close();
+
+        // V0.3.246：战斗结束时也复位一次「本场战斗」作用域的变量。
+        // 以前只在 BeforeCombatStart 复位 → 打赢后到下一场战斗前，静态字段还留着上一场增长后的数，
+        // 卡面 / 图鉴 / 悬停里引用变量的成长牌就会显示偏高。挂在 AfterCombatVictory 的后缀：
+        // 所有「战斗结束时 / 战斗胜利后」的钩子先按战斗中的值跑完，之后才归位，不影响它们。
+        w.Line()
+         .Line("/// <summary>每场战斗结束时把「本场战斗」作用域的变量复位（出战斗后的卡面不再带着上一场的值）。</summary>")
+         .Line("[HarmonyLib.HarmonyPatch(typeof(MegaCrit.Sts2.Core.Hooks.Hook), nameof(MegaCrit.Sts2.Core.Hooks.Hook.AfterCombatVictory))]")
+         .Open($"public static class {n.CharClass}ForgeVarsResetCombatEnd")
+         .Open("static void Postfix(MegaCrit.Sts2.Core.Runs.IRunState runState)")
+         .Open("try")
+         .Line($"if (runState.Players.Any(p => p.Character is {n.CharClass})) {vars}.ResetCombat();")
+         .Close()
+         .Open("catch (Exception e)")
+         .Line("Log.Warn(\"[变量页] 战斗结束重置变量失败：\" + e.Message);")
          .Close()
          .Close()
          .Close();

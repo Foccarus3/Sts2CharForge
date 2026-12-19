@@ -48106,6 +48106,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& vwReset.Contains("SevenVars.ResetCombat()") && vwReset.Contains("SevenVars.ResetRun(")
 						&& vwReset.Contains("SevenVars.EnsureRun("),
 						$"BeforeCombatStart={vwReset.Contains("Hook.BeforeCombatStart")} 四个 SetUp={vwReset.Contains("SetUpNewSingleplayer")}/{vwReset.Contains("SetUpNewMultiplayer")}/{vwReset.Contains("SetUpSavedSingleplayer")}/{vwReset.Contains("SetUpSavedMultiplayer")} Launch={vwReset.Contains("RunManager.Launch")}");
+					Check("V0.3.246：战斗结束（Hook.AfterCombatVictory 后缀）也调用 ResetCombat，非全局变量不在战斗外保留",
+						vwReset.Contains("Hook.AfterCombatVictory", StringComparison.Ordinal)
+						&& vwReset.Contains("SevenForgeVarsResetCombatEnd", StringComparison.Ordinal)
+						&& vwReset.Contains("Postfix(MegaCrit.Sts2.Core.Runs.IRunState runState)", StringComparison.Ordinal)
+						&& vwReset.Split("SevenVars.ResetCombat()").Length == 3,
+						"AfterCombatVictory Postfix + ResetCombat");
 
 					var vwCard = new CardSpec { Name = "变量写探针", ClassName = "SevenVarWriteProbe", Cost = 1, CardType = "Skill", Rarity = "Common", InCardPool = true };
 					vwCard.Effects.Add(new EffectSpec { Kind = "VarWrite", WriteVar = "cnt", WriteOp = "Add", AmountFormula = "1+1" });
