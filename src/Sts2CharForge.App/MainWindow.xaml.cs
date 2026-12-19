@@ -36084,6 +36084,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& vSrc.Contains("const float Speed = 1.5f")
 						&& vSrc.Contains("const bool HasAudio = false")
 						&& vSrc.Contains("p.SpeedScale = Speed"), "参数在");
+					// V0.3.251：多个带背景视频的 CharForge 模组共用 AnimatedBg，节点名不能都叫同一个。
+					var videoProbeB = ProfileFactory.Sample();
+					videoProbeB.ModId = "UiCheckVideoOtherMod";
+					string vSrcB = SelectBackgroundVideoGen.Source(videoProbeB);
+					string videoNameLineA = vSrc.Split('\n').FirstOrDefault(l => l.Contains("private const string NodeName =")) ?? "";
+					string videoNameLineB = vSrcB.Split('\n').FirstOrDefault(l => l.Contains("private const string NodeName =")) ?? "";
+					Check("V0.3.251：选人背景视频的 Godot 节点名带有模组稳定后缀（两个模组不会重名）",
+						videoNameLineA.Contains("__forge_select_bg_video_") && videoNameLineA != videoNameLineB
+						&& !vSrc.Contains("\"__forge_select_bg_video\"") && !vSrcB.Contains("\"__forge_select_bg_video\"")
+						&& vSrc.Contains("ci.Name != NodeName"), "节点名已唯一：" + videoNameLineA.Trim());
 					// V0.3.211：遗物触发次数限制
 					var limitProbe = ProfileFactory.Sample();
 					limitProbe.Relics.Clear();
