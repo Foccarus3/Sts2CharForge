@@ -23749,8 +23749,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					var pageRelicIds = EffectCatalog.RelicTriggers.Select(t => t.Id).ToList();
 					// V0.3.219：变量触发时机本轮只做遗物页 / 自定义状态页，锻造图下一轮再接
 					var varTriggerIds = new[] { "VarChanged", "VarReached", "VarAtLeast" };
-					// V0.3.223：「自己受击时」也只做遗物 / 自定义状态页，锻造图下一轮再接
-					var pageSharedIds = pageRelicIds.Where(id => !varTriggerIds.Contains(id) && id != "AttackedAlways").ToList();
+					var pageSharedIds = pageRelicIds.Where(id => !varTriggerIds.Contains(id)).ToList();
 					// 锻造页专属的两条（「当遗物被点击时」「血量低于 N」）**不在**遗物页那份里 ——
 					// 比集合时先把它们去掉，剩下的必须和遗物页**双向相等**（一条不多一条不少）。
 					var forgeSharedIds = forgeRelicIds
@@ -23770,7 +23769,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("锻造页专属的两条（当遗物被点击时 / 血量低于 N）是**唯一**的额外项（第 9 批 ④ 前半段那两条不动）",
 						forgeRelicIds.Where(id => !ForgeTimings.IsPluginTiming(id)).Except(pageRelicIds).OrderBy(x => x, StringComparer.Ordinal)
 						.SequenceEqual(new[] { ForgeTimings.HpBelow, ForgeTimings.RelicClicked })
-						&& pageRelicIds.Except(forgeRelicIds).All(id => varTriggerIds.Contains(id) || id == "AttackedAlways"),
+						&& pageRelicIds.Except(forgeRelicIds).All(id => varTriggerIds.Contains(id)),
 						"额外项=" + string.Join("/", forgeRelicIds.Except(pageRelicIds)) + "（正好这两条）");
 					// 补齐的那 20 条：Id / 显示名 / 钩子名都逐字照抄遗物页那条（copy 一份就够，别再自己写一套）
 					string[] addedIds =
@@ -23779,6 +23778,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						"CardPlayed", "CardExhausted", "CardDrawn", "CardDiscarded", "HpLost", "HpHealed", "BlockGained",
 						"EnemyDeath", "EnemyTurnStart", "EnemyTurnEnd", "EnemyDamaged", "EnemyDealtDamage",
 						"EnemyBlockGained", "PowerChanged", "PowerRemoved",
+						"AttackedAlways",
 						// V0.2.179：回合开始那三档（用户要求「触发时机加一个回合开始后」）
 						"PlayerTurnStartEarly", "PlayerTurnStartLate",
 					};
@@ -23815,6 +23815,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						(ForgeTimings.PlayerTurnEnd, "if (side != base.Owner.Creature.Side) return;"),
 						(ForgeTimings.DamageReceived, "if (result.UnblockedDamage <= 0) return;"),
 						(ForgeTimings.Attacked, "if (__takenThisAttack <= 0) return;"),
+						(ForgeTimings.AttackedAlways, "if (!command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner.Creature)) return;"),
 						(ForgeTimings.GoldGained, "if (player != base.Owner) return;"),
 						(ForgeTimings.DamageDealt, "if (dealer != base.Owner.Creature) return;"),
         // V0.2.302：突破格挡时（本体 AfterBlockBroken；守卫照抄「手钻」HandDrill）
@@ -25400,10 +25401,53 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				var forgePowerTimings = ForgeTimings.For(ForgeTimings.PowerScope);
 				Check("状态那一档的触发时机 = 「自定义状态」页那份（逐条对齐，一个不漏）",
 					// V0.3.219：变量触发时机本轮只在状态页的触发时机里提供，锻造图下一轮再接
-					forgePowerTimings.Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind) && t.Kind != "AttackedAlways")
-					&& PowerTriggers.All.Where(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind) && t.Kind != "AttackedAlways")
+					forgePowerTimings.Count(x => !ForgeTimings.IsPluginTiming(x.Id)) == PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))
+					&& PowerTriggers.All.Where(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))
 						.All(t => forgePowerTimings.Any(x => x.Id == t.Kind && x.Display == t.Display)),
-					$"Power {forgePowerTimings.Count} 条 / PowerTriggers（不含变量触发 / 受击时）{PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind) && t.Kind != "AttackedAlways")} 条");
+					$"Power {forgePowerTimings.Count} 条 / PowerTriggers（不含变量触发）{PowerTriggers.All.Count(t => !CSharpCodeGen.IsVarTriggerKind(t.Kind))} 条");
+				// V0.3.245：锻造图（遗物 / 状态）补上「自己受击时（连击只算一次）」。
+				{
+					var hitGraphProf = ProfileFactory.Sample();
+					hitGraphProf.Relics.Clear();
+					hitGraphProf.CustomPowers.Clear();
+					var hitGraphRelic = new RelicSpec
+					{
+						Name = "自检锻造受击遗物", ClassName = "UiCheckForgeHitAlwaysRelic245",
+						Rarity = "Common", IsForged = true, ForgeGraph = new ForgeGraphSpec(),
+					};
+					var hitRTrig = new ForgeNodeSpec { Kind = "Trigger" };
+					hitRTrig.SetField("Timing", "AttackedAlways");
+					var hitREff = ForgeEffectNode("Block", "", 3, "");
+					hitGraphRelic.ForgeGraph.Nodes.AddRange(new[] { hitRTrig, hitREff });
+					hitGraphRelic.ForgeGraph.Links.Add(new ForgeLinkSpec { From = hitRTrig.Id, To = hitREff.Id, FromPort = 0, ToPort = 0 });
+					hitGraphProf.Relics.Add(hitGraphRelic);
+					string hitGraphRelicSrc = CSharpCodeGen.RelicSource(hitGraphProf, hitGraphRelic, 0);
+					Check("V0.3.245：锻造遗物可选「自己受击时」，只看命中是否有自己（不要求未格挡伤害）",
+						ForgeTimings.Find("AttackedAlways", "Relic") is not null
+						&& hitGraphRelicSrc.Contains("if (!command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner.Creature)) return;", StringComparison.Ordinal)
+						&& hitGraphRelicSrc.Contains("GainBlock", StringComparison.Ordinal)
+						&& !hitGraphRelicSrc.Contains("if (__takenThisAttack <= 0) return;", StringComparison.Ordinal),
+						"ForgeRelic AttackedAlways");
+					var hitGraphPow = new CustomPowerSpec
+					{
+						Name = "自检锻造受击状态", ClassName = "UiCheckForgeHitAlwaysPower245", Type = "Buff",
+						ForgeGraph = new ForgeGraphSpec(),
+					};
+					var hitPTrig = new ForgeNodeSpec { Kind = "Trigger" };
+					hitPTrig.SetField("Timing", "AttackedAlways");
+					var hitPEff = ForgeEffectNode("Block", "", 2, "");
+					hitGraphPow.ForgeGraph.Nodes.AddRange(new[] { hitPTrig, hitPEff });
+					hitGraphPow.ForgeGraph.Links.Add(new ForgeLinkSpec { From = hitPTrig.Id, To = hitPEff.Id, FromPort = 0, ToPort = 0 });
+					hitGraphProf.CustomPowers.Add(hitGraphPow);
+					string hitGraphPowSrc = CustomPowerGen.Source(hitGraphProf, hitGraphPow, 0);
+					Check("V0.3.245：锻造状态可选「自己受击时」，只看命中是否有自己（不要求未格挡伤害）",
+						ForgeTimings.Find("AttackedAlways", "Power") is not null
+						&& hitGraphPowSrc.Contains("bool __wasAttacked = command.Results.SelectMany(hits => hits).Any(r => r.Receiver == base.Owner);", StringComparison.Ordinal)
+						&& hitGraphPowSrc.Contains("if (__wasAttacked)", StringComparison.Ordinal)
+						&& hitGraphPowSrc.Contains("GainBlock", StringComparison.Ordinal)
+						&& !hitGraphPowSrc.Contains("if (__takenThisAttack <= 0) return;", StringComparison.Ordinal),
+						"ForgePower AttackedAlways");
+				}
 				Check("状态那一档的钩子分组 = 「自定义状态」页那份（同一个本体钩子只生成一个 override）",
 					forgePowerTimings.Where(x => !ForgeTimings.IsPluginTiming(x.Id)).All(x => CustomPowerGen.PowerHookOf(x.Id) == x.Hook)
 					&& CustomPowerGen.PowerHookOf("PlayerTurnEnd") == "TurnEnd"

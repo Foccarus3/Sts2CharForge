@@ -42,6 +42,7 @@ public static class ForgeTimings
     public const string CombatVictory = "CombatVictory";
     public const string DamageReceived = "DamageReceived";
     public const string Attacked = "Attacked";
+    public const string AttackedAlways = "AttackedAlways";
     public const string GoldGained = "GoldGained";
     public const string Shuffle = "Shuffle";
     // ===== 第 9 批 ④：和遗物页那份菜单（EffectCatalog.RelicTriggers）补齐的共享时机 =====
@@ -144,6 +145,9 @@ public static class ForgeTimings
         new TimingOption(CombatVictory, "战斗胜利时", "Relic", "AfterCombatVictory", "打赢这一场才走。"),
         new TimingOption(DamageReceived, "受到伤害时（每一下）", "Relic", "AfterDamageReceived", "多次连击每一下都会触发一次。"),
         new TimingOption(Attacked, "受到攻击后（连击只算一次）", "Relic", "AfterAttack", "一次攻击的所有命中结束后只跑一次。"),
+        // V0.3.245：V0.3.223 遗物 / 状态页已有「自己受击时」；锻造图的遗物 / 状态两档补上同一条。
+        new TimingOption(AttackedAlways, "自己受击时（连击只算一次）", "Relic", "AfterAttack",
+            "一次攻击的所有命中结束后只跑一次；只要这次攻击的命中里有自己，即使全被格挡也触发。"),
         new TimingOption(GoldGained, "获得金币时", "Relic", "AfterGoldGained", "拿到金币那一刻。"),
         new TimingOption(Shuffle, "抽牌堆打乱洗牌时", "Relic", "AfterShuffle", "战斗中途洗牌（开局那次不算，本体「大～抱抱」同款）。"),
         // ===== 第 9 批 ④（后半段）：和遗物页那份菜单合并成同一套 =====
@@ -282,8 +286,6 @@ public static class ForgeTimings
         {
             // V0.3.219：变量触发时机本轮只在遗物页 / 自定义状态页的触发时机里提供（锻造图那条链下一轮再接）
             if (Sts2CharForge.Core.Generation.CSharpCodeGen.IsVarTriggerKind(t.Kind)) continue;
-            // V0.3.223：「自己受击时」属于 AfterAttack 的无伤害门槛变体，锻造图这一轮同样先不接
-            if (t.Kind == "AttackedAlways") continue;
             list.Add(new TimingOption(t.Kind, t.Display, PowerScope,
                 Generation.CustomPowerGen.PowerHookOf(t.Kind), t.Hint,
                 NeedCount: false, NeedHp: false, NeedPower: t.NeedPower));
