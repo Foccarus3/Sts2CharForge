@@ -652,6 +652,10 @@ public static class LocalizationGen
     {
         var n = Naming.From(p);
         var dict = new Dictionary<string, string>();
+        // V0.3.249：本体 Orobas 的海玻璃会按 ModelDb.AllCharacters 枚举角色，我们的角色也已通过
+        // AllCharacters 补丁进入。SeaGlass.Title 在 CharacterId 非空时会找
+        // SEA_GLASS.<角色的 ModelId.Entry>.title；本体只有官方角色的标题，没有这条就抛 LocException。
+        dict[$"SEA_GLASS.{n.CharEntry}.title"] = $"海玻璃·{p.DisplayName}";
         for (int i = 0; i < p.Relics.Count; i++)
         {
             var r = p.Relics[i];

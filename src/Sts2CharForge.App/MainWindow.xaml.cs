@@ -18261,6 +18261,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				ancRelicSrc.Contains("NSimpleCardsViewScreen.ShowScreen(__fgAncientPreview"), "弹窗在");
 			Check("预览的说明文案有自己的本地化键（不会显示成缺键）",
 				LocalizationGen.RelicsJson(ancGen).Contains(CSharpCodeGen.AncientPreviewLocKey), CSharpCodeGen.AncientPreviewLocKey);
+			Check("V0.3.249：海玻璃对模组角色的专属标题本地化已生成（Orobas 会枚举 AllCharacters 里的模组角色）",
+				LocalizationGen.RelicsJson(ancGen).Contains($"\"SEA_GLASS.{Naming.From(ancGen).CharEntry}.title\": \"海玻璃·{ancGen.DisplayName}\""),
+				$"SEA_GLASS.{Naming.From(ancGen).CharEntry}.title");
 			// 校验器：只许「获得时」  空表 / 空池 / 太短
 			Check("「转化为先古卡」挂在「获得时」→ 校验器不报这条错",
 				!ProfileValidator.Validate(ancGen).Any((ValidationIssue i) => i.IsError && i.Message.Contains("转化为先古卡")),
