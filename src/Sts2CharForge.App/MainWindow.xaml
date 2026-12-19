@@ -414,6 +414,13 @@
                                  ToolTip="联机战斗里，你结束回合之后只要还有别人没结束回合，屏幕右下角就会滑出一个「Ping」按钮；按一下，所有玩家都会在你头上看到一句 1.5 秒的对话气泡 —— 那句话就是这里填的（本体键：characters 表的 &lt;你的角色&gt;.banter.alive.endTurnPing；每个本体角色都有一句：铁甲战士「Make haste.」/ 静默猎手「...」）。留空 = 沿用工具默认的「……继续。」。这一栏不需要任何补丁，就是我们自己角色本地化表里的一行。⚠ 它和「美术」页那句宝箱房「开抢！！！」不是一回事。"/>
                         <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="4,4,0,0"
                                    Text="联机时右下角「Ping」按钮按下去，别人会在你头上看到这句（1.5 秒的对话气泡）。留空 = 沿用默认那句「……继续。」；宝箱房抢遗物那句「开抢！！！」在「美术」页那个框里，两者互不相干。"/>
+                        <!-- V0.3.253（用户要求）：海玻璃按角色有不同名字，角色页底部可以自定义。 -->
+                        <TextBlock Text="海玻璃名称（先古遗物）" Style="{StaticResource Label}" Margin="0,10,0,0"/>
+                        <TextBox x:Name="SeaGlassNameBox" Style="{StaticResource Field}"
+                                 Text="{Binding Profile.SeaGlassName, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="先古之民给的先古遗物「海玻璃」会按角色显示不同的名字（例如战士是「恶魔玻璃」）。这里填你这个角色对应的名称，生成 SEA_GLASS.&lt;角色ID&gt;.title 时就用它。留空 = 默认「海玻璃·&lt;角色显示名&gt;」。"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="4,4,0,0"
+                                   Text="先古之民事件里给这个角色的海玻璃会显示这个名字。留空 = 自动用「海玻璃·角色显示名」；改完重新生成工程即可生效（只影响本地化标题，不改遗物效果）。"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

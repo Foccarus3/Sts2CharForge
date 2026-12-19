@@ -84,6 +84,8 @@ public sealed class CharacterProfile
 
     public string CharacterClass { get; set; } = "MyCharacter";
     public string DisplayName { get; set; } = "新角色";
+    /// <summary>V0.3.253：先古遗物「海玻璃」对本角色的专属名称（空 = 自动「海玻璃·角色显示名」）。</summary>
+    public string SeaGlassName { get; set; } = "";
     public string Description { get; set; } = "";
     public int StartingHp { get; set; } = 80;
     public int StartingGold { get; set; } = 99;

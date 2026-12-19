@@ -18264,6 +18264,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("V0.3.249：海玻璃对模组角色的专属标题本地化已生成（Orobas 会枚举 AllCharacters 里的模组角色）",
 				LocalizationGen.RelicsJson(ancGen).Contains($"\"SEA_GLASS.{Naming.From(ancGen).CharEntry}.title\": \"海玻璃·{ancGen.DisplayName}\""),
 				$"SEA_GLASS.{Naming.From(ancGen).CharEntry}.title");
+			// V0.3.253：角色页底部自定义海玻璃名称（留空回落到默认「海玻璃·角色显示名」）。
+			var sgCustom = ProfileFactory.Sample();
+			sgCustom.SeaGlassName = "恶魔玻璃";
+			Check("V0.3.253：填了海玻璃名称 → SEA_GLASS.<角色>.title 用自定义名称",
+				LocalizationGen.RelicsJson(sgCustom).Contains(
+					$"\"SEA_GLASS.{Naming.From(sgCustom).CharEntry}.title\": \"恶魔玻璃\""), "自定义名称生效");
+			sgCustom.SeaGlassName = "   ";
+			Check("V0.3.253：海玻璃名称留空 / 全空白 → 回落到默认「海玻璃·角色显示名」",
+				LocalizationGen.RelicsJson(sgCustom).Contains(
+					$"\"SEA_GLASS.{Naming.From(sgCustom).CharEntry}.title\": \"海玻璃·{sgCustom.DisplayName}\""), "回落默认");
 			// 校验器：只许「获得时」  空表 / 空池 / 太短
 			Check("「转化为先古卡」挂在「获得时」→ 校验器不报这条错",
 				!ProfileValidator.Validate(ancGen).Any((ValidationIssue i) => i.IsError && i.Message.Contains("转化为先古卡")),
