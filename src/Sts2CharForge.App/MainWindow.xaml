@@ -3341,14 +3341,14 @@
                                               Content="只叠一层（重复施加只刷新，不叠加层数）" IsChecked="{Binding Single}"/>
                                 </StackPanel>
 
-                                <TextBlock Margin="0,10,0,4" Text="描述（留空 = 按触发时机自动写一句；{Amount} = 层数；{=Amount*2} = 任意公式）" FontWeight="Bold"/>
+                                <TextBlock Margin="0,10,0,4" Text="描述（留空 = 按触发时机自动写一句；{Amount} = 层数；{=Amount*2} = 任意公式；{Damage}/{Damage2}/{Heal} = 触发效果数值）" FontWeight="Bold"/>
                                 <TextBox x:Name="CustomPowerDescription" Style="{StaticResource Field}" MinHeight="70" AcceptsReturn="True" TextWrapping="Wrap"
                                          VerticalScrollBarVisibility="Auto"
                                          Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                    <Button Content="填入参数…" Padding="8,3" Click="OnInsertParam"
-                                            Tag="{Binding ElementName=CustomPowerDescription}"
-                                            ToolTip="插入 {Amount}（当前层数）或 {=Amount*2}（可改成 M*3 / cnt+1 等任意公式）。"/>
+                                     <Button Content="填入参数…" Padding="8,3" Click="OnInsertParam"
+                                             Tag="{Binding ElementName=CustomPowerDescription}"
+                                             ToolTip="插入 {Amount}（当前层数）、触发效果数值占位符（如 {Damage} / {Damage2} / {Heal}，按触发时机里效果出现的顺序，同类第二个加 2），或 {=Amount*2}（可改成 M*3 / cnt+1 等任意公式）。"/>
                                     <Button Content="按触发时机重新生成描述" Padding="8,3" Margin="6,0,0,0" HorizontalAlignment="Left"
                                             Click="OnAutoPowerDescription"/>
                                 </StackPanel>

@@ -54,6 +54,19 @@ public static class CustomPowerGen
             : power.Description.Trim();
 
     /// <summary>
+    /// V0.3.243：状态描述里 {Damage}/{Damage2}/{Heal2} 这类效果数值占位符要按「真正会执行的那条链」命名。
+    /// 和「填入参数…」菜单共用这份列表，避免图上节点顺序和触发时机链顺序不一致时名字对不上。
+    /// </summary>
+    public static List<EffectSpec> DescriptionEffects(CharacterProfile profile, CustomPowerSpec power)
+    {
+        IEnumerable<PowerTriggerSpec> triggers = ForgeGraphGen.PowerTriggersOf(profile, power)
+            ?? (IEnumerable<PowerTriggerSpec>?)power.Triggers
+            ?? Array.Empty<PowerTriggerSpec>();
+        return triggers.Where(t => t?.Effects is not null)
+            .SelectMany(t => t!.Effects).Where(e => e is not null).ToList();
+    }
+
+    /// <summary>
     /// V0.3.88：自定义状态描述里的通用表达式。
     ///
     /// 写法：<c>{=Amount*2}</c> / <c>{=M*3}</c> / <c>{=cnt+1}</c>。
@@ -84,6 +97,49 @@ public static class CustomPowerGen
             if (name.Length > 0)
                 raw = raw.Replace("{" + name + "}", "{=" + name + "}", StringComparison.OrdinalIgnoreCase);
         }
+        // V0.3.243：状态描述也支持卡牌那种 {Damage} / {Damage2} / {Heal2} 效果数值占位符。
+        // 之前 V0.3.153 的这套只接在卡牌的 DynamicVars 上；状态没有 DynamicVars，所以
+        // 界面「填入参数…」明明给出了 {Heal}/{Damage}，生成时却原样印出来。
+        // 这里按「触发时机里效果出现的顺序」用同一套 CSharpCodeGen.VarNamesOf 命名
+        // （同类第二个 → Damage2 / Heal2），并提前算好每个名字的 C# 表达式：
+        //   · 裸 {Damage} / {Damage:diff()} / {Damage:diff()*2} 改成 {=Damage...}；
+        //   · 表达式里的 Damage 等名字由下面的 Emit 回调直接换成该效果的数值表达式；
+        //   · {=round(MyHpMissing*0.45)} 这种老写法照旧走 baseResolver。
+        var descEffects = DescriptionEffects(profile, power);
+        var descVarMap = CSharpCodeGen.VarNamesOf(descEffects);
+        var effectExprs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cp in profile.CustomParams.Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Name)))
+            reserved.Add(cp.Name.Trim());
+        foreach (var v in profile.Variables.Where(x => x is not null && !string.IsNullOrWhiteSpace(x.Name)))
+            reserved.Add(v.Name.Trim());
+        foreach (var e in descEffects)
+        {
+            if (CSharpCodeGen.HasNoDynamicVar(e)) continue;
+            string effectVar = CSharpCodeGen.DisplayVarNameOf(e, descVarMap);
+            if (effectVar.Length == 0 || string.Equals(effectVar, "Amount", StringComparison.OrdinalIgnoreCase)
+                || reserved.Contains(effectVar) || effectExprs.ContainsKey(effectVar)) continue;
+            string? amountExpr = e.AmountIsStack
+                ? "base.Amount"
+                : CSharpCodeGen.InlineAmountFormula(profile, e, "base.Owner.Player!", "base.Owner",
+                    CSharpCodeGen.FirstEnemyOf("base.Owner.Player!"));
+            if (string.IsNullOrWhiteSpace(amountExpr))
+                amountExpr = e.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "m";
+            effectExprs[effectVar] = amountExpr;
+        }
+        foreach (var kv in effectExprs)
+        {
+            string effectVar = kv.Key;
+            string token = "{" + effectVar + "}";
+            // 表里的 {Damage:diff()} / {Damage:diff()*2} 也能认；状态是独立类，没有卡牌升级前后
+            // 同一实例的差异，所以这里等价于普通当前值（去掉高亮形式，不假装会变绿）。
+            raw = System.Text.RegularExpressions.Regex.Replace(raw,
+                @"\{" + System.Text.RegularExpressions.Regex.Escape(effectVar) + @":diff\(\)([^{}]*)\}",
+                m => m.Groups[1].Value.Length == 0 ? token : "{=" + effectVar + m.Groups[1].Value + "}",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!raw.Contains(token, StringComparison.OrdinalIgnoreCase)) continue;
+            raw = raw.Replace(token, "{=" + effectVar + "}", StringComparison.OrdinalIgnoreCase);
+        }
         // V0.3.90：描述里常见的「{RegenPower}」这类状态名占位符不是 SmartFormat 变量，
         // 原样留下会让整段格式化直接抛「No source extension could handle selector RegenPower」，
         // 连后面的 {=Amount*5} 也一起显示不出来。能认出状态类名的就换成中文名。
@@ -111,7 +167,9 @@ public static class CustomPowerGen
             string? expr = ForgeFormula.Emit(node, id =>
                 string.Equals(id, "Amount", StringComparison.OrdinalIgnoreCase)
                     ? "base.Amount"
-                    : baseResolver(id), out _);
+                    : effectExprs.TryGetValue(id, out string? effectExpr)
+                        ? effectExpr
+                        : baseResolver(id), out _);
             if (string.IsNullOrWhiteSpace(expr))
                 return m.Value;
             string name = "__fgPowerDesc" + vars.Count;

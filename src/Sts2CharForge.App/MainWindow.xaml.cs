@@ -942,8 +942,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 			"RelicCustomDesc" => (RelicList?.SelectedItem as RelicSpec)?.Effects,
 			"PotionCustomDesc" => (PotionList?.SelectedItem as PotionSpec)?.Effects,
 			"CustomPowerDescription" => (CustomPowerList?.SelectedItem as CustomPowerSpec) is { } cps
-				? cps.Triggers.Where(t => t is not null).SelectMany(t => t.Effects.Where(x => x is not null))
-					.Concat(LocalizationGen.GraphEffects(cps.ForgeGraph).Where(x => x is not null))
+				? CustomPowerGen.DescriptionEffects(Profile, cps)
 				: null,
 			_ => activeCard?.Effects,
 		};
@@ -29447,6 +29446,45 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("V0.3.89：描述里直接写 {C}（自定义参数）也能变成运行时变量（不必写 {=C}）",
 			genericLoc.Contains("{__fgPowerDesc1}") && !genericLoc.Contains("{C}")
 			&& genericSrc.Contains("__fgPowerDesc1"), "自定义参数");
+		// V0.3.243：状态描述也支持卡牌那种效果数值占位符 {Heal} / {Damage} / {Damage2} / {Heal2}。
+		{
+			var descProf = ProfileFactory.Sample();
+			var descPow = new CustomPowerSpec
+			{
+				Name = "自检状态描述效果参数", ClassName = "UiCheckPowerDescArgs243", Enabled = true,
+				Description = "爱：{Heal} / {Damage}；憎：{Damage2} / {Heal2}；固定 {Block}；双倍 {=Damage*2}；差异 {Damage2:diff()*2}。",
+			};
+			var descT1 = new PowerTriggerSpec { Kind = "PowerReached", PowerId = "VulnerablePower", TriggerAmount = 4 };
+			descT1.Effects.Add(new EffectSpec { Kind = "Heal", AmountFormula = "round(MyHpMissing*0.45)", Amount = 1m, TargetSide = "Self" });
+			descT1.Effects.Add(new EffectSpec { Kind = "Damage", AmountFormula = "round(MyHpMissing*0.3)", Amount = 1m, TargetSide = "Enemy" });
+			var descT2 = new PowerTriggerSpec { Kind = "PowerReached", PowerId = "VulnerablePower", TriggerAmount = 5 };
+			descT2.Effects.Add(new EffectSpec { Kind = "Damage", AmountFormula = "round(MyHpMissing*0.4)", Amount = 1m, TargetSide = "Enemy" });
+			descT2.Effects.Add(new EffectSpec { Kind = "Heal", AmountFormula = "round(MyHpMissing*0.15)", Amount = 1m, TargetSide = "Self" });
+			var descT3 = new PowerTriggerSpec { Kind = "TurnStart" };
+			descT3.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+			descPow.Triggers.Add(descT1);
+			descPow.Triggers.Add(descT2);
+			descPow.Triggers.Add(descT3);
+			descProf.CustomPowers.Add(descPow);
+			var descParts = CustomPowerGen.DescriptionForLoc(descProf, descPow, descProf.CustomPowers.Count - 1);
+			Check("V0.3.243：状态描述的 {Heal}/{Damage}/{Damage2}/{Heal2} 按触发效果顺序换成现算值",
+				descParts.Vars.Count == 7
+				&& !descParts.Text.Contains("{Heal}", StringComparison.Ordinal)
+				&& descParts.Text.Contains("{__fgPowerDesc0}", StringComparison.Ordinal)
+				&& descParts.Vars[0].Expr.Contains("0.45", StringComparison.Ordinal)
+				&& descParts.Vars[1].Expr.Contains("0.3", StringComparison.Ordinal)
+				&& descParts.Vars[2].Expr.Contains("0.4", StringComparison.Ordinal)
+				&& descParts.Vars[3].Expr.Contains("0.15", StringComparison.Ordinal)
+				&& descParts.Vars[4].Expr.Contains("5", StringComparison.Ordinal)
+				&& descParts.Vars[5].Expr.Contains("0.3", StringComparison.Ordinal)
+				&& descParts.Vars[6].Expr.Contains("0.4", StringComparison.Ordinal),
+				string.Join(" / ", descParts.Vars.Select(v => v.Expr)));
+			string descSrc = CustomPowerGen.Source(descProf, descPow, descProf.CustomPowers.Count - 1);
+			Check("V0.3.243：状态描述效果参数生成 __loc.Add（已无字面 {Heal}）",
+				descSrc.Split("__loc.Add(\"__fgPowerDesc").Length - 1 == 7
+				&& !descSrc.Contains("__loc.Add(\"Heal\"", StringComparison.Ordinal),
+				"7 个 Add");
+		}
 
 		// ===== V0.3.142（用户实测：状态描述引用了「某某身上的某状态层数」这种无主参数 →
 		// 引用了这个状态的遗物，在悬停 / 事件里把游戏卡死）=====
