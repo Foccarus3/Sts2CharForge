@@ -20442,6 +20442,28 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& mcFieldKeys.IndexOf("Keyword") < mcFieldKeys.IndexOf("WhenUnmet"),
 				string.Join(" > ", mcFieldKeys.Where(k => k is "Pile" or "Scope" or "Keyword" or "WhenUnmet")));
 		}
+		// V0.3.242：触发时机出口接的每一条线都要执行（以前只走第一条，后续效果被静默忽略）。
+		{
+			var multiOutProf = ProfileFactory.Sample();
+			var multiOutCard = new CardSpec { Name = "自检触发多出口", ClassName = "UiCheckTriggerMultiOut242", CardType = "Skill", Rarity = "Common", Cost = 1, IsForged = true, ForgeGraph = new ForgeGraphSpec() };
+			var multiOutTrig = new ForgeNodeSpec { Kind = "Trigger" };
+			multiOutTrig.SetField("Timing", "CardPlayed");
+			var multiOutDraw = new ForgeNodeSpec { Kind = "Effect" };
+			multiOutDraw.SetField("Effect", "Draw");
+			multiOutDraw.SetField("Amount", "1");
+			var multiOutBlock = new ForgeNodeSpec { Kind = "Effect" };
+			multiOutBlock.SetField("Effect", "Block");
+			multiOutBlock.SetField("Amount", "5");
+			multiOutCard.ForgeGraph.Nodes.AddRange(new[] { multiOutTrig, multiOutDraw, multiOutBlock });
+			multiOutCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = multiOutTrig.Id, To = multiOutDraw.Id, FromPort = 0, ToPort = 0 });
+			multiOutCard.ForgeGraph.Links.Add(new ForgeLinkSpec { From = multiOutTrig.Id, To = multiOutBlock.Id, FromPort = 0, ToPort = 0 });
+			multiOutProf.Cards.Add(multiOutCard);
+			string multiOutSrc = CSharpCodeGen.CardSource(multiOutProf, multiOutCard, multiOutProf.Cards.Count - 1);
+			int multiOutDrawAt = multiOutSrc.IndexOf("CardPileCmd.Draw", StringComparison.Ordinal);
+			int multiOutBlockAt = multiOutSrc.IndexOf("CreatureCmd.GainBlock", StringComparison.Ordinal);
+			Check("V0.3.242：触发时机出口接了多个效果时全部执行（不再只看第一条抽牌）",
+				multiOutDrawAt >= 0 && multiOutBlockAt > multiOutDrawAt, $"Draw@{multiOutDrawAt} < Block@{multiOutBlockAt}");
+		}
 		// V0.3.232：状态「层数变化后」里选牌，敌人回合要改用阻塞上下文，否则会和敌方动作互相等死。
 		var enemyTurnProf = ProfileFactory.Sample();
 		var enemyTurnPower = new CustomPowerSpec { Name = "自检敌方回合选牌", ClassName = "UiCheckEnemyTurnChoice", Type = "Buff" };

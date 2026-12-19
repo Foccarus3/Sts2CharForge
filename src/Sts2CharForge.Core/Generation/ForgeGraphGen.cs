@@ -1934,16 +1934,22 @@ public static class ForgeGraphGen
 
         // ---- 2) 执行链：从【触发时机】的出口往后走，if / 且 / 或 真正接管分支 ----
         var state = new GenState();
-        var triggerOut = g.Outgoing(plan.Trigger.Id, 0).FirstOrDefault();
-        if (triggerOut is null)
+        // V0.3.242：触发时机出口上的**每一条**执行线都要依次执行（和普通效果节点一致）。
+        // 以前这里只取 FirstOrDefault：用户从触发时机出口再接一个效果时，旧的线还在、新接的线被静默忽略，
+        // 看起来就像「无论后面接什么效果都还是原来那张抽牌」。升级后图里尤其容易踩到（那边常残留旧节点）。
+        var triggerOuts = g.Outgoing(plan.Trigger.Id, 0).ToList();
+        if (triggerOuts.Count == 0)
         {
             sb.AppendLine();
             sb.AppendLine("        // 【触发时机】右边还没接线：这张图现在是空的（接到【效果】上才会做事）。");
         }
         else
         {
-            var next = g.Node(triggerOut.To);
-            if (next is not null) EmitChain(sb, p, g, next, ctx, state, "        ");
+            foreach (var triggerOut in triggerOuts)
+            {
+                var next = g.Node(triggerOut.To);
+                if (next is not null) EmitChain(sb, p, g, next, ctx, state, "        ");
+            }
         }
         // V0.2.216：图上有「会做事」的模块根本没接到这条链上 → 写一段注释说清（不静默失效）
         EmitUnreachableNote(sb, g, "        ");
