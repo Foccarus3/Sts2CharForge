@@ -333,6 +333,8 @@
                     <!-- V0.2.265：再单独加一行放「仅能被下个同组音频顶替」——
                          ⚠ 行号写超了 WPF 会折回最后一行（又是「叠字 / 看不见」），所以行数必须真的加够。 -->
                     <RowDefinition Height="Auto"/>
+                    <!-- V0.3.250：「强制删牌」勾选项 -->
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- 效果种类（全量）：卡牌 / 遗物 / 药水用这一份。
@@ -1245,6 +1247,13 @@
                                          SelectedValue="{Binding PlayCardTypes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          ExclusiveValue=""
                                          ToolTip="可勾选多个卡牌类型；任一满足即可（OR）。与「筛选范围」是 AND。目标卡指定时忽略本栏。"/>
+                <!-- V0.3.250：「删除卡牌（全局）」自己选时，强制玩家删牌（不能取消、必须至少删 1 张）。 -->
+                <CheckBox Grid.Row="22" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,3,0,0"
+                          Style="{StaticResource Check}"
+                          Content="强制删牌（选牌界面不能取消；必须至少删 1 张）"
+                          IsChecked="{Binding ForceRemove}"
+                          Visibility="{Binding ShowForceRemoveRow, Converter={StaticResource BoolToVis}}"
+                          ToolTip="只在「删除卡牌（全局：从牌组删牌）」的「自己选」模式出现。勾上：选牌界面不能取消，必须至少删 1 张；数量不够时最多把现有能删的牌删掉。没勾 = 维持原来的可取消界面。随机 / 全部 / 数值 0=删自己 本来就会直接执行，不受这个勾选项影响；「永恒」等不可移除牌仍不会出现在候选里。"/>
             </Grid>
         </DataTemplate>
 

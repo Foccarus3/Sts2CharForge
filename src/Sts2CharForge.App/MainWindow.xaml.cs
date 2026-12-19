@@ -44999,6 +44999,29 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string rmAllSrc = CSharpCodeGen.CardSource(Profile, rmAllCard, 0);
 				Check("V0.2.313：（对照）勾了「全部」才整批删牌组里能删的牌",
 					rmAllSrc.Contains("Cards.Where(c => c.IsRemovable).ToList()") && !rmAllSrc.Contains(".Take(1)"), "全部照旧");
+				// V0.3.250（用户要求）：删除卡牌（全局）加「强制删牌」勾选项。
+				var rmForceFx = new EffectSpec { Kind = "RemoveCardGlobal", Amount = 2m, CardPick = "Chosen", ForceRemove = true };
+				CardSpec rmForceCard = new CardSpec { Name = "强制删牌", ClassName = "UiCheckForceRemove", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				rmForceCard.Effects.Add(rmForceFx);
+				string rmForceSrc = CSharpCodeGen.CardSource(Profile, rmForceCard, 0);
+				Check("V0.3.250：勾「强制删牌」→ 选牌界面不可取消 + 至少删 1 张 + 上限按能删的牌夹紧",
+					rmForceSrc.Contains("Cancelable = false") && rmForceSrc.Contains("RequireManualConfirmation = true")
+					&& rmForceSrc.Contains("PileType.Deck.GetPile(base.Owner).Cards.Count(c => c.IsRemovable)")
+					&& rmForceSrc.Contains("System.Math.Min((int)(2), __forceRemoveMax)"), "强制删牌代码在");
+				CardSpec rmForceUpTo = new CardSpec { Name = "强制删牌最多", ClassName = "UiCheckForceRemoveUpTo", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				rmForceUpTo.Effects.Add(new EffectSpec { Kind = "RemoveCardGlobal", Amount = 2m, CardPick = "Chosen", ForceRemove = true, CountMode = "UpTo" });
+				CardSpec rmNormal = new CardSpec { Name = "普通删牌", ClassName = "UiCheckNormalRemove", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				rmNormal.Effects.Add(new EffectSpec { Kind = "RemoveCardGlobal", Amount = 2m, CardPick = "Chosen" });
+				Check("V0.3.250：『最多 N / 任意张』强制时也至少删 1 张；没勾时仍是旧的可取消界面",
+					CSharpCodeGen.CardSource(Profile, rmForceUpTo, 0).Contains("RemoveSelectionPrompt, 1, __forceRemoveCount")
+					&& CSharpCodeGen.CardSource(Profile, rmNormal, 0).Contains("Cancelable = true")
+					&& !CSharpCodeGen.CardSource(Profile, rmNormal, 0).Contains("__forceRemove"), "最多档最小 1；默认档照旧");
+				Check("V0.3.250：强制删牌勾选项只在「删除卡牌（全局）→ 自己选 → 非全部」时显示",
+					rmForceFx.ShowForceRemoveRow
+					&& !new EffectSpec { Kind = "RemoveCardGlobal", CardPick = "Random", ForceRemove = true }.ShowForceRemoveRow
+					&& !new EffectSpec { Kind = "RemoveCardGlobal", CardPick = "Chosen", CountMode = "All" }.ShowForceRemoveRow
+					&& !new EffectSpec { Kind = "UpgradeCardGlobal", CardPick = "Chosen" }.ShowForceRemoveRow,
+					"只在对应档位显示");
 				CardSpec upCard = new CardSpec { Name = "自升级", ClassName = "UiCheckSelfUpgrade", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
 				upCard.Effects.Add(new EffectSpec { Kind = "UpgradeCardGlobal", Amount = 0m, CardPick = "Chosen" });
 				Check("V0.2.205：卡牌链「升级牌组 = 0」→ 升级牌组里这张牌自己",

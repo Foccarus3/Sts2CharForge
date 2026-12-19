@@ -1843,6 +1843,29 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     w.Line("// ⚠ 这块布上没有「这张牌」（只有卡牌 / 卡牌的锻造图才有）：数值 0 这里按 1 张处理");
                 if (e.CardPick == "Chosen")
                 {
+                    if (e.ForceRemove)
+                    {
+                        // V0.3.250（用户要求）：「强制删牌」= 选牌界面不能取消，而且必须至少删 1 张。
+                        // 先按当前牌组里能删的张数夹一下上限，避免原本数量不够时（Cancelable=true 还能退）
+                        // 关掉取消后卡在选牌界面里出不来。
+                        w.Line(SelfContainedMarker(e));
+                        w.Line("// 强制删牌：不能取消，必须至少删 1 张；数量不够时把现有能删的牌删掉");
+                        w.Line($"var __forceRemoveMax = PileType.Deck.GetPile({owner}).Cards.Count(c => c.IsRemovable);");
+                        w.Open("if (__forceRemoveMax > 0)");
+                        string __forceRemoveCount = e.CountMode == CountModes.Any
+                            ? "__forceRemoveMax"
+                            : $"System.Math.Min((int)({n}), __forceRemoveMax)";
+                        w.Line($"int __forceRemoveCount = {__forceRemoveCount};");
+                        string __forceRemovePrefs = e.CountMode is CountModes.UpTo or CountModes.Any
+                            ? "new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, 1, __forceRemoveCount)"
+                            : "new CardSelectorPrefs(CardSelectorPrefs.RemoveSelectionPrompt, __forceRemoveCount)";
+                        w.Line($"var __forceRemovePicked = (await CardSelectCmd.FromDeckForRemoval({owner}, {__forceRemovePrefs} {{ Cancelable = false, RequireManualConfirmation = true }})).ToList();");
+                        w.Open("foreach (CardModel __forceRemoveCard in __forceRemovePicked)");
+                        w.Line("await CardPileCmd.RemoveFromDeck(__forceRemoveCard);");
+                        w.Close();
+                        w.Close();
+                        break;
+                    }
                     w.Line($"// 自己选 {n} 张牌从牌组里删掉（本体的「移除卡牌」界面）");
                     w.Line($"var toRemove = (await CardSelectCmd.FromDeckForRemoval({owner}, {SelectPrefsExpr(e, "CardSelectorPrefs.RemoveSelectionPrompt", n)} {{ Cancelable = true, RequireManualConfirmation = true }})).ToList();");
                     w.Line("foreach (CardModel c in toRemove) await CardPileCmd.RemoveFromDeck(c);");
@@ -9299,7 +9322,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
             ? " CET:PlaySource=" + System.Uri.EscapeDataString(e.SelectPile ?? "")
               + " CET:PlayScope=" + System.Uri.EscapeDataString(e.PlayFilterScope ?? "")
               + " CET:PlayTypes=" + System.Uri.EscapeDataString(e.PlayCardTypes ?? "")
-            : "");
+            : "")
+        // V0.3.250：「强制删牌」（只有删除卡牌（全局）自己选的强制分支写这行）
+        + (e.Kind == "RemoveCardGlobal" && e.ForceRemove ? " CET:ForceRemove=1" : "");
 
     /// <summary>
     /// 复制卡牌（用户要求的新效果）：从手牌 / 抽牌堆 / 弃牌堆里选 N 张（或随机拿 N 张），

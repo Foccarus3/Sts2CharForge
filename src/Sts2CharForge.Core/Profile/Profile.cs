@@ -409,6 +409,7 @@ public sealed class EffectSpec : SpecBase
             Raise(nameof(CountIsAny));
             Raise(nameof(CountIsAll));
             Raise(nameof(CountHasNoNumber));
+            Raise(nameof(ShowForceRemoveRow));
             Raise(nameof(Display));
         }
     }
@@ -496,6 +497,7 @@ public sealed class EffectSpec : SpecBase
                 Raise(nameof(IsPlayDesignatedCard));
                 Raise(nameof(TargetCardRowLabel));
                 Raise(nameof(PlayCardTypes));
+                Raise(nameof(ShowForceRemoveRow));
                 Raise(nameof(UsesSelectPile));
                 // V0.3.195（用户报「换成放置卡牌后没有『放到哪几摞』、标题还停在丢弃」）：
                 // 这两项都只由 Kind 决定，换种类时必须通知；否则行不出现 / 标题不刷新。
@@ -2157,7 +2159,11 @@ public sealed class EffectSpec : SpecBase
     public string SpawnTo { get => _spawnTo; set => Set(ref _spawnTo, value); }
 
     /// <summary>ExhaustCard / TransformCard 用：选牌方式：Random（随机）/ Chosen（自己选）</summary>
-    public string CardPick { get => _cardPick; set => Set(ref _cardPick, value); }
+    public string CardPick
+    {
+        get => _cardPick;
+        set { if (Set(ref _cardPick, value)) Raise(nameof(ShowForceRemoveRow)); }
+    }
 
     // ===== X 费用卡牌（本体 Whirlwind / 天际钻头 / 挽歌 那种「消耗全部能量」）=====
     // 这三个开关只有卡牌用得到（遗物/药水没有 X 这个概念）。
@@ -2283,6 +2289,18 @@ public sealed class EffectSpec : SpecBase
     public string TargetCardRowLabel => IsPlayDesignatedCard
         ? "指定牌（目标卡；留空 = 不限，按下面随机）"
         : "目标卡（生成 / 变化 / 强化用）";
+
+    private bool _forceRemove;
+
+    /// <summary>
+    /// V0.3.250（用户要求）：「删除卡牌（全局：从牌组删牌）」自己选牌时，选牌界面能不能取消。
+    /// 勾上 = 不能取消，必须至少删 1 张（牌不够就删现有的能删牌）；默认 false = 维持原来的可取消界面。
+    /// </summary>
+    public bool ForceRemove { get => _forceRemove; set => Set(ref _forceRemove, value); }
+
+    /// <summary>「强制删牌」勾选项只在「删除卡牌（全局）→ 自己选」时出现。</summary>
+    [JsonIgnore]
+    public bool ShowForceRemoveRow => Kind == "RemoveCardGlobal" && CardPick == "Chosen" && !CountIsAll;
 
     /// <summary>「从哪里选牌」的中文（列表 / 描述里用）。</summary>
     [JsonIgnore]
