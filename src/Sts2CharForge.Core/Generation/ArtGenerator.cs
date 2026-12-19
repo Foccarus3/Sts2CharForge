@@ -622,12 +622,17 @@ region = Rect2(0, 0, {ow}, {oh})
         string deathExt = hasDeath
             ? $"[ext_resource type=\"Texture2D\" path=\"{deathTex}\" id=\"3_dead\"]"
             : "";
+        // ⚠ V0.3.247：DeadVisuals 不要再写 z_index = 1！
+        // GlobalUi 是 z_as_relative=false、z=0 的 Control，排在 RoomContainer 之后；
+        // 多人模式里某位玩家死亡后，死者的视觉效果会一直留在战场（本体不播 GameOverScreen），
+        // 如果 DeadVisuals 的 z_index=1，它会画到队友的选牌 overlay（NOverlayStack）/ 其它 GlobalUi 上面。
+        // 本体角色的死亡视觉 z_index 是 0，GlobalUi 才能把它盖住；结算画面本来就靠 CreatureContainer
+        // 的子节点顺序画在 backstop 之上，不需要靠 z_index 抢层。
         string deathNode = hasDeath
             ? $"""
 
 [node name="DeadVisuals" type="Sprite2D" parent="."]
 visible = false
-z_index = 1
 position = Vector2(0, -{dSpriteH / 2})
 {dScaleLine}
 texture = ExtResource("3_dead")

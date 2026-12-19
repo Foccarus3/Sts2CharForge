@@ -36037,6 +36037,23 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						File.Exists(Path.Combine(path10, "cs", "StaticDeathDissolve.cs"))
 						&& File.ReadAllText(Path.Combine(path10, "cs", "StaticDeathDissolve.cs")).Contains("Dissolve")
 						&& !File.Exists(Path.Combine(text50, "cs", "StaticDeathDissolve.cs")), "消散补丁只在静态档生成");
+					// V0.3.247：带着「死亡倒地立绘」生成时，DeadVisuals 不能抢到 z_index=1 ——
+					// GlobalUi z_as_relative=false 且 z=0，多人模式死者留在战场时 z=1 会盖住队友的选牌 overlay。
+					var deathOverlapProf = ProfileFactory.Sample();
+					deathOverlapProf.Art.UseVanillaPlaceholders = false;
+					deathOverlapProf.Art.CharacterStaticDeath = Path.Combine(path10, "images", "characters", naming.CharSlug + "_static_combat.png");
+					deathOverlapProf.Paths.OutputDir = Path.Combine(artRoot, "deathportrait");
+					deathOverlapProf.Paths.VanillaProject = vp;
+					deathOverlapProf.Paths.GameDataDir = Profile.Paths.GameDataDir;
+					var deathOverlapGen = ModGenerator.Generate(deathOverlapProf);
+					string deathOverlapScene = deathOverlapGen.Success
+						? File.ReadAllText(Path.Combine(deathOverlapGen.ProjectRoot, "scenes", "creature_visuals", naming.CharSlug + ".tscn"))
+						: "";
+					int deathOverlapAt = deathOverlapScene.IndexOf("[node name=\"DeadVisuals\"", StringComparison.Ordinal);
+					Check("V0.3.247：死亡倒地立绘不使用 z_index=1（多人死亡不会压住队友的选牌 overlay）",
+						deathOverlapGen.Success && deathOverlapAt >= 0
+						&& !deathOverlapScene.Contains("z_index = 1", StringComparison.Ordinal),
+						deathOverlapGen.Success ? "DeadVisuals z_index 未设置" : string.Join(" | ", deathOverlapGen.Issues.Where(i => i.IsError).Select(i => i.Message)));
 					// V0.3.210：选人界面背景视频（MP4 由 UI 转 OGV；这里只测生成参数）
 					var videoProbe = ProfileFactory.Sample();
 					videoProbe.Art.SelectBackgroundVideo = "x.ogv";
