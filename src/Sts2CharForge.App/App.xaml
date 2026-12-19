@@ -1218,6 +1218,45 @@
             </Grid>
         </DataTemplate>
 
+        <!-- V0.3.241：多选版「某牌堆中存在某类牌」的三个勾选菜单：牌堆 → 牌的范围 → 是否带有关键词。 -->
+        <DataTemplate x:Key="PileHasCardConditionFields">
+            <StackPanel>
+                <Grid Margin="0,2,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="牌堆" Style="{StaticResource Label}" MinWidth="96"/>
+                    <local:CheckListComboBox Grid.Column="1" Margin="0,3,8,3"
+                                             ItemsSource="{Binding ConditionPileMultiChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                             SelectedValue="{Binding Pile, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ExclusiveValue="All"
+                                             ToolTip="可勾选多个牌堆；任一选中的牌堆里有符合条件的牌就成立。默认「全部牌堆」= 抽牌堆 + 手牌 + 弃牌堆 + 消耗牌堆；「抽牌堆顶部」只查最上面那张。"/>
+                </Grid>
+                <Grid Margin="0,2,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="牌的范围" Style="{StaticResource Label}" MinWidth="96"/>
+                    <local:CheckListComboBox Grid.Column="1" Margin="0,3,8,3"
+                                             ItemsSource="{Binding ConditionScopeMultiChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                             SelectedValue="{Binding Scope, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ExclusiveValue=""
+                                             ToolTip="可勾选多个牌的范围（各类型牌 / 组 / 标签）；任一满足就成立。「不限」与其它项互斥。"/>
+                </Grid>
+                <Grid Margin="0,2,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="是否带有关键词" Style="{StaticResource Label}" MinWidth="96"/>
+                    <local:CheckListComboBox Grid.Column="1" Margin="0,3,8,3"
+                                             ItemsSource="{Binding ConditionKeywordMultiChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                             SelectedValue="{Binding Keyword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ExclusiveValue=""
+                                             ToolTip="可勾选多个本体关键词 / 自定义关键词；勾了多个时必须同时带有全部选中的关键词。「不限关键词」与其它项互斥。"/>
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
         <!-- 一条效果自己的「条件选项」（卡牌用：可以选「不满足时这张牌打不出去」） -->
         <DataTemplate x:Key="EffectConditionCard">
             <GroupBox Header="条件选项（只对上面这一条效果生效）" Margin="0,8,0,0">
@@ -1238,6 +1277,17 @@
                               ItemsSource="{Binding CardEffectConditions, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Kind}"/>
+
+                    <!-- V0.3.241：多选牌堆条件专用（牌堆 → 牌的范围 → 关键词 → 无法打出勾选项）。
+                         原来的单选关键词 / 范围 / 牌堆行在下面，绑 ShowSingle*Row 后对这条条件隐藏。 -->
+                    <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4"
+                                Visibility="{Binding Condition.ShowPileHasCardEditor, Converter={StaticResource BoolToVis}}">
+                        <ContentControl Content="{Binding Condition}"
+                                        ContentTemplate="{StaticResource PileHasCardConditionFields}" Focusable="False"/>
+                        <CheckBox Margin="0,6,0,0" Style="{StaticResource Check}"
+                                  Content="条件不满足时这张牌打不出去（不勾 = 能打出，只是这条效果不生效）"
+                                  IsChecked="{Binding Condition.UnplayableWhenUnmet}"/>
+                    </StackPanel>
 
                     <!-- 需求⑩「卡牌时机」：选了它才出现这个「子时机」下拉（被消耗 / 被生成 / 被保留 / 被丢弃 / 被变化 / 被给予自定义关键词）。
                          它和别的条件不一样：带它的效果不写进 OnPlay，而是挂到本体对应时机的钩子上。 -->
@@ -1302,19 +1352,20 @@
                               SelectedValue="{Binding Condition.Target}"/>
                     <CheckBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,6,0,0"
                               Style="{StaticResource Check}"
+                              Visibility="{Binding Condition.ShowUnplayableCheckboxRow, Converter={StaticResource BoolToVis}}"
                               Content="条件不满足时这张牌打不出去（不勾 = 能打出，只是这条效果不生效）"
                               IsChecked="{Binding Condition.UnplayableWhenUnmet}"/>
                     <!-- V0.2.247（用户要求）：上一张打出的牌的「关键词 / 范围（可按组）」两条新条件 -->
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="关键词" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsKeyword, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSingleKeywordRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="4" Grid.Column="1" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsKeyword, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSingleKeywordRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding ConditionKeywordChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Keyword}"
                               ToolTip="「上一张打出的牌带有某关键词」用得到：本体关键词（消耗 / 虚无 / 固有 / 保留 / 不能被打出 / 奇巧 / 永恒）。要判自定义关键词请用右边的「牌的范围」。"/>
                     <TextBlock Grid.Row="4" Grid.Column="2" Text="牌的范围" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsScope, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSingleScopeRow, Converter={StaticResource BoolToVis}}"/>
 
                     <!-- V0.2.299（用户实测：「指定敌人的意图为（）」在效果条件里根本选不到意图）：
                          这条条件的「意图」下拉以前只加在遗物页那个模板上，卡牌 / 状态的效果条件模板漏了 → 这里补上。 -->
@@ -1327,7 +1378,7 @@
                               SelectedValue="{Binding Condition.Intent}"
                               ToolTip="看目标敌人「下一次行动」的意图（参考本体「眼部攻击」）。目标取可打的第一个敌人。"/>
                     <ComboBox Grid.Row="4" Grid.Column="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsScope, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSingleScopeRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding SpawnFilters, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Scope}"
@@ -1349,9 +1400,9 @@
                     </StackPanel>
                     <!-- V0.3.231：某牌堆中存在某类牌 -->
                     <TextBlock Grid.Row="6" Grid.Column="0" Text="牌堆" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSinglePileRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSinglePileRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding ConditionPileChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Pile}"
@@ -1380,6 +1431,11 @@
                               ItemsSource="{Binding PlainEffectConditions, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Kind}"/>
+                    <!-- V0.3.241：多选牌堆条件（牌堆 → 牌的范围 → 关键词）；此模板是遗物 / 药水 / 状态，不显示卡牌专用的无法打出勾选项。 -->
+                    <ContentControl Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4"
+                                    Content="{Binding Condition}"
+                                    ContentTemplate="{StaticResource PileHasCardConditionFields}" Focusable="False"
+                                    Visibility="{Binding Condition.ShowPileHasCardEditor, Converter={StaticResource BoolToVis}}"/>
 
                     <!-- 需求⑩「卡牌时机」的子时机。这一版模板是遗物 / 自定义状态用的：那些地方的条件表里
                          没有「卡牌时机」（ForCard = false，校验器会报错），所以这个下拉永远不会显示出来 ——
@@ -1434,17 +1490,17 @@
                                Text="不满足时只有这一条效果不生效，其它效果照常执行。"/>
                     <!-- V0.2.247（用户要求）：上一张打出的牌的「关键词 / 范围（可按组）」两条新条件 -->
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="关键词" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsKeyword, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSingleKeywordRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="4" Grid.Column="1" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsKeyword, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSingleKeywordRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding ConditionKeywordChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Keyword}"
                               ToolTip="「上一张打出的牌带有某关键词」用得到：本体关键词（消耗 / 虚无 / 固有 / 保留 / 不能被打出 / 奇巧 / 永恒）。要判自定义关键词请用右边的「牌的范围」。"/>
                     <TextBlock Grid.Row="4" Grid.Column="2" Text="牌的范围" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsScope, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSingleScopeRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="4" Grid.Column="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsScope, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSingleScopeRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding SpawnFilters, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Scope}"
@@ -1466,9 +1522,9 @@
                     </StackPanel>
                     <!-- V0.3.231：某牌堆中存在某类牌（遗物 / 状态用） -->
                     <TextBlock Grid.Row="6" Grid.Column="0" Text="牌堆" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSinglePileRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSinglePileRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding ConditionPileChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Pile}"
@@ -1499,6 +1555,11 @@
                               ItemsSource="{Binding PowerEffectConditions, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Kind}"/>
+                    <!-- V0.3.241：多选牌堆条件（牌堆 → 牌的范围 → 关键词）同步到自定义状态条件编辑器。 -->
+                    <ContentControl Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4"
+                                    Content="{Binding Condition}"
+                                    ContentTemplate="{StaticResource PileHasCardConditionFields}" Focusable="False"
+                                    Visibility="{Binding Condition.ShowPileHasCardEditor, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="数值 N" Style="{StaticResource Label}"
                                Visibility="{Binding Condition.NeedsAmount, Converter={StaticResource BoolToVis}}"/>
                     <WrapPanel Grid.Row="1" Grid.Column="1" VerticalAlignment="Center">
@@ -1536,17 +1597,17 @@
                                Text="不满足时只有这一条效果不生效。「某状态层数刚好达到 N 层」只能挂在触发时机「某个状态层数变化后」上（校验器会拦住别的时机）。"/>
                     <!-- V0.2.247（用户要求）：上一张打出的牌的「关键词 / 范围（可按组）」两条新条件 -->
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="关键词" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsKeyword, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSingleKeywordRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="4" Grid.Column="1" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsKeyword, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSingleKeywordRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding ConditionKeywordChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Keyword}"
                               ToolTip="「上一张打出的牌带有某关键词」用得到：本体关键词（消耗 / 虚无 / 固有 / 保留 / 不能被打出 / 奇巧 / 永恒）。要判自定义关键词请用右边的「牌的范围」。"/>
                     <TextBlock Grid.Row="4" Grid.Column="2" Text="牌的范围" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsScope, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSingleScopeRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="4" Grid.Column="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsScope, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSingleScopeRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding SpawnFilters, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Scope}"
@@ -1568,9 +1629,9 @@
                     </StackPanel>
                     <!-- V0.3.231：某牌堆中存在某类牌（状态用） -->
                     <TextBlock Grid.Row="6" Grid.Column="0" Text="牌堆" Style="{StaticResource Label}"
-                               Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"/>
+                               Visibility="{Binding Condition.ShowSinglePileRow, Converter={StaticResource BoolToVis}}"/>
                     <ComboBox Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,0,0,0" Style="{StaticResource Pick}"
-                              Visibility="{Binding Condition.NeedsPile, Converter={StaticResource BoolToVis}}"
+                              Visibility="{Binding Condition.ShowSinglePileRow, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding ConditionPileChoices, RelativeSource={RelativeSource AncestorType=Window}}"
                               DisplayMemberPath="Display" SelectedValuePath="Id"
                               SelectedValue="{Binding Condition.Pile}"

@@ -123,6 +123,9 @@ public sealed record SpawnTargetOption(string Id, string Display);
 /// <summary>「生成 / 变化卡牌」的范围限定的一个选项（Id = 空 / Attack / Skill / Power / Curse / Status）。</summary>
 public sealed record SpawnFilterOption(string Id, string Display, string Zh);
 
+/// <summary>V0.3.241：多选勾选菜单的一项（ConditionSpec.Pile / Scope / Keyword 用换行分隔多个 Id）。</summary>
+public sealed record MultiSelectOption(string Id, string Display, bool IsExclusive);
+
 /// <summary>「播放音效」那一栏的候选：本体 FMOD 事件路径 + 中文名（V0.2.154）。</summary>
 public sealed record SfxChoiceOption(string Id, string Display);
 
@@ -1538,8 +1541,80 @@ public static class EffectCatalog
         "Discard" => "弃牌堆",
         "Exhaust" => "消耗牌堆",
         "Top" => "抽牌堆顶部",
+        "All" => "全部牌堆",
+        "" => "全部牌堆",
         _ => "抽牌堆",
     };
+
+    /// <summary>V0.3.241：牌堆条件字段用换行分隔多个 Id；旧存档的单值原样当作只有一项。</summary>
+    public static string[] SplitConditionSelection(string? raw) =>
+        (raw ?? "").Split('\n')
+            .Select(x => x.Trim()).Where(x => x.Length > 0)
+            .Distinct(StringComparer.Ordinal).ToArray();
+
+    public static string JoinConditionSelection(IEnumerable<string?> raw) =>
+        string.Join("\n", raw.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x!.Trim()).Distinct(StringComparer.Ordinal));
+
+    /// <summary>「某牌堆中存在某类牌」的牌堆多选候选：All 是互斥的默认项。</summary>
+    public static IReadOnlyList<MultiSelectOption> ConditionPileMultiChoices { get; } =
+        new[] { new MultiSelectOption("All", "全部牌堆", true) }
+            .Concat(ConditionPiles.Select(p => new MultiSelectOption(p.Id,
+                p.Id == "Top" ? "抽牌堆顶" : p.Display, false)))
+            .ToList();
+
+    /// <summary>V0.3.241：「某牌堆中存在某类牌」的范围多选候选（不含自定义关键词那一组；关键词另有勾选菜单）。</summary>
+    public static IReadOnlyList<MultiSelectOption> ConditionScopeMultiChoicesFor(CharacterProfile? p) =>
+        SpawnFiltersFor(p).Where(f => !IsKeywordFilter(f.Id))
+            .Select(f => new MultiSelectOption(f.Id,
+                f.Id.Length == 0 ? "不限" : (IsCardCollectionFilter(f.Id) ? f.Display : f.Zh),
+                f.Id.Length == 0))
+            .ToList();
+
+    /// <summary>V0.3.241：「某牌堆中存在某类牌」的关键词多选候选：不限关键词 / 本体关键词 / 自定义关键词。</summary>
+    public static IReadOnlyList<MultiSelectOption> ConditionKeywordMultiChoicesFor(CharacterProfile? p)
+    {
+        var list = new List<MultiSelectOption> { new("", "不限关键词", true) };
+        list.AddRange(VanillaKeywordChoices.Select(k => new MultiSelectOption(k.Id, k.Display, false)));
+        if (p is not null)
+        {
+            foreach (var (spec, key) in KeywordGen.All(p))
+            {
+                string name = string.IsNullOrWhiteSpace(spec.Name) ? key : spec.Name.Trim();
+                list.Add(new MultiSelectOption(KeywordFilterPrefix + key, $"自定义关键词：{name}", false));
+            }
+        }
+        return list;
+    }
+
+    public static bool IsConditionKeywordRef(CharacterProfile? p, string? id)
+    {
+        string v = (id ?? "").Trim();
+        if (v.Length == 0) return false;
+        if (IsKeywordFilter(v))
+        {
+            string key = KeywordFilterKey(v) ?? "";
+            return key.Length > 0 && p is not null
+                && KeywordGen.All(p).Any(x => string.Equals(x.Item2, key, StringComparison.OrdinalIgnoreCase));
+        }
+        return NormalizeVanillaKeyword(v) is not null;
+    }
+
+    public static string ConditionKeywordZhFor(CharacterProfile? p, string? id)
+    {
+        string v = (id ?? "").Trim();
+        if (v.Length == 0) return "不限关键词";
+        if (IsKeywordFilter(v))
+        {
+            string key = KeywordFilterKey(v) ?? "";
+            if (p is not null)
+                foreach (var (spec, k) in KeywordGen.All(p))
+                    if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+                        return string.IsNullOrWhiteSpace(spec.Name) ? k : spec.Name.Trim();
+            return KeywordFilterName(v);
+        }
+        return VanillaKeywordZh(v);
+    }
 
     /// <summary>
     /// 「放置卡牌」放到哪一摞（用户要求：抽牌堆 / 弃牌堆 / 手牌 / 消耗牌堆 / 牌顶）。
@@ -2125,8 +2200,10 @@ public static class EffectCatalog
             "本体「GrandFinale」的做法：抽牌堆已经抽空。", true),
         new ConditionOption("DiscardPileEmpty", "弃牌堆为空", true, true, false, false, "弃牌堆里一张牌都没有。", true),
         new ConditionOption("PileHasCard", "某牌堆中存在某类牌", true, true, false, false,
-            "检查指定牌堆里有没有符合类别的牌：牌堆可选抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部；"
-            + "类别可选卡牌类型、本体关键词、自定义关键词组或组（也可同时选关键词 + 范围）。都不选类别 = 任意牌。",
+            "检查选中的牌堆里有没有符合类别的牌：牌堆默认全部牌堆（抽牌堆 + 手牌 + 弃牌堆 + 消耗牌堆），"
+            + "也可多选抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部（任一满足）；"
+            + "牌的范围可选各类型牌 / 组 / 标签（任一满足）；关键词可选本体关键词 / 自定义关键词（全部同时带有）。"
+            + "三组之间同时满足；都不选类别 = 任意牌。",
             ForPower: true, NeedsKeyword: true, NeedsScope: true, NeedsPile: true),
         new ConditionOption("HpBelowPercent", "生命值低于 N%", true, true, true, false,
             "按最大生命的百分比判断（含等于）。填负数 = 反向（生命值**高于** N%）。可以选看谁：自己 / 任意一个敌人 / 全部敌人。",
@@ -2487,13 +2564,19 @@ public static class EffectCatalog
         //（范围可能是「组：暗器」，组名要靠当前存档查，见 SetDisplayProfile）
         if (opt.NeedsPile)
         {
-            bool hasKw = !string.IsNullOrWhiteSpace(keyword);
-            bool hasScope = !string.IsNullOrWhiteSpace(scope);
+            var pileIds = SplitConditionSelection(pile);
+            var pileNames = pileIds.Length == 0
+                ? new[] { "全部牌堆" }
+                : pileIds.Select(ConditionPileZh).ToArray();
+            var kwIds = SplitConditionSelection(keyword).Where(id => id != "").ToArray();
+            var scopeIds = SplitConditionSelection(scope).Where(id => id != "").ToArray();
             var catBits = new List<string>();
-            if (hasKw) catBits.Add("关键词：" + VanillaKeywordZh(keyword));
-            if (hasScope) catBits.Add("范围：" + SpawnFilterZhFor(_displayProfile, scope));
+            if (scopeIds.Length > 0)
+                catBits.Add("范围：" + string.Join("、", scopeIds.Select(id => SpawnFilterZhFor(_displayProfile, id))));
+            if (kwIds.Length > 0)
+                catBits.Add("关键词：" + string.Join("、", kwIds.Select(id => ConditionKeywordZhFor(_displayProfile, id))));
             string cat = catBits.Count == 0 ? "任意牌" : string.Join("，", catBits);
-            text += $"（牌堆：{ConditionPileZh(pile)}；{cat}）";
+            text += $"（牌堆：{string.Join("、", pileNames)}；{cat}）";
         }
         else
         {

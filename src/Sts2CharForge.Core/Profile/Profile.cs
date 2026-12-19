@@ -6140,8 +6140,9 @@ public sealed class ConditionSpec : SpecBase
     // V0.2.247：「上一张打出的牌带有某关键词 / 是某范围」用得到（默认空串 = 没填）
     private string _keyword = "";
     private string _scope = "";
-    // V0.3.231：「某牌堆中存在某类牌」用：Draw / Hand / Discard / Exhaust / Top
-    private string _pile = "Draw";
+    // V0.3.231：「某牌堆中存在某类牌」用：All / Draw / Hand / Discard / Exhaust / Top；
+    // V0.3.241 起「某牌堆中存在某类牌」的 Pile / Scope / Keyword 都可用换行分隔多个 Id。
+    private string _pile = "All";
     // V0.2.288（用户要求「条件增加『指定敌人的意图为（）』」）：下拉选的那个意图（本体 IntentType 的名字）
     private string _intent = "Attack";
     // V0.3.219（用户要求）：自定义变量条件 —— 变量名列表（逗号分隔）/ 变化方向
@@ -6167,6 +6168,12 @@ public sealed class ConditionSpec : SpecBase
                 Raise(nameof(NeedsIntent));
                 Raise(nameof(NeedsVars));
                 Raise(nameof(NeedsVarDirection));
+                Raise(nameof(IsPileHasCardCondition));
+                Raise(nameof(ShowPileHasCardEditor));
+                Raise(nameof(ShowSingleKeywordRow));
+                Raise(nameof(ShowSingleScopeRow));
+                Raise(nameof(ShowSinglePileRow));
+                Raise(nameof(ShowUnplayableCheckboxRow));
                 Raise(nameof(IsNone));
                 Raise(nameof(IsInverted));
                 Raise(nameof(IsOutsideRange));
@@ -6350,7 +6357,7 @@ public sealed class ConditionSpec : SpecBase
         set
         {
             string v = (value ?? "").Trim();
-            if (v.Length == 0) v = "Draw";
+            if (v.Length == 0) v = "All";
             if (Set(ref _pile, v)) { Raise(nameof(DisplayShort)); Raise(nameof(Summary)); }
         }
     }
@@ -6392,6 +6399,14 @@ public sealed class ConditionSpec : SpecBase
     [JsonIgnore] public bool NeedsVars => EffectCatalog.FindCondition(_kind)?.NeedsVars == true;
     /// <summary>V0.3.219：条件底下要不要显示「变化方向」。</summary>
     [JsonIgnore] public bool NeedsVarDirection => EffectCatalog.FindCondition(_kind)?.NeedsVarDirection == true;
+
+    /// <summary>V0.3.241：多选版「某牌堆中存在某类牌」编辑器 / 旧单选控件显隐。</summary>
+    [JsonIgnore] public bool IsPileHasCardCondition => string.Equals(_kind, "PileHasCard", StringComparison.Ordinal);
+    [JsonIgnore] public bool ShowPileHasCardEditor => IsPileHasCardCondition;
+    [JsonIgnore] public bool ShowSingleKeywordRow => NeedsKeyword && !IsPileHasCardCondition;
+    [JsonIgnore] public bool ShowSingleScopeRow => NeedsScope && !IsPileHasCardCondition;
+    [JsonIgnore] public bool ShowSinglePileRow => NeedsPile && !IsPileHasCardCondition;
+    [JsonIgnore] public bool ShowUnplayableCheckboxRow => !IsPileHasCardCondition;
 
     /// <summary>变量名（多个用逗号分隔；支持中英文逗号）。</summary>
     public string VarNames

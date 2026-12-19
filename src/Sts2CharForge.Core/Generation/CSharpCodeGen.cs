@@ -1587,30 +1587,64 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     private static string PileHasCardCondition(ConditionSpec c, string player)
     {
-        string pile = (c.Pile ?? "").Trim();
-        string cards = pile switch
+        CharacterProfile? profileOwner = _formulaOwner ?? EffectCatalog.DisplayProfile;
+        // V0.3.241：三个字段都支持换行分隔多个 Id。
+        // 牌堆 / 牌的范围内部是 OR，关键词内部是 AND，三组之间 AND（用户确认）。
+        var pileIds = EffectCatalog.SplitConditionSelection(c.Pile);
+        var selectedPiles = new List<string>();
+        if (pileIds.Length == 0 || pileIds.Contains("All", StringComparer.Ordinal))
+            selectedPiles.AddRange(new[] { "Draw", "Hand", "Discard", "Exhaust" });
+        foreach (string id in pileIds)
+            if (id != "All" && !selectedPiles.Contains(id, StringComparer.Ordinal)) selectedPiles.Add(id);
+        var pileExprs = new List<string>();
+        foreach (string pile in selectedPiles)
         {
-            "Hand" => $"PileType.Hand.GetPile({player}).Cards",
-            "Discard" => $"PileType.Discard.GetPile({player}).Cards",
-            "Exhaust" => $"PileType.Exhaust.GetPile({player}).Cards",
-            "Top" => $"PileType.Draw.GetPile({player}).Cards.Take(1)",
-            _ => $"PileType.Draw.GetPile({player}).Cards",
-        };
-        var terms = new List<string>();
-        string scope = (c.Scope ?? "").Trim();
-        if (scope.Length > 0)
-        {
-            string? scopeCond = KeywordScopeCond(_formulaOwner ?? EffectCatalog.DisplayProfile, scope, "c", nullSafe: true);
-            terms.Add(scopeCond is null ? "false" : $"({scopeCond})");
+            pileExprs.Add(pile switch
+            {
+                "Hand" => $"PileType.Hand.GetPile({player}).Cards",
+                "Discard" => $"PileType.Discard.GetPile({player}).Cards",
+                "Exhaust" => $"PileType.Exhaust.GetPile({player}).Cards",
+                "Top" => $"PileType.Draw.GetPile({player}).Cards.Take(1)",
+                _ => $"PileType.Draw.GetPile({player}).Cards",
+            });
         }
-        string keyword = (c.Keyword ?? "").Trim();
-        if (keyword.Length > 0)
+
+        var scopeTerms = new List<string>();
+        var keywordTerms = new List<string>();
+        foreach (string scope in EffectCatalog.SplitConditionSelection(c.Scope))
         {
+            if (scope.Length == 0) continue;
+            // 旧存档可能把「自定义关键词」放在 Scope（Keyword:xxx）：搬进关键词的 AND 项继续生效。
+            if (EffectCatalog.IsKeywordFilter(scope))
+            {
+                string? legacy = KeywordScopeCond(profileOwner, scope, "c", nullSafe: true);
+                keywordTerms.Add(legacy is null ? "false" : $"({legacy})");
+                continue;
+            }
+            string? scopeCond = KeywordScopeCond(profileOwner, scope, "c", nullSafe: true);
+            scopeTerms.Add(scopeCond is null ? "false" : $"({scopeCond})");
+        }
+        foreach (string keyword in EffectCatalog.SplitConditionSelection(c.Keyword))
+        {
+            if (keyword.Length == 0) continue;
+            if (EffectCatalog.IsKeywordFilter(keyword))
+            {
+                string? custom = KeywordScopeCond(profileOwner, keyword, "c", nullSafe: true);
+                keywordTerms.Add(custom is null ? "false" : $"({custom})");
+                continue;
+            }
             string? normalized = EffectCatalog.NormalizeVanillaKeyword(keyword);
-            terms.Add(normalized is null ? "false" : $"c.Keywords.Contains(CardKeyword.{normalized}) == true");
+            keywordTerms.Add(normalized is null ? "false" : $"c.Keywords.Contains(CardKeyword.{normalized}) == true");
         }
-        string category = terms.Count == 0 ? "true" : string.Join(" && ", terms);
-        return $"{player} is not null && {cards}.Any(c => {category})";
+        string scopeAny = scopeTerms.Count == 0 ? "true" : "(" + string.Join(" || ", scopeTerms) + ")";
+        string keywordAll = keywordTerms.Count == 0 ? "true" : "(" + string.Join(" && ", keywordTerms) + ")";
+        string category = scopeTerms.Count == 0 && keywordTerms.Count == 0
+            ? "true"
+            : scopeTerms.Count == 0
+                ? keywordAll
+                : keywordTerms.Count == 0 ? scopeAny : $"{scopeAny} && {keywordAll}";
+        string pileAny = string.Join(" || ", pileExprs.Select(p => $"{p}.Any(c => {category})"));
+        return $"{player} is not null && ({pileAny})";
     }
 
     /// <summary>
@@ -16946,15 +16980,19 @@ public static class ExtraResourceEnergyCounterDiagPatch
             && ((c.UpgradeAddedCustomKeywords?.Count ?? 0) > 0 || (c.UpgradeRemovedCustomKeywords?.Count ?? 0) > 0))
         // V0.3.196：「上一张牌是某自定义关键词」这类**条件**也会查 ForgeGivenKeywords，
         // 只配条件、没配给关键词效果时同样要生成注册表（否则 CS0103）。
-        || p.AllCards.Any(c => c?.Condition is not null && EffectCatalog.IsKeywordFilter(c.Condition.Scope))
-        || AllEffects(p).Any(e => e?.Condition is not null && EffectCatalog.IsKeywordFilter(e.Condition.Scope))
+        || p.AllCards.Any(c => ConditionUsesCustomKeyword(c?.Condition))
+        || AllEffects(p).Any(e => ConditionUsesCustomKeyword(e?.Condition))
         // V0.3.203（用户报 Carmenmod 编译失败：CS0103 ForgeGivenKeywords）：节点图上的
         // 【条件】模块（如「上一张牌的关键词 = CARMENSCAR」）也会生成 ForgeGivenKeywords.Get(...)，
         // 但它既不是 EffectSpec.Condition、也不是卡牌的 c.Condition —— 以前漏扫，注册表没生成。
         || ForgeEffectBridge.GraphsOf(p)
             .SelectMany(g => g.Nodes ?? new List<ForgeNodeSpec>())
-            .Any(n => n is not null && new[] { "Scope", "CardFilter", "SpawnFilter", "Filter" }
-                .Any(k => EffectCatalog.IsKeywordFilter(n.Get(k))));
+            .Any(n => n is not null && new[] { "Scope", "Keyword", "CardFilter", "SpawnFilter", "Filter" }
+                .Any(k => EffectCatalog.SplitConditionSelection(n.Get(k)).Any(EffectCatalog.IsKeywordFilter)));
+
+    private static bool ConditionUsesCustomKeyword(ConditionSpec? c) =>
+        c is not null && (EffectCatalog.SplitConditionSelection(c.Keyword).Any(EffectCatalog.IsKeywordFilter)
+            || EffectCatalog.SplitConditionSelection(c.Scope).Any(EffectCatalog.IsKeywordFilter));
 
 
     /// <summary>

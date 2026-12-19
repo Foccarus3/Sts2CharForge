@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using Sts2CharForge.Core.Effects;
 using Sts2CharForge.Core.Profile;
 
 namespace Sts2CharForge.Core.Generation;
@@ -475,6 +476,18 @@ public static class ProfileFactory
         // 生成端照旧只读老字段 —— 老存档的生成结果 / 卡面文案逐字不变（见 ForgeEffectBridge）。
         ForgeEffectBridge.Normalize(p);
 
+        // V0.3.241：「某牌堆中存在某类牌」三个字段改成可多选（换行分隔 Id）+ 关键词菜单。
+        // 老存档的单选值原样保留；旧版放在 Scope 里的 Keyword:xxx（自定义关键词组）迁到 Keyword 的 AND 项。
+        foreach (var fx in CSharpCodeGen.AllEffects(p))
+            NormalizePileHasCardCondition(fx?.Condition);
+        foreach (var cc in p.AllCards)
+        {
+            if (cc is null) continue;
+            NormalizePileHasCardCondition(cc.Condition);
+        }
+        foreach (var r in p.Relics)
+            NormalizePileHasCardCondition(r?.Condition);
+
         foreach (var card in p.Cards)
         {
             if (card.Condition is null || card.Condition.IsNone) continue;
@@ -666,5 +679,25 @@ public static class ProfileFactory
                 hit.VanillaName = entry.VanillaName;
             p.KeywordRenames.Add(hit);
         }
+    }
+
+    /// <summary>V0.3.241：PileHasCard 的三字段迁移成多选换行串；旧的 Scope=Keyword:xxx 迁进关键词 AND 项。</summary>
+    private static void NormalizePileHasCardCondition(ConditionSpec? cond)
+    {
+        if (cond is null || !string.Equals(cond.Kind, "PileHasCard", StringComparison.Ordinal)) return;
+        var piles = EffectCatalog.SplitConditionSelection(cond.Pile).ToList();
+        cond.Pile = piles.Count == 0
+            ? "All"
+            : piles.Contains("All", StringComparer.Ordinal) ? "All" : EffectCatalog.JoinConditionSelection(piles);
+
+        var scopes = EffectCatalog.SplitConditionSelection(cond.Scope).Where(x => x.Length > 0).ToList();
+        var keywords = EffectCatalog.SplitConditionSelection(cond.Keyword).Where(x => x.Length > 0).ToList();
+        foreach (string key in scopes.Where(EffectCatalog.IsKeywordFilter).ToList())
+        {
+            scopes.Remove(key);
+            if (!keywords.Contains(key, StringComparer.Ordinal)) keywords.Add(key);
+        }
+        cond.Scope = EffectCatalog.JoinConditionSelection(scopes);
+        cond.Keyword = EffectCatalog.JoinConditionSelection(keywords);
     }
 }

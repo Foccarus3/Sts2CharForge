@@ -897,6 +897,28 @@ public sealed class ForgeCanvasView : Grid
             }
             case ForgeFieldType.Pick:
             {
+                // V0.3.241：锻造【条件】模块的多选牌堆条件，和卡牌页同一套勾选菜单 / 语义。
+                if (string.Equals(kind.Id, "Condition", StringComparison.Ordinal)
+                    && string.Equals(node.Get("Cond", "None"), "PileHasCard", StringComparison.Ordinal)
+                    && field.Key is "Pile" or "Scope" or "Keyword")
+                {
+                    var p = Owner ?? EffectCatalog.DisplayProfile;
+                    IReadOnlyList<MultiSelectOption> picked = field.Key switch
+                    {
+                        "Pile" => EffectCatalog.ConditionPileMultiChoices,
+                        "Scope" => EffectCatalog.ConditionScopeMultiChoicesFor(p),
+                        _ => EffectCatalog.ConditionKeywordMultiChoicesFor(p),
+                    };
+                    string initial = node.Get(field.Key, field.Default);
+                    var multi = new CheckListComboBox
+                    {
+                        Margin = new Thickness(4, 1, 4, 2), FontSize = 11,
+                        ItemsSource = picked, SelectedValue = initial,
+                        ExclusiveValue = field.Key == "Pile" ? "All" : "",
+                    };
+                    multi.SelectionChanged += (_, _) => node.SetField(field.Key, multi.SelectedValue);
+                    return WithLabel(field, multi);
+                }
                 var combo = new ComboBox { Margin = new Thickness(4, 1, 4, 2), FontSize = 11 };
                 if (string.Equals(field.Key, "PowerId", StringComparison.Ordinal))
                 {

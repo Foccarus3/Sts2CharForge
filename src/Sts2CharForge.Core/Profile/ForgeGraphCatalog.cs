@@ -670,9 +670,9 @@ public static class ForgeGraphCatalog
         EffectCatalog.AllConditions.Where(c => c.ForCard)
             .Select(c => new ForgeFieldOption(c.Id, c.Display)).ToList();
 
-    /// <summary>V0.3.231：「某牌堆中存在某类牌」条件可选的牌堆。</summary>
+    /// <summary>V0.3.231 / V0.3.241：「某牌堆中存在某类牌」的牌堆候选（含多选的「全部牌堆」默认项）。</summary>
     public static IReadOnlyList<ForgeFieldOption> ConditionPilePicks =>
-        EffectCatalog.ConditionPiles.Select(p => new ForgeFieldOption(p.Id, p.Display)).ToList();
+        EffectCatalog.ConditionPileMultiChoices.Select(p => new ForgeFieldOption(p.Id, p.Display)).ToList();
 
     /// <summary>「且 / 或」的门没有下拉，只把端口摆好。</summary>
     /// <remarks>
@@ -965,16 +965,17 @@ public static class ForgeGraphCatalog
                 new ForgeNodeField("Amount", "数值 N", ForgeFieldType.Number, "条件里那个 N（填负数 = 反向判断，见卡牌页说明）", null, "1"),
                 new ForgeNodeField("Amount2", "数值 M（生命区间用）", ForgeFieldType.Number, "只有「生命值在 N%~M% 之间」用得到", null, "0"),
                 new ForgeNodeField("PowerId", "状态（拥有某状态用）", ForgeFieldType.Pick, "只有「拥有某状态至少 N 层」用得到", null, "", true, true),
-                // V0.2.247（用户要求）：【状态】旁边这两栏 —— 只有对应的条件才显示（见 ForgeCanvasView 的可见性）
-                new ForgeNodeField("Keyword", "关键词（上一张打出的牌带有某关键词用）", ForgeFieldType.Pick,
-                    "只有「上一张打出的牌带有某关键词」用得到：本体关键词（消耗 / 虚无 / 固有 / 保留 / 不能被打出 / 奇巧 / 永恒）。",
-                    null, ""),
-                new ForgeNodeField("Scope", "范围（上一张打出的牌是某种范围的牌用）", ForgeFieldType.Pick,
-                    "只有「上一张打出的牌是某范围」用得到：攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务 / 自定义关键词那一组 / 每个组。",
+                // V0.3.241：顺序按用户要求：牌堆 → 牌的范围 → 是否带有关键词（→ 不满足时）。
+                // PileHasCard 的三个字段在 ForgeCanvasView 里用可勾选多选菜单（牌堆/范围内部 OR、关键词内部 AND、三组之间 AND）。
+                new ForgeNodeField("Pile", "牌堆", ForgeFieldType.Pick,
+                    "「某牌堆中存在某类牌」用：全部牌堆（默认＝抽牌堆+手牌+弃牌堆+消耗牌堆）/ 抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部；可多选。",
+                    null, "All", OptionsFactory: () => ConditionPilePicks),
+                new ForgeNodeField("Scope", "牌的范围", ForgeFieldType.Pick,
+                    "「某牌堆中存在某类牌」用：不限 / 攻击、技能、能力、诅咒、状态、任务 / 组 / 标签；可多选（任一满足）。",
                     null, "", true),
-                new ForgeNodeField("Pile", "牌堆（某牌堆中存在某类牌用）", ForgeFieldType.Pick,
-                    "只有「某牌堆中存在某类牌」用得到：抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶部。",
-                    null, "Draw", OptionsFactory: () => ConditionPilePicks),
+                new ForgeNodeField("Keyword", "是否带有关键词", ForgeFieldType.Pick,
+                    "「某牌堆中存在某类牌」用：不限关键词 / 本体关键词 / 自定义关键词；可多选（须同时带有全部选中关键词）。",
+                    null, ""),
                 // V0.2.300（用户报「锻造的条件模块怎么没修」）：条件「指定敌人的意图为（）」用的意图下拉
                 new ForgeNodeField("Intent", "意图（指定敌人的意图为…用）", ForgeFieldType.Pick,
                     "只有「指定敌人的意图为（）」用得到：本体 IntentType 那 15 个（攻击 / 增益 / 减益 / 强减益 / 防御 / 逃跑 / 治疗 / 隐藏 / 召唤 / 睡眠 / 眩晕 / 塞状态牌 / 卡牌减益 / 斩杀 / 未知）。",

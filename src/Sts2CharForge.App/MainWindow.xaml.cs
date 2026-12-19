@@ -570,6 +570,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		Raise("CardGroupChoices");
 		// 组名改了 → 「组：XXX」那几条候选的显示文字跟着变"
 		Raise("SpawnFilters");
+		Raise("ConditionScopeMultiChoices");
+		Raise("ConditionKeywordMultiChoices");
 		Raise("DeckFilterOptions");   // V0.3.149：参数页「数牌组里的哪种牌」也要跟着变
 		Raise("CardFilterOptions");   // 「只对哪类牌生效」里也有「组：XXX」那几条（V0.2.118）"
 		Raise("ScrapeConds");
@@ -1064,6 +1066,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
 	/// <summary>V0.3.231：条件「某牌堆中存在某类牌」的牌堆候选项。</summary>
 	public IReadOnlyList<PileChoiceOption> ConditionPileChoices => EffectCatalog.ConditionPiles;
+	/// <summary>V0.3.241：多选版「某牌堆中存在某类牌」的三组勾选菜单候选。</summary>
+	public IReadOnlyList<MultiSelectOption> ConditionPileMultiChoices => EffectCatalog.ConditionPileMultiChoices;
+	public IReadOnlyList<MultiSelectOption> ConditionScopeMultiChoices => EffectCatalog.ConditionScopeMultiChoicesFor(_profile);
+	public IReadOnlyList<MultiSelectOption> ConditionKeywordMultiChoices => EffectCatalog.ConditionKeywordMultiChoicesFor(_profile);
 
 	/// <summary>
 	/// 「刮削」那一栏「其中符合条件的牌」（条件）的候选：非 0 费 / 不限 + 上面那份范围限定
@@ -2806,7 +2812,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 	}
 
 	/// <summary>V0.3.174：改了卡牌的「自定义标签」→「范围界定」下拉里的「标签：X」要立刻出现 / 消失。</summary>
-	private void OnCardCustomTagsChanged(object sender, TextChangedEventArgs e) => Raise("SpawnFilters");
+	private void OnCardCustomTagsChanged(object sender, TextChangedEventArgs e)
+	{
+		Raise("SpawnFilters");
+		Raise("ConditionScopeMultiChoices");
+		Raise("ConditionKeywordMultiChoices");
+	}
 
 	/// <summary>「新建组」：建一个可以改名字的组（名字只影响生成器里的查看）。 /summary>
 	private void OnAddCardGroup(object sender, RoutedEventArgs e)
@@ -2945,6 +2956,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 「范围限定 / 范围界定 / 刮削条件 / 只对哪类牌生效」四处下拉里每个组都有一条「组：XXX」—— 
 		// 加 / 到 / 改组名之后必须重新取一次候选（和自定义关键词那套一样，见 RefreshCustomKeywordRegistry）。"
 		Raise("SpawnFilters");
+		Raise("ConditionScopeMultiChoices");
+		Raise("ConditionKeywordMultiChoices");
 		// V0.3.149（用户要求「自定义参数 → 牌组里某种牌的数量 → 数牌组里的哪种牌，要能选自定义组」）：
 		// 参数页那个「数牌组里的哪种牌」下拉也绑在这份候选上，不跟着通知的话，
 		// 先打开参数页、再去「组」页建组，回来那个下拉里**看不到刚建的组**（界面是快照，不会自己重取）。
@@ -6326,6 +6339,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		EffectCatalog.SetCustomKeywords(KeywordGen.All(_profile)
 			.Select(x => (x.Key, KeywordGen.DisplayName(x.Spec, x.Key))));
 		Raise("SpawnFilters");
+		Raise("ConditionScopeMultiChoices");
+		Raise("ConditionKeywordMultiChoices");
 		Raise("DeckFilterOptions");   // V0.3.149：参数页「数牌组里的哪种牌」里也有一组「关键词：…」"
 		Raise("CardFilterOptions");   // 「只对哪类牌生效」里也有一组「关键词：…」"
 		// 「刮削」的条件下拉里也有一组「自定义关键词：…」，加 / 删关键词后同样要重新取一次
@@ -20331,7 +20346,102 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				.Contains("范围：攻击", StringComparison.Ordinal), "文案带参数");
 		Check("V0.3.231：锻造【条件】模块有牌堆下拉和对应候选",
 			ForgeGraphCatalog.Find("Condition")?.Fields.Any(f => f.Key == "Pile") == true
-			&& ForgeGraphCatalog.ConditionPilePicks.Count == 5, "牌堆字段");
+			&& ForgeGraphCatalog.ConditionPilePicks.Count == 6
+			&& ForgeGraphCatalog.ConditionPilePicks[0].Id == "All", "牌堆字段");
+		// V0.3.241：多选牌堆条件（牌堆 / 牌的范围 / 关键词）及锻造同步。
+		{
+			var mcProf = ProfileFactory.Sample();
+			mcProf.CustomKeywords.Add(new CustomKeywordSpec { Name = "自检勾选词", Key = "UICHECK241" });
+			var mcGroup = new CardGroupSpec { Id = "uicheck241group", Name = "自检勾选组" };
+			mcProf.CardGroups.Add(mcGroup);
+			var mcMember = new CardSpec { Name = "自检勾选成员", ClassName = "UiCheckMultiMember241", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+			mcMember.GroupIds.Add(mcGroup.Id);
+			mcMember.CustomTags.Add("自检勾选标签");
+			mcProf.Cards.Add(mcMember);
+			var mcPiles = EffectCatalog.ConditionPileMultiChoices;
+			var mcScopes = EffectCatalog.ConditionScopeMultiChoicesFor(mcProf);
+			var mcKws = EffectCatalog.ConditionKeywordMultiChoicesFor(mcProf);
+			Check("V0.3.241：牌堆多选候选默认全部牌堆，再列五个位置",
+				mcPiles.Select(o => o.Id).SequenceEqual(new[] { "All", "Draw", "Hand", "Discard", "Exhaust", "Top" })
+				&& mcPiles[0].IsExclusive && mcPiles[0].Display == "全部牌堆", string.Join("/", mcPiles.Select(o => o.Display)));
+			Check("V0.3.241：牌的范围候选 = 不限 + 六种类型 + 组 + 标签，不含自定义关键词组",
+				mcScopes.Any(o => o.Id == "" && o.Display == "不限" && o.IsExclusive)
+				&& new[] { "Attack", "Skill", "Power", "Curse", "Status", "Quest" }.All(id => mcScopes.Any(o => o.Id == id))
+				&& mcScopes.Any(o => o.Id == "Group:" + mcGroup.Id) && mcScopes.Any(o => o.Id == "Tag:自检勾选标签")
+				&& mcScopes.All(o => !o.Id.StartsWith("Keyword:", StringComparison.Ordinal)),
+				string.Join("/", mcScopes.Select(o => o.Id)));
+			Check("V0.3.241：关键词候选 = 不限关键词 + 本体关键词 + 自定义关键词",
+				mcKws[0].Id == "" && mcKws[0].Display == "不限关键词" && mcKws[0].IsExclusive
+				&& mcKws.Any(o => o.Id == "Exhaust") && mcKws.Any(o => o.Id == "Retain")
+				&& mcKws.Any(o => o.Id == "Keyword:UICHECK241" && o.Display.Contains("自检勾选词")),
+				string.Join("/", mcKws.Select(o => o.Id)));
+			var mcFx = new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" };
+			mcFx.Condition = new ConditionSpec
+			{
+				Kind = "PileHasCard", Pile = "Draw\nHand",
+				Scope = "Attack\nSkill\nGroup:" + mcGroup.Id + "\nTag:自检勾选标签",
+				Keyword = "Exhaust\nRetain\nKeyword:UICHECK241",
+			};
+			var mcCard = new CardSpec { Name = "自检多选牌堆条件", ClassName = "UiCheckMultiCond241", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			mcCard.Effects.Add(mcFx);
+			mcProf.Cards.Add(mcCard);
+			string mcSrc = CSharpCodeGen.CardSource(mcProf, mcCard, mcProf.Cards.Count - 1);
+			Check("V0.3.241：牌堆 OR、范围 OR、关键词 AND，三组同时满足",
+				mcSrc.Contains("PileType.Draw.GetPile(base.Owner).Cards.Any(c =>", StringComparison.Ordinal)
+				&& mcSrc.Contains("PileType.Hand.GetPile(base.Owner).Cards.Any(c =>", StringComparison.Ordinal)
+				&& !mcSrc.Contains("PileType.Discard.GetPile(base.Owner).Cards.Any(c =>", StringComparison.Ordinal)
+				&& mcSrc.Contains("(c.Type == CardType.Attack) || (c.Type == CardType.Skill)", StringComparison.Ordinal)
+				&& mcSrc.Contains("c.Keywords.Contains(CardKeyword.Exhaust) == true && c.Keywords.Contains(CardKeyword.Retain) == true", StringComparison.Ordinal)
+				&& mcSrc.Contains("ForgeGivenKeywords.Get(c).Contains(\"UICHECK241\")", StringComparison.Ordinal),
+				"OR / OR / AND / AND");
+			var mcDefaultFx = new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" };
+			mcDefaultFx.Condition = new ConditionSpec { Kind = "PileHasCard" };
+			var mcDefaultCard = new CardSpec { Name = "自检默认全牌堆条件", ClassName = "UiCheckMultiDefault241", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			mcDefaultCard.Effects.Add(mcDefaultFx);
+			mcProf.Cards.Add(mcDefaultCard);
+			string mcDefaultSrc = CSharpCodeGen.CardSource(mcProf, mcDefaultCard, mcProf.Cards.Count - 1);
+			Check("V0.3.241：不选任何牌堆时默认全部牌堆 = 抽牌堆+手牌+弃牌堆+消耗牌堆（不含单独牌顶）",
+				mcDefaultFx.Condition.Pile == "All"
+				&& new[] { "Draw", "Hand", "Discard", "Exhaust" }.All(pl => mcDefaultSrc.Contains($"PileType.{pl}.GetPile(base.Owner).Cards.Any(c =>", StringComparison.Ordinal))
+				&& !mcDefaultSrc.Contains(".Cards.Take(1).Any(c =>", StringComparison.Ordinal), "默认四个牌堆");
+			var mcLegacyFx = new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" };
+			mcLegacyFx.Condition = new ConditionSpec { Kind = "PileHasCard", Pile = "Draw", Scope = "Keyword:UICHECK241" };
+			var mcLegacyCard = new CardSpec { Name = "自检旧条件迁移", ClassName = "UiCheckLegacyPileCond241", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			mcLegacyCard.Effects.Add(mcLegacyFx);
+			mcProf.Cards.Add(mcLegacyCard);
+			ProfileFactory.Normalize(mcProf);
+			Check("V0.3.241：旧 Scope=Keyword:xxx 迁进关键词（AND）且牌堆单值保持不变",
+				mcLegacyFx.Condition.Scope == "" && mcLegacyFx.Condition.Keyword.Contains("Keyword:UICHECK241", StringComparison.Ordinal)
+				&& mcLegacyFx.Condition.Pile == "Draw", $"Scope={mcLegacyFx.Condition.Scope} Keyword={mcLegacyFx.Condition.Keyword.Replace("\n", "+")} Pile={mcLegacyFx.Condition.Pile}");
+			// 勾选菜单的实际状态变化（默认 → 多选 → 互斥 → 取消回默认）
+			var mcPileUi = new CheckListComboBox { ItemsSource = mcPiles, SelectedValue = "All", ExclusiveValue = "All" };
+			mcPileUi.ToggleId("Draw");
+			mcPileUi.ToggleId("Hand");
+			string mcPileTwo = mcPileUi.SelectedValue;
+			mcPileUi.ToggleId("All");
+			string mcPileReset = mcPileUi.SelectedValue;
+			var mcScopeUi = new CheckListComboBox { ItemsSource = mcScopes, SelectedValue = "", ExclusiveValue = "" };
+			mcScopeUi.ToggleId("Attack");
+			mcScopeUi.ToggleId("Skill");
+			string mcScopeTwo = mcScopeUi.SelectedValue;
+			mcScopeUi.ToggleId("Attack");
+			mcScopeUi.ToggleId("Skill");
+			string mcScopeReset = mcScopeUi.SelectedValue;
+			var mcKwUi = new CheckListComboBox { ItemsSource = mcKws, SelectedValue = "", ExclusiveValue = "" };
+			mcKwUi.ToggleId("Exhaust");
+			mcKwUi.ToggleId("Retain");
+			string mcKwTwo = mcKwUi.SelectedValue;
+			Check("V0.3.241：勾选菜单支持多选、互斥默认项和取消回默认",
+				mcPileTwo == "Draw\nHand" && mcPileReset == "All"
+				&& mcScopeTwo == "Attack\nSkill" && mcScopeReset == ""
+				&& mcKwTwo == "Exhaust\nRetain", $"牌堆={mcPileTwo.Replace("\n", "+")} / 范围={mcScopeTwo.Replace("\n", "+")} / 关键词={mcKwTwo.Replace("\n", "+")}");
+			var mcFieldKeys = ForgeGraphCatalog.Find("Condition")!.Fields.Select(f => f.Key).ToList();
+			Check("V0.3.241：锻造【条件】同步顺序：牌堆 → 牌的范围 → 是否带有关键词 → 不满足时",
+				mcFieldKeys.IndexOf("Pile") >= 0 && mcFieldKeys.IndexOf("Pile") < mcFieldKeys.IndexOf("Scope")
+				&& mcFieldKeys.IndexOf("Scope") < mcFieldKeys.IndexOf("Keyword")
+				&& mcFieldKeys.IndexOf("Keyword") < mcFieldKeys.IndexOf("WhenUnmet"),
+				string.Join(" > ", mcFieldKeys.Where(k => k is "Pile" or "Scope" or "Keyword" or "WhenUnmet")));
+		}
 		// V0.3.232：状态「层数变化后」里选牌，敌人回合要改用阻塞上下文，否则会和敌方动作互相等死。
 		var enemyTurnProf = ProfileFactory.Sample();
 		var enemyTurnPower = new CustomPowerSpec { Name = "自检敌方回合选牌", ClassName = "UiCheckEnemyTurnChoice", Type = "Buff" };
