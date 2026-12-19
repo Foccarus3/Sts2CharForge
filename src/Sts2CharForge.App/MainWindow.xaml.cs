@@ -29485,6 +29485,41 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& !descSrc.Contains("__loc.Add(\"Heal\"", StringComparison.Ordinal),
 				"7 个 Add");
 		}
+		// V0.3.244：同牌多个同名效果（锻造图里两个 Damage）升级增量必须写到各自的变量名。
+		// 以前 OnUpgrade 用新 new 出来的 CardValueEffects 去查旧 cardVars 映射 → 两个都退回 "Damage"，
+		// 第二个伤害不涨、第一个被加两次（拟态+ 图鉴 44 / 46，实际升级图却是 30 / 60）。
+		{
+			var aliasProf = ProfileFactory.Sample();
+			var aliasCard = new CardSpec
+			{
+				Name = "自检锻造双伤害升级别名", ClassName = "UiCheckGraphDamageAlias244", CardType = "Attack",
+				Rarity = "Common", Cost = 1, InCardPool = true, IsForged = true,
+				ForgeGraph = new ForgeGraphSpec(), UpgradedForgeGraph = new ForgeGraphSpec(),
+			};
+			void AddDamageChain(ForgeGraphSpec g, string a, string b)
+			{
+				var trg = new ForgeNodeSpec { Kind = "Trigger" };
+				trg.SetField("Timing", "CardPlayed");
+				var d1 = new ForgeNodeSpec { Kind = "Effect" };
+				d1.SetField("Effect", "Damage");
+				d1.SetField("Amount", a);
+				var d2 = new ForgeNodeSpec { Kind = "Effect" };
+				d2.SetField("Effect", "Damage");
+				d2.SetField("Amount", b);
+				g.Nodes.AddRange(new[] { trg, d1, d2 });
+				g.Links.Add(new ForgeLinkSpec { From = trg.Id, To = d1.Id, FromPort = 0, ToPort = 0 });
+				g.Links.Add(new ForgeLinkSpec { From = d1.Id, To = d2.Id, FromPort = 0, ToPort = 0 });
+			}
+			AddDamageChain(aliasCard.ForgeGraph, "23", "46");
+			AddDamageChain(aliasCard.UpgradedForgeGraph, "30", "60");
+			aliasProf.Cards.Add(aliasCard);
+			string aliasSrc = CSharpCodeGen.CardSource(aliasProf, aliasCard, aliasProf.Cards.Count - 1);
+			Check("V0.3.244：同牌第二个伤害的升级增量写到 Damage2（不是把两次增量都加到 Damage）",
+				aliasSrc.Contains("base.DynamicVars[\"Damage\"].UpgradeValueBy(7m);", StringComparison.Ordinal)
+				&& aliasSrc.Contains("base.DynamicVars[\"Damage2\"].UpgradeValueBy(14m);", StringComparison.Ordinal)
+				&& !aliasSrc.Contains("base.DynamicVars[\"Damage\"].UpgradeValueBy(14m);", StringComparison.Ordinal),
+				"Damage +7 / Damage2 +14");
+		}
 
 		// ===== V0.3.142（用户实测：状态描述引用了「某某身上的某状态层数」这种无主参数 →
 		// 引用了这个状态的遗物，在悬停 / 事件里把游戏卡死）=====

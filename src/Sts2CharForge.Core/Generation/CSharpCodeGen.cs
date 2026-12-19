@@ -6973,7 +6973,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
         EmitGraphOnlyHookContainers(w, p, c);
 
         var upgradeable = c.Effects.Where(e => e.UpgradeAmount != 0 && !HasNoDynamicVar(e))
-            .Concat(ForgeGraphGen.CardValueEffects(c).Where(e => e.UpgradeAmount != 0 && !HasNoDynamicVar(e)))
+            // ⚠ 必须用前面已经并入 cardVars 映射的 graphDescVars 同一批对象：
+            // CardValueEffects(c) 每调用一次都会 new 一批 EffectSpec；这里再调一次得到的对象
+            // 在 cardVars 里查不到 → VarNameOf 退回基础名 "Damage"，同牌两个伤害的升级增量
+            // 全都加到第一个变量上（拟态+ 图鉴显示 44 + 46，而实际打出的升级图是 30 / 60）。
+            .Concat(graphDescVars.Where(e => e.UpgradeAmount != 0 && !HasNoDynamicVar(e)))
             .ToList();
         int cardCostNow = CardCostOf(p, c);
         int? targetCost = c.UpgradeCost;
