@@ -206,6 +206,13 @@ public static class ForgeEffectBridge
             VfxWait = decimal.TryParse(node.Get("VfxWait", "0.8").Trim(), NumberStyles.Float,
                 CultureInfo.InvariantCulture, out decimal vfxWait) ? vfxWait : 0.8m,
         };
+        if (e.Kind == "PlayDesignatedCard")
+        {
+            // V0.3.248：这个种类的选牌来源可以多选（逗号分隔），和原来的单值 Canonical 不兼容。
+            e.SelectPile = string.IsNullOrWhiteSpace(node.Get("SelectPile")) ? "All" : node.Get("SelectPile").Trim();
+            e.PlayCardTypes = node.Get("PlayCardTypes").Trim();
+            e.PlayFilterScope = node.Get("SpawnFilter").Trim();
+        }
 
         // ---- 数值（老图的默认值是 6，见 ForgeGraphGen.EmitEffect 里的 Resolve(..., "Amount", 6)）----
         string amount = node.Get("Amount").Trim();
@@ -286,7 +293,9 @@ public static class ForgeEffectBridge
         // 路径会看到过期值）。
         node.SetField("SpawnPick", string.Equals(e.SpawnPick, "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Fixed");
         node.SetField("SpawnChoice", e.SpawnChoice.ToString("0.####", CultureInfo.InvariantCulture));
-        node.SetField("SpawnFilter", (e.SpawnFilter ?? "").Trim());
+        node.SetField("SpawnFilter", e.Kind == "PlayDesignatedCard"
+            ? (e.PlayFilterScope ?? "").Trim()
+            : (e.SpawnFilter ?? "").Trim());
         node.SetField("SpawnRarity", (e.SpawnRarity ?? "").Trim());
         node.SetField("SpawnChosen", e.SpawnChosen ? "1" : "0");
         node.SetField("SpawnUpgraded", e.SpawnUpgraded ? "1" : "0");
@@ -306,7 +315,8 @@ public static class ForgeEffectBridge
         // V0.2.212：「从哪里选牌 / 放到哪一摞」（放置卡牌、消耗 / 丢弃 / 升级 / 变化 / 复制类效果用得到）。
         // ⚠ 只在这两种效果**用得到的那一档**才写：积木视图（ForgeBlockView）会把非空的栏位拼成一句摘要，
         // 无条件写「手牌」会让每个效果模块都多一句「放到哪一摞：手牌」的噪声。
-        if (EffectSpec.KindUsesSelectPile(e.Kind)) node.SetField("SelectPile", e.SelectPile);
+        if (EffectSpec.KindUsesSelectPile(e.Kind) || e.Kind == "PlayDesignatedCard") node.SetField("SelectPile", e.SelectPile);
+        if (e.Kind == "PlayDesignatedCard") node.SetField("PlayCardTypes", (e.PlayCardTypes ?? "").Trim());
         if (EffectSpec.KindUsesPlaceTo(e.Kind)) node.SetField("PlaceTo", e.PlaceTo);
         // V0.2.250：「只持续本回合」只在「减少卡牌费用」上用得到时才回写（积木摘要不噪声）
         if (string.Equals(e.Kind, "CostDown", StringComparison.Ordinal))

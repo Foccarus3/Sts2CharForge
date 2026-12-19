@@ -1473,6 +1473,12 @@ public static class ProjectRecovery
                     // 「用目标卡填满手牌」选的是哪张卡（代码里只剩 CreateCard<那张卡>）
                     string? scCard = Match(line, @"CET:Card=(\S+)");
                     if (scCard is not null) sc.SpawnCardId = scCard;
+                    if (sc.Kind == "PlayDesignatedCard")
+                    {
+                        sc.SelectPile = Uri.UnescapeDataString(Match(line, @"CET:PlaySource=(\S+)") ?? "All");
+                        sc.PlayFilterScope = Uri.UnescapeDataString(Match(line, @"CET:PlayScope=(\S+)") ?? "");
+                        sc.PlayCardTypes = Uri.UnescapeDataString(Match(line, @"CET:PlayTypes=(\S+)") ?? "");
+                    }
                     // 「刮削」的条件 / 操作：生成时**只有不是默认值**才写这两项（默认那一档的标记行
                     // 与老版本逐字一致）。所以这里缺项就补默认值 —— 老工程回读出来的行为完全不变。
                     // 条件可能是 `Keyword:XXX`（冒号），所以不能只认 \w。
@@ -1741,6 +1747,7 @@ public static class ProjectRecovery
                     || line.Contains("__clrP", StringComparison.Ordinal)
                     || line.Contains("CreatureCmd.LoseBlock(", StringComparison.Ordinal)
                     || line.Contains("ForgeTurnEndPlayPower", StringComparison.Ordinal)
+                    || line.Contains("__playDesig", StringComparison.Ordinal)
                     // 「丢弃卡牌（数值 0 = 这张牌自己）」：整个实现就是一句 CardCmd.Discard(choiceContext, this)
                     || (selfContainedKind == "DiscardCard" && line.Contains("CardCmd.Discard(choiceContext, this)", StringComparison.Ordinal))
                     // 「下回合生效」的生成类：实现是「挂一个 ForgeDelayedXxx 延迟状态」那一句（效果本身已经由

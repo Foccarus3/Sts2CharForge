@@ -485,6 +485,17 @@ public sealed class EffectSpec : SpecBase
             if (Set(ref _kind, value))
             {
                 Raise(nameof(Display));
+                // V0.3.248：「打出指定牌」的选牌来源是多选；新建/换成它时默认「所有牌堆」
+                //（SelectPile 的老默认 Hand 只适合单选的其它种类）。
+                if (string.Equals(value, "PlayDesignatedCard", StringComparison.Ordinal)
+                    && string.Equals(_selectPile, "Hand", StringComparison.Ordinal))
+                    SelectPile = "All";
+                // 「指定牌」默认不限（面板下拉必须选中带 Id="" 的「不限」项，而不是 null → 空输入框）。
+                if (string.Equals(value, "PlayDesignatedCard", StringComparison.Ordinal))
+                    SpawnCardId = "";
+                Raise(nameof(IsPlayDesignatedCard));
+                Raise(nameof(TargetCardRowLabel));
+                Raise(nameof(PlayCardTypes));
                 Raise(nameof(UsesSelectPile));
                 // V0.3.195（用户报「换成放置卡牌后没有『放到哪几摞』、标题还停在丢弃」）：
                 // 这两项都只由 Kind 决定，换种类时必须通知；否则行不出现 / 标题不刷新。
@@ -2222,6 +2233,56 @@ public sealed class EffectSpec : SpecBase
         get => _selectPile;
         set { if (Set(ref _selectPile, value)) { Raise(nameof(SelectPileZh)); Raise(nameof(Display)); } }
     }
+
+    private string _playCardTypes = "";
+
+    /// <summary>
+    /// V0.3.248：「打出指定牌」的「筛选类型」多选（换行分隔的 Attack / Skill / Power / Curse / Status / Quest）。
+    /// 与「筛选范围」是 AND；同一组内多选是 OR。空 = 不限。
+    /// </summary>
+    public string PlayCardTypes
+    {
+        get => _playCardTypes;
+        set { if (Set(ref _playCardTypes, value ?? "")) { Raise(nameof(PlayCardTypesZh)); Raise(nameof(Display)); } }
+    }
+
+    [JsonIgnore]
+    public string PlayCardTypesZh =>
+        string.Join(" / ", EffectCatalog.SplitConditionSelection(PlayCardTypes).Select(id => id switch
+        {
+            "Attack" => "攻击",
+            "Skill" => "技能",
+            "Power" => "能力",
+            "Curse" => "诅咒",
+            "Status" => "状态",
+            "Quest" => "任务",
+            _ => id,
+        }));
+
+    [JsonIgnore]
+    public bool IsPlayDesignatedCard => string.Equals(Kind, "PlayDesignatedCard", StringComparison.Ordinal);
+
+    private string _playFilterScope = "";
+
+    /// <summary>
+    /// V0.3.248：「打出指定牌」的筛选范围多选（换行分隔）：本体关键词 / 自定义关键词 / 标签 / 组。
+    /// 与 PlayCardTypes 是 AND；同一组内多选是 OR。空 = 不限。
+    /// </summary>
+    public string PlayFilterScope
+    {
+        get => _playFilterScope;
+        set { if (Set(ref _playFilterScope, value ?? "")) { Raise(nameof(PlayFilterScopeZh)); Raise(nameof(Display)); } }
+    }
+
+    [JsonIgnore]
+    public string PlayFilterScopeZh =>
+        string.Join(" / ", EffectCatalog.SplitConditionSelection(PlayFilterScope));
+
+    /// <summary>「目标卡」那一行的标题：新效果叫「指定牌」，其它效果沿用原文案。</summary>
+    [JsonIgnore]
+    public string TargetCardRowLabel => IsPlayDesignatedCard
+        ? "指定牌（目标卡；留空 = 不限，按下面随机）"
+        : "目标卡（生成 / 变化 / 强化用）";
 
     /// <summary>「从哪里选牌」的中文（列表 / 描述里用）。</summary>
     [JsonIgnore]

@@ -38,7 +38,7 @@ public static class EffectFieldPolicy
         // 生成端 V0.3.184 就支持了，但**这一栏一直没显示**（UsesTargetSide 没列这两个种类）——
         // 界面上根本看不到「作用对象」，自然没法选队友。补上之后卡牌 / 遗物 / 药水 / 状态四条链都会显示；
         // 候选只给「自己 / 指定队友 / 全部友方」（它们作用在玩家身上）。
-        or "Draw" or "GenerateCard";
+        or "Draw" or "GenerateCard" or "PlayDesignatedCard";
 
     /// <summary>
     /// 「牺牲伙伴」的「作用对象」：**只有收益 = 造成伤害**时才有得选（V0.2.200，用户要求）。
@@ -63,7 +63,7 @@ public static class EffectFieldPolicy
     /// 所以两条链都显示这一栏。</para>
     /// </summary>
     public static bool UsesTargetCard(string? kind, bool plainChain = false) => PluginRegistry.EffectOf(kind) is { } __pc ? __pc.NeedsCard :
-        kind is "BoostCard" or "GenerateCard" or "TransformCard" or "FillHand"
+        kind is "BoostCard" or "GenerateCard" or "TransformCard" or "FillHand" or "PlayDesignatedCard"
             or "AddCardGlobal" or "TransformCardGlobal"
         // 「转化为先古遗物」的**目标遗物**也走这一栏 —— 只有遗物 / 药水链有它自己的编辑器
         //（V0.2.176：卡牌页没法选「换成品体哪只遗物」，所以这一档**只做遗物 / 药水链**）

@@ -4318,6 +4318,13 @@ public static class ForgeGraphGen
                 selfExpr: ctx.Scope == "Card" && !ctx.NoHookParams ? ctx.CardSelfExpr : null,
                 cardSource: ctx.CardSelfExpr, playerExpr: "__fgPlayer", creatureExpr: "__fgSelf",
                 choiceExpr: ctx.ChoiceVar, sourceExpr: ctx.CardSelfExpr, countExpr: $"(int)({amount})")),
+            // V0.3.248：「打出指定牌」和卡牌 / 遗物 / 药水 / 状态链共用同一份发射器。
+            "PlayDesignatedCard" => ViaCodeWriterScoped(w => CSharpCodeGen.EmitPlayDesignatedCardPublic(w,
+                EffectFromNode(node), p, amount, "__fgPlayer", "__fgSelf",
+                ctx.CtxFrom == "None"
+                    ? "new MegaCrit.Sts2.Core.GameActions.Multiplayer.BlockingPlayerChoiceContext()"
+                    : ctx.ChoiceVar,
+                $"({foes}).FirstOrDefault()")),
             // 「将此牌放回手牌」：**inline 写**（不是钩子）——所以必须挂在「这张牌结算完毕时」那种
             // 「牌已经不在手牌里」的时机上才有效；挂在 OnPlay（打出时）上时这张牌还在手牌里，什么都不会发生
             //（本体是打完牌之后才把它放进弃牌堆：PlayCardAction）。校验器对别的时机会给一条警告说清。
@@ -5076,6 +5083,8 @@ public static class ForgeGraphGen
         "Outbreak", "PlaySfx", "PlaySoundFile", "PlayVanillaVfx", "BoostCard",
         // V0.3.16：变量写操作（+ / - / = / 清零）—— 四张布都能用，数值入口 / 本模块数字都行
         "VarWrite",
+        // V0.3.248：打出指定牌（和卡牌 / 遗物 / 药水 / 状态链共用同一份实现）
+        "PlayDesignatedCard",
         "CopyCard", "Scry", "TakeFromDraw", "TakeFromDiscard", "TakeFromExhaust",
         // V0.2.170：要「打出这张牌」那一刻上下文的几种（用户点的第 3 条）——
         // 重放卡牌 / 回合结束时自动打出 / 将此牌放回手牌（和卡牌页共用同一份发射器）。

@@ -2094,6 +2094,8 @@ public static class ProfileValidator
         "TransformCard", "Scry", "ScrapeDraw", "PlaceCard", "FillHand",
         // V0.3.156：状态里的「重放卡牌」也直接读 base.Owner.Player（选牌 + BaseReplayCount）
         "ReplayCard",
+        // V0.3.248：打出指定牌要从玩家的战斗牌堆找牌、读玩家 RNG，状态挂在敌人身上没有玩家
+        "PlayDesignatedCard",
     };
 
     private static string SelfScopedPowerTriggerZh(string kind)

@@ -229,6 +229,7 @@ public static class PowerTriggers
     public static IReadOnlyList<string> SupportedEffectKinds { get; } = new[]
     {
         "Damage", "Block", "Draw", "Energy", "Heal", "HpLoss", "MaxHp", "Gold",
+        "PlayDesignatedCard",
         "ExtraResource", "ApplyPower", "TempPower", "Stun", "GenerateCard", "ExtraTurn", "CardReward",
         "AddCardGlobal", "TransformCardGlobal", "RemoveCardGlobal",
         // 强化指定卡牌：只是给自己挂一张强化 Power（不需要卡牌上下文），状态触发器里也能用

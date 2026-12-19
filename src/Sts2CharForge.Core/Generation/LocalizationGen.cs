@@ -960,6 +960,39 @@ public static class LocalizationGen
             : $"你打出的{card}额外造成 {var} 点伤害（本场战斗内持续）。";
     }
 
+    /// <summary>V0.3.248：「打出指定牌」的卡面中文。</summary>
+    private static string PlayDesignatedCardText(CharacterProfile p, EffectSpec e)
+    {
+        var sourceIds = (e.SelectPile ?? "").Split(',').Select(x => x.Trim())
+            .Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        bool all = sourceIds.Count == 0 || sourceIds.Contains("All", StringComparer.Ordinal);
+        var labels = new List<string>();
+        if (all) labels.Add("所有牌堆");
+        foreach (var id in sourceIds)
+        {
+            if (id is "Draw" or "Hand" or "Discard" or "Exhaust" or "Top")
+                labels.Add(id switch { "Draw" => "抽牌堆", "Hand" => "手牌", "Discard" => "弃牌堆", "Exhaust" => "消耗牌堆", _ => "抽牌堆顶" });
+        }
+        string source = labels.Count == 0 ? "所有牌堆" : string.Join("、", labels.Distinct(StringComparer.Ordinal));
+        int n = Math.Max(1, (int)Math.Round(e.Amount, MidpointRounding.AwayFromZero));
+        string targetClass = (e.SpawnCardId ?? "").Trim();
+        if (targetClass.Length > 0)
+            return $"从{source}中随机打出最多 {n} 张{CardNameOf(p, targetClass)}。";
+        var scope = EffectCatalog.SplitConditionSelection(e.PlayFilterScope)
+            .Select(id => EffectCatalog.IsConditionKeywordRef(p, id)
+                ? EffectCatalog.ConditionKeywordZhFor(p, id)
+                : EffectCatalog.SpawnFilterZhFor(p, id))
+            .Where(s => s.Length > 0).ToList();
+        var types = EffectCatalog.SplitConditionSelection(e.PlayCardTypes).Select(id => id switch
+        {
+            "Attack" => "攻击", "Skill" => "技能", "Power" => "能力", "Curse" => "诅咒", "Status" => "状态", "Quest" => "任务", _ => id,
+        }).Where(s => s.Length > 0).ToList();
+        string filter = "";
+        if (scope.Count > 0) filter += "；范围：" + string.Join(" / ", scope);
+        if (types.Count > 0) filter += "；类型：" + string.Join(" / ", types);
+        return $"从{source}中随机打出最多 {n} 张符合条件的牌{filter}。";
+    }
+
     /// <summary>「给予卡牌关键词」在卡面上的名字：本体关键词用中文枚举名，自定义关键词用它的显示名。</summary>
     private static string KeywordNameFor(CharacterProfile p, EffectSpec e) => KeywordNameOf(p, e.GivenKeyword);
 
@@ -1858,6 +1891,7 @@ public static class LocalizationGen
                 : (e.SelectPile == "Hand"
                     ? $"{(e.CardPick == "Chosen" ? "自己选" : "随机")} {(e.AmountIsXEffective ? "X" : Math.Max(1, (int)e.Amount).ToString())} 张手牌，回合结束时自动打出它们{CardScopeNote(p, e)}。"
                     : $"{(e.CardPick == "Chosen" ? "自己选" : "随机")}{EffectCatalog.SelectPileZh(e.SelectPile)}里的 {(e.AmountIsXEffective ? "X" : Math.Max(1, (int)e.Amount).ToString())} 张牌，回合结束时自动打出它们{CardScopeNote(p, e)}。"),
+            "PlayDesignatedCard" => PlayDesignatedCardText(p, e),
             // 毒性爆发 / 大限已至：照本体两张牌的原文写
             "Outbreak" => $"给予所有敌人 {var} 层[gold]中毒[/gold]，并立即触发[gold]中毒[/gold]。",
             "TimesUp" => $"造成等于该敌人身上[gold]灾厄[/gold]层数的伤害。",

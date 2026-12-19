@@ -668,6 +668,7 @@ public static class CustomPowerGen
                 if (e is null) continue;
                 // V0.2.402：**从三摞拿牌**不管取牌方式如何，生成端都会弹选牌界面（CardSelectCmd.FromCombatPile）。
                 if (e.Kind is "TakeFromDraw" or "TakeFromDiscard" or "TakeFromExhaust") return true;
+                if (e.Kind == "PlayDesignatedCard") return true;
                 if (!string.Equals(e.CardPick, "Chosen", StringComparison.Ordinal)) continue;
                 if (EffectFieldPolicy.UsesCardPick(e.Kind)) return true;
             }
@@ -2202,6 +2203,8 @@ public static class CustomPowerGen
             or "DoublePower" or "ForbidBlock" or "ForbidHeal" or "Expose"
             or "CheapenDraw" or "CostDown" or "OverdraftEnergy" or "RaiseResourceCap"
             or "Scry" or "ScrapeDraw" or "FillHand" or "TransformCard" or "PlaceCard" or "GiveKeyword" or "TimesUp"
+            // V0.3.248：打出指定牌用 CardCmd.AutoPlay(choiceContext, …)。
+            or "PlayDesignatedCard"
             or "PetAttack" or "PetDamageByMaxHp" or "PetDamageByCurHp" or "PetDamageByMissingHp";
 
     /// <summary>同 <see cref="NeedsChoiceContext(string)"/>，但能按效果本身细化。</summary>
@@ -2812,6 +2815,14 @@ public static class CustomPowerGen
                 }
                 break;
             }
+
+            case "PlayDesignatedCard":
+                CSharpCodeGen.EmitPlayDesignatedCardPublic(w, e, p!, amt, "base.Owner.Player!",
+                    "base.Owner", "choiceContext",
+                    e.TargetSide == "Enemy"
+                        ? (foeFrom ?? "base.Owner.CombatState?.HittableEnemies.FirstOrDefault()")
+                        : "null");
+                break;
 
             // 复制卡牌 / 回合结束时自动打出：状态里不支持
             //（这两个要「打出这张牌时选牌」的上下文 —— 真需要原牌本身 / 要挂到那一刻的钩子上）

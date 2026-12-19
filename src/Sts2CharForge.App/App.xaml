@@ -327,6 +327,9 @@
                          以前我把它塞在「增益 / 减益」那一行的第 3 列，可这个网格只有 2 列 ——
                          第 3 列被折回第 2 列，结果和「目标状态」那个下拉叠在一起（用户报「重叠在一起了」）。 -->
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <!-- V0.2.265：再单独加一行放「仅能被下个同组音频顶替」——
                          ⚠ 行号写超了 WPF 会折回最后一行（又是「叠字 / 看不见」），所以行数必须真的加够。 -->
                     <RowDefinition Height="Auto"/>
@@ -606,14 +609,14 @@
                           SelectedValue="{Binding PowerGroup}"
                           ToolTip="选一个组 = 把组里**所有状态**一次清掉（组在「组」页建，成员在那边勾「这个组里有哪些状态」）。&#10;留空 = 只清上面那一个状态。&#10;两边都填时**组优先**（校验器会提醒一句）。"/>
 
-                <TextBlock Grid.Row="9" Grid.Column="0" Text="目标卡（生成 / 变化 / 强化用）" Style="{StaticResource Label}" MinWidth="96"
+                <TextBlock Grid.Row="9" Grid.Column="0" Text="{Binding TargetCardRowLabel}" Style="{StaticResource Label}" MinWidth="96"
                            Visibility="{Binding ShowTargetCardRow, Converter={StaticResource BoolToVis}}"/>
                 <local:SearchComboBox Grid.Row="9" Grid.Column="1"
                                       Visibility="{Binding ShowTargetCardRow, Converter={StaticResource BoolToVis}}"
                                       SearchPath="Display"
                                       ItemsSource="{Binding AllCards, RelativeSource={RelativeSource AncestorType=Window}}"
                                       SelectedValuePath="Id" SelectedValue="{Binding SpawnCardId, Mode=TwoWay}"
-                                      ToolTip="「生成卡牌」= 生成哪张卡；「变化卡牌」= 变成哪张卡（留空 = 随机变化）；「强化指定卡牌」= 强化哪一张卡（必填）。直接打字搜索，点选项或按回车自动补全。">
+                                      ToolTip="「生成卡牌」= 生成哪张卡；「变化卡牌」= 变成哪张卡（留空 = 随机变化）；「强化指定卡牌」= 强化哪一张卡（必填）；「打出指定牌」= 只打这张牌的同名牌（默认「不限」= 按下面的范围 / 类型随机）。直接打字搜索，点选项或按回车自动补全。">
                     <local:SearchComboBox.ItemTemplate>
                         <!-- 中文名 + 英文类名都留着（Display 里已经拼好了） -->
                         <DataTemplate><TextBlock Text="{Binding Display}"/></DataTemplate>
@@ -1215,6 +1218,33 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
+                <!-- V0.3.248：新效果「打出指定牌」的三组多选：选牌来源 / 筛选范围 / 筛选类型。
+                     换行分隔的筛选范围 / 类型与 SelfContainedMarker 的 URL 编码不冲突；
+                     SelectPile 用逗号分隔，避免把 // 标记行拆成多行。 -->
+                <TextBlock Grid.Row="19" Grid.Column="0" Text="选牌来源" Style="{StaticResource Label}" MinWidth="96"
+                           Visibility="{Binding IsPlayDesignatedCard, Converter={StaticResource BoolToVis}}"/>
+                <local:CheckListComboBox Grid.Row="19" Grid.Column="1" Margin="0,3,8,3"
+                                         Visibility="{Binding IsPlayDesignatedCard, Converter={StaticResource BoolToVis}}"
+                                         ItemsSource="{Binding PlaySourceMultiChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                         SelectedValue="{Binding SelectPile, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ExclusiveValue="All" Separator=","
+                                         ToolTip="可勾选多个来源；多个来源的牌合并（OR）。「所有牌堆」= 抽牌堆 + 手牌 + 弃牌堆 + 消耗牌堆；「抽牌堆顶」只取最上面那张。"/>
+                <TextBlock Grid.Row="20" Grid.Column="0" Text="筛选范围" Style="{StaticResource Label}" MinWidth="96"
+                           Visibility="{Binding IsPlayDesignatedCard, Converter={StaticResource BoolToVis}}"/>
+                <local:CheckListComboBox Grid.Row="20" Grid.Column="1" Margin="0,3,8,3"
+                                         Visibility="{Binding IsPlayDesignatedCard, Converter={StaticResource BoolToVis}}"
+                                         ItemsSource="{Binding PlayFilterScopeChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                         SelectedValue="{Binding PlayFilterScope, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ExclusiveValue=""
+                                         ToolTip="可勾选多个原版关键词 / 自定义关键词 / 标签 / 组；任一满足即可（OR）。「不限」与其它项互斥。指定了目标卡时忽略本栏。"/>
+                <TextBlock Grid.Row="21" Grid.Column="0" Text="筛选类型" Style="{StaticResource Label}" MinWidth="96"
+                           Visibility="{Binding IsPlayDesignatedCard, Converter={StaticResource BoolToVis}}"/>
+                <local:CheckListComboBox Grid.Row="21" Grid.Column="1" Margin="0,3,8,3"
+                                         Visibility="{Binding IsPlayDesignatedCard, Converter={StaticResource BoolToVis}}"
+                                         ItemsSource="{Binding PlayFilterTypeChoices, RelativeSource={RelativeSource AncestorType=Window}}"
+                                         SelectedValue="{Binding PlayCardTypes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ExclusiveValue=""
+                                         ToolTip="可勾选多个卡牌类型；任一满足即可（OR）。与「筛选范围」是 AND。目标卡指定时忽略本栏。"/>
             </Grid>
         </DataTemplate>
 

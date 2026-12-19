@@ -9053,6 +9053,103 @@ public static class ExtraResourceEnergyCounterDiagPatch
     }
 
     /// <summary>
+    /// V0.3.248（用户要求）：「打出指定牌」。
+    /// 选牌来源（所有牌堆 / 抽牌堆 / 手牌 / 弃牌堆 / 消耗牌堆 / 抽牌堆顶，可多选，并集）里：
+    ///   · 指定了目标卡 → 只找同名牌（忽略筛选范围 / 类型）；
+    ///   · 目标卡不限 → 按「筛选范围（本体 / 自定义关键词、标签、组）」且「筛选类型」随机挑；
+    /// 然后最多打出“数值”张（不够就有多少打多少，一个都没有就空过）。
+    /// </summary>
+    /// <param name="targetSingleExpr">这条效果的「作用对象」对应的单个目标（卡牌链是 cardPlay.Target）。</param>
+    private static void EmitPlayDesignatedCard(CodeWriter w, EffectSpec e, CharacterProfile p,
+        string amountExpr, string playerExpr, string selfExpr, string choiceExpr,
+        string? targetSingleExpr)
+    {
+        var sources = (e.SelectPile ?? "").Split(',').Select(x => x.Trim())
+            .Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        bool all = sources.Count == 0 || sources.Contains("All", StringComparer.Ordinal);
+        var ordinary = new List<string>();
+        if (all) ordinary.AddRange(new[] { "Draw", "Hand", "Discard", "Exhaust" });
+        ordinary.AddRange(sources.Where(x => x is "Draw" or "Hand" or "Discard" or "Exhaust"));
+        ordinary = ordinary.Distinct(StringComparer.Ordinal).ToList();
+        bool top = sources.Contains("Top", StringComparer.Ordinal);
+        if (ordinary.Count == 0 && !top)
+        {
+            w.Line("// 打出指定牌：选牌来源为空，空过");
+            return;
+        }
+
+        // 目标：Enemy / Ally 用这条效果选中的单个目标；Self 用自己；其它多目标档让本体 AutoPlay
+        // 自己为需要目标的牌随机挑合法目标（和用户确认的「跟作用效果的作用对象走」一致）。
+        string targetExpr = e.TargetSide switch
+        {
+            "Enemy" or "Ally" => targetSingleExpr ?? "null",
+            "Self" => selfExpr,
+            _ => "null",
+        };
+        string targetCast = targetExpr == "null" ? "null" : $"({targetExpr} as Creature)";
+
+        w.Line(SelfContainedMarker(e));
+        w.Open("");
+        w.Line("// 打出指定牌：来自选牌来源的候选牌");
+        w.Line("var __playDesigPool = new List<CardModel>();");
+        foreach (var pile in ordinary)
+            w.Line($"__playDesigPool.AddRange(PileType.{pile}.GetPile({playerExpr}).Cards);");
+        if (top)
+            w.Line($"__playDesigPool.AddRange(PileType.Draw.GetPile({playerExpr}).Cards.Take(1));   // 抽牌堆顶=最上面那张");
+        w.Line("__playDesigPool = __playDesigPool.Distinct().ToList();");
+
+        string? pred = PlayDesignatedPredicate(e, p, "c");
+        if (pred is not null)
+            w.Line($"__playDesigPool = __playDesigPool.Where(c => {pred}).ToList();");
+        string targetClass = (e.SpawnCardId ?? "").Trim();
+        if (targetClass.Length > 0)
+            w.Line($"// 指定牌：只打同名牌（类名 {targetClass}）");
+        w.Line($"var __playDesigPicked = MegaCrit.Sts2.Core.Extensions.IEnumerableExtensions.TakeRandom(" +
+               $"__playDesigPool, Math.Max(0, (int)({amountExpr})), {playerExpr}.RunState.Rng.CombatCardSelection).ToList();");
+        w.Open("foreach (CardModel __playDesigCard in __playDesigPicked)");
+        w.Line("if (__playDesigCard.Owner is null || __playDesigCard.Owner.Creature.IsDead) continue;");
+        w.Line($"await CardCmd.AutoPlay({choiceExpr}, __playDesigCard, {targetCast});");
+        w.Close();
+        w.Close();
+    }
+
+    /// <summary>「打出指定牌」的候选过滤条件（不含外层 c =>；空 = 不过滤）。</summary>
+    private static string? PlayDesignatedPredicate(EffectSpec e, CharacterProfile p, string c)
+    {
+        string targetClass = (e.SpawnCardId ?? "").Trim();
+        if (targetClass.Length > 0)
+            return $"{c}.GetType().Name == {Lit.Str(targetClass)}";
+
+        var scopeTerms = new List<string>();
+        foreach (string id in EffectCatalog.SplitConditionSelection(e.PlayFilterScope))
+        {
+            if (id.Length == 0) continue;
+            if (EffectCatalog.NormalizeVanillaKeyword(id) is { } kw)
+            {
+                scopeTerms.Add($"{c}.Keywords.Contains(CardKeyword.{kw})");
+                continue;
+            }
+            if (KeywordScopeCond(p, id, c, nullSafe: true) is { } cond)
+                scopeTerms.Add(cond);
+        }
+        var typeTerms = new List<string>();
+        foreach (string id in EffectCatalog.SplitConditionSelection(e.PlayCardTypes))
+        {
+            if (id.Length == 0) continue;
+            if (ScopeCondForFilter(id, p, c) is { } cond) typeTerms.Add(cond);
+        }
+        string? scope = scopeTerms.Count == 0 ? null : "(" + string.Join(") || (", scopeTerms) + ")";
+        string? types = typeTerms.Count == 0 ? null : "(" + string.Join(") || (", typeTerms) + ")";
+        if (scope is null) return types;
+        if (types is null) return scope;
+        return $"({scope}) && ({types})";
+    }
+
+    internal static void EmitPlayDesignatedCardPublic(CodeWriter w, EffectSpec e, CharacterProfile p,
+        string amountExpr, string playerExpr, string selfExpr, string choiceExpr, string? targetSingleExpr) =>
+        EmitPlayDesignatedCard(w, e, p, amountExpr, playerExpr, selfExpr, choiceExpr, targetSingleExpr);
+
+    /// <summary>
     /// 回合结束时自动打出（用户要求的新效果）：
     ///   · <paramref name="selfExpr"/> 非空（卡牌）= 数值 0 时自动打出**这张牌自己**；
     ///   · 数值 ≥ 1 = 现在（打出这条效果时）就选/随机出 N 张，本回合结束时自动打出它们。
@@ -9196,6 +9293,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // —— 回读时要靠它还原，否则从工程恢复会退回成固定 0（= 这条效果直接消失）。
         + (e.Kind == "CheapenSelfOnDraw" && e.UsesAmountFormula
             ? " CET:Formula=" + System.Uri.EscapeDataString(e.AmountFormulaText)
+            : "")
+        // V0.3.248：「打出指定牌」的多选来源 / 范围 / 类型：URL 编码后放标记行，回读用。
+        + (e.Kind == "PlayDesignatedCard"
+            ? " CET:PlaySource=" + System.Uri.EscapeDataString(e.SelectPile ?? "")
+              + " CET:PlayScope=" + System.Uri.EscapeDataString(e.PlayFilterScope ?? "")
+              + " CET:PlayTypes=" + System.Uri.EscapeDataString(e.PlayCardTypes ?? "")
             : "");
 
     /// <summary>
@@ -11628,6 +11731,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             case "TurnEndPlay":
                 EmitTurnEndPlay(w, e, p, useX, selfExpr: inDelayedBody ? null : "this",
                     cardSource: inDelayedBody ? "null" : "this");
+                break;
+
+            case "PlayDesignatedCard":
+                EmitPlayDesignatedCard(w, e, p, CountExprAt(e, varMap, useX),
+                    "base.Owner", "base.Owner.Creature", "choiceContext", "cardPlay.Target");
                 break;
 
             case "AddCardGlobal":
@@ -16162,6 +16270,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 EmitTurnEndPlay(w, e, p, selfExpr: null, cardSource: "null");
                 break;
 
+            case "PlayDesignatedCard":
+                EmitPlayDesignatedCard(w, e, p, amt, "base.Owner", "base.Owner.Creature",
+                    hasContext ? "choiceContext" : "new MegaCrit.Sts2.Core.GameActions.Multiplayer.BlockingPlayerChoiceContext()",
+                    e.TargetSide == "Enemy"
+                        ? "base.Owner.Creature.CombatState.HittableEnemies.FirstOrDefault()"
+                        : "null");
+                break;
+
             // 全局（牌组）类效果不需要 choiceContext，只要拿到 Player 就行（遗物的 base.Owner 就是 Player）
             case "AddCardGlobal":
             case "TransformCardGlobal":
@@ -16986,6 +17102,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 只配条件、没配给关键词效果时同样要生成注册表（否则 CS0103）。
         || p.AllCards.Any(c => ConditionUsesCustomKeyword(c?.Condition))
         || AllEffects(p).Any(e => ConditionUsesCustomKeyword(e?.Condition))
+        // V0.3.248：「打出指定牌」的筛选范围里勾了自定义关键词，也走 ForgeGivenKeywords 运行期标记。
+        || AllEffects(p).Any(e => e is not null
+            && EffectCatalog.SplitConditionSelection(e.PlayFilterScope).Any(EffectCatalog.IsKeywordFilter))
         // V0.3.203（用户报 Carmenmod 编译失败：CS0103 ForgeGivenKeywords）：节点图上的
         // 【条件】模块（如「上一张牌的关键词 = CARMENSCAR」）也会生成 ForgeGivenKeywords.Get(...)，
         // 但它既不是 EffectSpec.Condition、也不是卡牌的 c.Condition —— 以前漏扫，注册表没生成。
@@ -18107,6 +18226,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // ===== 回合结束时自动打出：药水上只能填 1 以上（数值 0 = 这张牌自己，药水没有「自己」）=====
             case "TurnEndPlay":
                 EmitTurnEndPlay(w, e, p, selfExpr: null, cardSource: "null");
+                break;
+
+            case "PlayDesignatedCard":
+                EmitPlayDesignatedCard(w, e, p, amt, "base.Owner", "base.Owner.Creature",
+                    "choiceContext", PotionAttackTargetExpr(potionTarget, allEnemies));
                 break;
 
             // ===== 击晕：药水也能用（按药水的「作用目标」打）=====

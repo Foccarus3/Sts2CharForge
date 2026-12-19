@@ -36,7 +36,8 @@ public sealed record PowerEntry(string Id, string Slug, string Type, string Stac
     /// 注意：卡牌**不能**沿用增益/减益那套前后缀，否则「目标卡」里会出现莫名其妙的「－」（踩过）。
     /// </summary>
     public string Display => Type == "Card"
-        ? (string.IsNullOrWhiteSpace(Zh) || Zh == Id ? Id : $"{Zh}  ({Id})")   // 没中文名时别显示成「Abrasive (Abrasive)」
+        ? (Id.Length == 0 ? (string.IsNullOrWhiteSpace(Zh) ? "不限" : Zh)
+            : string.IsNullOrWhiteSpace(Zh) || Zh == Id ? Id : $"{Zh}  ({Id})")   // 没中文名时别显示成「Abrasive (Abrasive)」
         : $"{(IsBuff ? "＋" : "－")} {Zh}{(Recommended ? " ★" : "")}  ({Id})";
 }
 
@@ -1152,6 +1153,9 @@ public static class EffectCatalog
         // BeforeSideTurnEnd 跑在「手牌结算（DoTurnEnd：先 OnTurnEndInHand、再丢弃手牌）」之前，
         // 所以自动打出的牌会正常离开手牌，不会和回合结束的弃牌流程打架。
         new EffectKindOption(Kind: "TurnEndPlay", Display: "回合结束时自动打出（数值 0 = 这张牌自己）", Unit: "张", Min: 0, Max: 5, NeedsTarget: false),
+        // V0.3.248（用户要求）：从选牌来源里自动打出指定目标卡的同类牌；目标卡不限时，
+        // 按「筛选范围（本体关键词 / 自定义关键词 / 标签 / 组）+ 筛选类型」随机挑符合条件的牌。
+        new EffectKindOption(Kind: "PlayDesignatedCard", Display: "打出指定牌（从选牌来源找同名牌；不限时按范围 / 类型随机）", Unit: "张", Min: 0, Max: 99, NeedsTarget: true),
         // 预见（一代观者的 Scry）：看抽牌堆顶的 N 张牌，把其中任意张丢进弃牌堆（本体没有这个机制，自己拼）。
         new EffectKindOption(Kind: "Scry", Display: "预见（看抽牌堆顶 N 张，丢任意张）", Unit: "张", Min: 0, Max: 9, NeedsTarget: false),
         // 刮削（本体卡「刮削 Scrape」）：抽 N 张牌，然后对其中**符合条件的牌**执行**指定的操作**。
@@ -1586,6 +1590,41 @@ public static class EffectCatalog
         }
         return list;
     }
+
+    /// <summary>V0.3.248：「打出指定牌」的选牌来源多选候选。All 互斥（= 四个普通战斗牌堆，不含牌顶）。</summary>
+    public static IReadOnlyList<MultiSelectOption> PlaySourceMultiChoices { get; } = new[]
+    {
+        new MultiSelectOption("All", "所有牌堆", true),
+        new MultiSelectOption("Draw", "抽牌堆", false),
+        new MultiSelectOption("Hand", "手牌", false),
+        new MultiSelectOption("Discard", "弃牌堆", false),
+        new MultiSelectOption("Exhaust", "消耗牌堆", false),
+        new MultiSelectOption("Top", "抽牌堆顶", false),
+    };
+
+    /// <summary>
+    /// V0.3.248：「打出指定牌」的筛选范围（本体关键词 / 自定义关键词 / 标签 / 组）。
+    /// 「不限」互斥；多选时这些条件取 OR（任一满足即可）。
+    /// </summary>
+    public static IReadOnlyList<MultiSelectOption> PlayFilterScopeChoicesFor(CharacterProfile? p)
+    {
+        var list = new List<MultiSelectOption> { new("", "不限", true) };
+        list.AddRange(VanillaKeywordChoices.Select(k =>
+            new MultiSelectOption(k.Id, "原版关键词：" + k.Display, false)));
+        if (p is not null)
+        {
+            foreach (var f in SpawnFiltersFor(p).Where(f => IsCardCollectionFilter(f.Id)))
+                list.Add(new MultiSelectOption(f.Id, f.Display, false));
+        }
+        return list;
+    }
+
+    /// <summary>V0.3.248：「打出指定牌」的筛选类型多选候选（不限 + 六种卡牌类型）。</summary>
+    public static IReadOnlyList<MultiSelectOption> PlayFilterTypeChoices =>
+        new[] { new MultiSelectOption("", "不限", true) }
+            .Concat(SpawnFilters.Where(f => f.Id.Length > 0)
+                .Select(f => new MultiSelectOption(f.Id, f.Zh, false)))
+            .ToList();
 
     public static bool IsConditionKeywordRef(CharacterProfile? p, string? id)
     {
@@ -2866,6 +2905,9 @@ public static class EffectCatalog
         // V0.3.187：抽牌 / 生成卡牌也作用在玩家身上 → 只给「自己 / 指定队友 / 全部友方」三档
         //（「单体敌人 / 全体敌人」摆出来只会让人选一个根本做不到的东西）。
         var baseList = kind is "Energy" or "Gold" or "Draw" or "GenerateCard" ? PlayerOnlyTargetSides : TargetSides;
+        // V0.3.248：AutoPlay 只能给被打出的牌一个目标；多目标档（全体 / 随机 / 全体单位）没法如实表达。
+        if (string.Equals(kind, "PlayDesignatedCard", StringComparison.Ordinal))
+            baseList = new[] { "Self", "Ally", "Enemy" };
         // V0.3.200：「变量」效果多一档「对公共变量」；私有变量必须选单位，公共变量选这一档。
         if (string.Equals(kind, "VarWrite", StringComparison.Ordinal))
             baseList = baseList.Concat(new[] { PublicVarTarget }).ToList();

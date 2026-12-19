@@ -571,6 +571,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		// 组名改了 → 「组：XXX」那几条候选的显示文字跟着变"
 		Raise("SpawnFilters");
 		Raise("ConditionScopeMultiChoices");
+		Raise("PlayFilterScopeChoices");
 		Raise("ConditionKeywordMultiChoices");
 		Raise("DeckFilterOptions");   // V0.3.149：参数页「数牌组里的哪种牌」也要跟着变
 		Raise("CardFilterOptions");   // 「只对哪类牌生效」里也有「组：XXX」那几条（V0.2.118）"
@@ -1069,6 +1070,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	public IReadOnlyList<MultiSelectOption> ConditionPileMultiChoices => EffectCatalog.ConditionPileMultiChoices;
 	public IReadOnlyList<MultiSelectOption> ConditionScopeMultiChoices => EffectCatalog.ConditionScopeMultiChoicesFor(_profile);
 	public IReadOnlyList<MultiSelectOption> ConditionKeywordMultiChoices => EffectCatalog.ConditionKeywordMultiChoicesFor(_profile);
+	public IReadOnlyList<MultiSelectOption> PlaySourceMultiChoices => EffectCatalog.PlaySourceMultiChoices;
+	public IReadOnlyList<MultiSelectOption> PlayFilterScopeChoices => EffectCatalog.PlayFilterScopeChoicesFor(_profile);
+	public IReadOnlyList<MultiSelectOption> PlayFilterTypeChoices => EffectCatalog.PlayFilterTypeChoices;
 
 	/// <summary>
 	/// 「刮削」那一栏「其中符合条件的牌」（条件）的候选：非 0 费 / 不限 + 上面那份范围限定
@@ -2815,6 +2819,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 	{
 		Raise("SpawnFilters");
 		Raise("ConditionScopeMultiChoices");
+		Raise("PlayFilterScopeChoices");
 		Raise("ConditionKeywordMultiChoices");
 	}
 
@@ -2956,6 +2961,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 加 / 到 / 改组名之后必须重新取一次候选（和自定义关键词那套一样，见 RefreshCustomKeywordRegistry）。"
 		Raise("SpawnFilters");
 		Raise("ConditionScopeMultiChoices");
+		Raise("PlayFilterScopeChoices");
 		Raise("ConditionKeywordMultiChoices");
 		// V0.3.149（用户要求「自定义参数 → 牌组里某种牌的数量 → 数牌组里的哪种牌，要能选自定义组」）：
 		// 参数页那个「数牌组里的哪种牌」下拉也绑在这份候选上，不跟着通知的话，
@@ -5189,6 +5195,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string text = Naming.From(Profile).CardClassName(Profile, c);
 				return new PowerEntry(text, "", "Card", "Counter", c.Name, text);
 			})).ToList();
+			// V0.3.248：目标卡下拉加「不限」为默认（SpawnCardId 空串）：主要给「打出指定牌」用，
+			// 其它效果的「留空 = 随机 / 不限」也一并有了明确的选项。
+			list.Insert(0, new PowerEntry("", "", "Card", "Counter", "不限", ""));
 			for (int j = 0; j < list.Count; j++)
 			{
 				PowerEntry powerEntry = list[j];
@@ -6339,6 +6348,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			.Select(x => (x.Key, KeywordGen.DisplayName(x.Spec, x.Key))));
 		Raise("SpawnFilters");
 		Raise("ConditionScopeMultiChoices");
+		Raise("PlayFilterScopeChoices");
 		Raise("ConditionKeywordMultiChoices");
 		Raise("DeckFilterOptions");   // V0.3.149：参数页「数牌组里的哪种牌」里也有一组「关键词：…」"
 		Raise("CardFilterOptions");   // 「只对哪类牌生效」里也有一组「关键词：…」"
@@ -28672,8 +28682,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			&& PowerTriggers.Supports("ReplayCard")
 			&& !PowerTriggers.Supports("CopyCard") && PowerTriggers.Supports("EndTurn"),
 			$"{PowerTriggers.SupportedEffectKinds.Count} 种可用");
-		Check("V0.3.57：状态可用效果补齐到 67 种（V0.3.202 补上「播放原版特效」；只留 5 个真正需要「这张牌」的种类）",
-			PowerTriggers.SupportedEffectKinds.Count == 67
+		Check("V0.3.57：状态可用效果补齐到 68 种（V0.3.248 补上「打出指定牌」；只留 5 个真正需要「这张牌」的种类）",
+			PowerTriggers.SupportedEffectKinds.Count == 68
 			&& PowerTriggers.Supports("Scry") && PowerTriggers.Supports("ScrapeDraw")
 			&& PowerTriggers.Supports("TransformCard") && PowerTriggers.Supports("PlaceCard")
 			&& PowerTriggers.Supports("FillHand") && PowerTriggers.Supports("CostDown")

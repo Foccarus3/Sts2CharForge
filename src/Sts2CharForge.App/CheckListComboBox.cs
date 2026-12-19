@@ -31,6 +31,12 @@ public sealed class CheckListComboBox : Button
         DependencyProperty.Register(nameof(ExclusiveValue), typeof(string), typeof(CheckListComboBox),
             new PropertyMetadata(null));
 
+    /// <summary>V0.3.248：可选的值分隔符（默认换行）。「打出指定牌」的选牌来源用逗号，
+    /// 这样整段值留在 // CET 标记行的同一行里。</summary>
+    public static readonly DependencyProperty SeparatorProperty =
+        DependencyProperty.Register(nameof(Separator), typeof(string), typeof(CheckListComboBox),
+            new PropertyMetadata("\n", OnSeparatorChanged));
+
     public IEnumerable? ItemsSource
     {
         get => (IEnumerable?)GetValue(ItemsSourceProperty);
@@ -47,6 +53,12 @@ public sealed class CheckListComboBox : Button
     {
         get => (string?)GetValue(ExclusiveValueProperty);
         set => SetValue(ExclusiveValueProperty, value);
+    }
+
+    public string Separator
+    {
+        get => (string)(GetValue(SeparatorProperty) ?? "\n");
+        set => SetValue(SeparatorProperty, string.IsNullOrEmpty(value) ? "\n" : value);
     }
 
     public event EventHandler? SelectionChanged;
@@ -105,6 +117,15 @@ public sealed class CheckListComboBox : Button
         c.RefreshOpenMenuChecks();
     }
 
+    private static void OnSeparatorChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var c = (CheckListComboBox)d;
+        c.UpdateSummary();
+        c.RefreshOpenMenuChecks();
+    }
+
+    private char SeparatorChar => Separator[0];
+
     private List<MultiSelectOption> OptionList => (ItemsSource ?? Array.Empty<object>()).OfType<MultiSelectOption>().ToList();
 
     /// <summary>自检/调试用：目前勾选的 Id（不含空串的“不限”）。</summary>
@@ -120,7 +141,7 @@ public sealed class CheckListComboBox : Button
 
     private List<string> ParseSelection(string? value)
     {
-        var ids = (value ?? "").Split('\n').Select(x => x.Trim())
+        var ids = (value ?? "").Split(SeparatorChar).Select(x => x.Trim())
             .Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         var opts = OptionList;
         // 互斥项和别的项同时存在（手改 JSON）：互斥项优先。
@@ -176,7 +197,7 @@ public sealed class CheckListComboBox : Button
         // 不限 / 不限关键词的 Id 是空串；只选它时 SelectedValue 也要写空串。
         string next = selected.Count == 1 && selected[0].Length == 0
             ? ""
-            : string.Join("\n", selected.Distinct(StringComparer.Ordinal));
+            : string.Join(Separator, selected.Distinct(StringComparer.Ordinal));
         if (next == SelectedValue) { RefreshOpenMenuChecks(); return; }
         SelectedValue = next;
         SelectionChanged?.Invoke(this, EventArgs.Empty);
