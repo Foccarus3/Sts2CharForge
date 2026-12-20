@@ -36144,6 +36144,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					}
 					Check("商店 / 篝火立绘也是本体的场景", (byte)ok17 != 0, "两个都在");
 					Check("不勾时仍走静态图场景（工具自带占位图 + 我们的模板）", text52.Contains("_static_combat.png") && !text52.Contains("SpineSkeletonDataResource"), "静态图场景");
+					Check("V0.3.259：静态战斗立绘场景也带 %FormVfx 容器（DemonFormPower 等形态 VFX 不再抛 no form holder）",
+						text52.Contains("[node name=\"FormVfx\" type=\"Control\" parent=\".\"]", StringComparison.Ordinal)
+						&& text52.Contains("unique_name_in_owner = true", StringComparison.Ordinal), "FormVfx 容器在");
 					Check("美术资源页说明里写明了勾上这项立绘/背景都用本体素材", TextsIn(FindTab("美术资源").Content as DependencyObject).Any((string t) => t.Contains("战斗立绘") && t.Contains("本体")), "说明在");
 					Check("V0.3.127：美术页把战斗 / 商店 / 篝火 / 死亡 / 美味饼干拆成独立槽位",
 						ArtSlots.Any(s => s.Name == "战斗静态立绘") && ArtSlots.Any(s => s.Name == "商店静态立绘")

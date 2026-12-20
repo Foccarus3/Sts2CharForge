@@ -648,6 +648,11 @@ texture = ExtResource("3_dead")
 [node name="{n.CharClass}Visuals" type="Node2D"]
 script = ExtResource("1_visuals")
 
+[node name="FormVfx" type="Control" parent="."]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 0
+
 [node name="Visuals" type="Sprite2D" parent="."]
 unique_name_in_owner = true
 position = Vector2(0, -{spriteH / 2})
