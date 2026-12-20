@@ -476,6 +476,16 @@ public static class ProfileFactory
         // 生成端照旧只读老字段 —— 老存档的生成结果 / 卡面文案逐字不变（见 ForgeEffectBridge）。
         ForgeEffectBridge.Normalize(p);
 
+        // V0.3.260：Energy / Gold / Draw / GenerateCard 是「只作用在玩家身上」的效果，
+        // 老存档里它们的 TargetSide 默认值是 "Enemy"（那几栏以前不存在 = 没填，生成端一向按自己处理）。
+        // V0.3.256 把它们列入目标判据后，这些遗留 Enemy 被当成真的选了敌人；而且界面的候选
+        // 列表会把旧值补在最后 → 看起来所有抽牌 / 生成卡牌都变成了「单体敌人」。
+        // 读档时把这份遗留哨兵迁回 Self：生成结果回到老行为，界面也不再显示已不存在的敌人档。
+        foreach (var fx in CSharpCodeGen.AllEffects(p))
+            if (fx is not null && fx.Kind is ("Energy" or "Gold" or "Draw" or "GenerateCard")
+                && string.Equals(fx.TargetSide, "Enemy", StringComparison.Ordinal))
+                fx.TargetSide = "Self";
+
         // V0.3.241：「某牌堆中存在某类牌」三个字段改成可多选（换行分隔 Id）+ 关键词菜单。
         // 老存档的单选值原样保留；旧版放在 Scope 里的 Keyword:xxx（自定义关键词组）迁到 Keyword 的 AND 项。
         foreach (var fx in CSharpCodeGen.AllEffects(p))

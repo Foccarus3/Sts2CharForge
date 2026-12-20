@@ -6086,8 +6086,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // V0.3.256（TenshiMod 用户报「指定队友生成卡牌没发动」）：抽牌 / 生成卡牌也是按
         // cardPlay.Target.Player 取队友的（V0.3.184 的 EmitPerPlayer 分支），但这两个以前没进
         // 这里 → TargetType 推成 Self → cardPlay.Target 永远是 null → 内层 if 永远进不去。
-        // Draw 同样补上（同类漏洞）；只在 NeedsChosenTarget 里还会先要求 TargetSide=Ally。
-        || e.Kind is "Draw" or "GenerateCard"
+        // Draw 同样补上（同类漏洞）。
+        // ⚠ V0.3.260：只对真的选了 Ally / AllAllies 的这两类效果才算！老存档的 TargetSide 默认值是
+        // "Enemy"（那时这两栏还没显示 = 没填，生成端一向按 Self 处理）；V0.3.256 这里无条件算 →
+        // 所有旧的抽牌/生成卡牌突然被推成 TargetType.AnyEnemy + ThrowIfNull(cardPlay.Target)，
+        // 要选敌人、多人的 Power 也带准星。旧值 Enemy 不是真选了敌人（候选里根本没有这一档）。
+        || ((e.Kind is "Draw" or "GenerateCard")
+            && (e.TargetSide is "Ally" or "AllAllies"))
         // V0.3.43（插件「碎甲」报「选 Enemy 但卡没有准星」）：插件效果自己声明了 needsTarget 时，
         // 也要按 TargetSide 把卡推成 AnyEnemy / AnyAlly；否则编辑器只认识内置效果 → 推成 Self，
         // 卡根本没有敌人目标，插件模板里的 {foe} / {target} 永远是 null。
@@ -8455,6 +8460,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
             _ => "",
         };
         string allowed = $"c => c.IsAllowedInRun({owner}.RunState) && !{owner}.Character.StartingDeck.Any(s => s.Id == c.Id){rarity}";
+        // V0.3.260（TheDemon (8).json「组合拳无法生成卡牌」）：用户明确点名的自定义组 `Group:xxx`
+        // 就是「我就要组里这几张」。他的「打防」组只含自己的初始打击 / 防御，V0.3.236 的统一
+        // StartingDeck 过滤把整池清空 → 玩家选牌界面根本不出现。自定义组按名单把初始牌放行；
+        // 只对自定义组放行（Keyword: / CustomTag: 组的牌是派生出来的，仍按 V0.3.236 排除初始牌），
+        // 单/多人模式限制（IsAllowedInRun）与稀有度筛选继续保留。
+        string allowedExplicitGroup = $"c => c.IsAllowedInRun({owner}.RunState){rarity}";
         // 自定义关键词 / 组：直接列出那一组牌的类
         if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
         {
@@ -8463,7 +8474,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 return "new List<CardModel>()";
             var kn = Naming.From(p!);
             return "(new List<CardModel> { " + string.Join(", ", group.Select(c => $"ModelDb.Card<{kn.CardClassName(p!, c)}>()")) + " })"
-                + $".Where({allowed}).ToList()";
+                + $".Where({(EffectCatalog.IsCardGroupFilter(e.SpawnFilter) ? allowedExplicitGroup : allowed)}).ToList()";
         }
         string charPool = $"{owner}.Character.CardPool.GetUnlockedCards({owner}.UnlockState, {owner}.RunState.CardMultiplayerConstraint)";
         string filter = e.SpawnFilter switch

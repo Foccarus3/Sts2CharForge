@@ -20644,28 +20644,42 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// V0.3.236：随机生成 / 变化的候选池，单人不能抽到多人卡，也不能抽到初始卡（自定义组 / 关键词池同样过滤）
 		var spawnFilterProf = ProfileFactory.Sample();
 		spawnFilterProf.CardGroups.Clear();
+		spawnFilterProf.CustomKeywords.Add(new CustomKeywordSpec { Key = "UIPOOLKW", Name = "自检随机池关键词" });
 		var spawnFilterGroup = new CardGroupSpec { Id = "uiPoolGroup", Name = "自检随机池" };
 		spawnFilterProf.CardGroups.Add(spawnFilterGroup);
 		var spawnFilterStarter = new CardSpec { Name = "初始牌", ClassName = "UiCheckPoolStarter", CardType = "Skill", Rarity = "Basic", Cost = 1, InStartingDeck = true, StartingCopies = 1, GroupIds = { spawnFilterGroup.Id } };
+		spawnFilterStarter.KeywordIds.Add("UIPOOLKW");
 		var spawnFilterMp = new CardSpec { Name = "多人牌", ClassName = "UiCheckPoolMp", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true, MultiplayerOnly = true, GroupIds = { spawnFilterGroup.Id } };
+		spawnFilterMp.KeywordIds.Add("UIPOOLKW");
 		var spawnFilterNormal = new CardSpec { Name = "普通牌", ClassName = "UiCheckPoolNormal", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true, GroupIds = { spawnFilterGroup.Id } };
+		spawnFilterNormal.KeywordIds.Add("UIPOOLKW");
 		spawnFilterProf.Cards.Add(spawnFilterStarter);
 		spawnFilterProf.Cards.Add(spawnFilterMp);
 		spawnFilterProf.Cards.Add(spawnFilterNormal);
 		var spawnFilterGen = new CardSpec { Name = "自检随机池生成", ClassName = "UiCheckPoolGen", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
-		spawnFilterGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Group:" + spawnFilterGroup.Id, SpawnTo = "Hand", TargetSide = "Self" });
+		spawnFilterGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Keyword:UIPOOLKW", SpawnTo = "Hand", TargetSide = "Self" });
 		spawnFilterProf.Cards.Add(spawnFilterGen);
 		string spawnFilterGenSrc = CSharpCodeGen.CardSource(spawnFilterProf, spawnFilterGen, spawnFilterProf.Cards.Count - 1);
-		Check("V0.3.236：随机生成卡牌的组池按当前模式 / 初始牌组过滤",
+		Check("V0.3.236：随机生成卡牌的关键词组池按当前模式 / 初始牌组过滤",
 			spawnFilterGenSrc.Contains("c.IsAllowedInRun(base.Owner.RunState)", StringComparison.Ordinal)
 			&& spawnFilterGenSrc.Contains("!base.Owner.Character.StartingDeck.Any(s => s.Id == c.Id)", StringComparison.Ordinal), "生成池有过滤");
 		var spawnFilterTrans = new CardSpec { Name = "自检随机池变化", ClassName = "UiCheckPoolTrans", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
-		spawnFilterTrans.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Group:" + spawnFilterGroup.Id, SelectPile = "Hand", CardPick = "Random", TargetSide = "Self" });
+		spawnFilterTrans.Effects.Add(new EffectSpec { Kind = "TransformCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Keyword:UIPOOLKW", SelectPile = "Hand", CardPick = "Random", TargetSide = "Self" });
 		spawnFilterProf.Cards.Add(spawnFilterTrans);
 		string spawnFilterTransSrc = CSharpCodeGen.CardSource(spawnFilterProf, spawnFilterTrans, spawnFilterProf.Cards.Count - 1);
-		Check("V0.3.236：随机变化卡牌的组池也按当前模式 / 初始牌组过滤",
+		Check("V0.3.236：随机变化卡牌的关键词组池也按当前模式 / 初始牌组过滤",
 			spawnFilterTransSrc.Contains("c.IsAllowedInRun(base.Owner.RunState)", StringComparison.Ordinal)
 			&& spawnFilterTransSrc.Contains("!base.Owner.Character.StartingDeck.Any(s => s.Id == c.Id)", StringComparison.Ordinal), "变化池有过滤");
+		// V0.3.260：「组合拳」的 打防 组 = 自己的初始打击 / 防御，用户明确点名这个组要生成它们；
+		// V0.3.236 的 StartingDeck 统一排除会把两牌组清空 → 候选为空、牌打出什么都没发生。明确点名的
+		// Group: 放行初始牌（仍按当前模式过滤）；派生的 Keyword:/CustomTag: 组仍排除初始牌（上面两条）。
+		var spawnFilterGroupGen = new CardSpec { Name = "自检点名组生成", ClassName = "UiCheckPoolGroupGen260", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+		spawnFilterGroupGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnPick = "Random", SpawnFilter = "Group:" + spawnFilterGroup.Id, SpawnTo = "Hand", TargetSide = "Self" });
+		spawnFilterProf.Cards.Add(spawnFilterGroupGen);
+		string spawnFilterGroupGenSrc = CSharpCodeGen.CardSource(spawnFilterProf, spawnFilterGroupGen, spawnFilterProf.Cards.Count - 1);
+		Check("V0.3.260：明确点名的自定义组保留初始牌（组合拳的打防组不再整池被清空），模式过滤仍在",
+			spawnFilterGroupGenSrc.Contains("c.IsAllowedInRun(base.Owner.RunState)", StringComparison.Ordinal)
+			&& !spawnFilterGroupGenSrc.Contains("!base.Owner.Character.StartingDeck.Any(s => s.Id == c.Id)", StringComparison.Ordinal), "点名组放行初始牌");
 		// V0.3.237：生成 / 变化的随机池可选稀有度（不限 / 普通 / 罕见 / 稀有）。
 		Check("V0.3.237：稀有度候选只有 不限 / 普通 / 罕见 / 稀有 四档，且默认不限",
 			EffectCatalog.SpawnRarityOptions.Select(o => o.Id).SequenceEqual(new[] { "", "Common", "Uncommon", "Rare" })
@@ -21272,6 +21286,28 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& !CSharpCodeGen.CardSource(t256NextProf, t256NextSelf, 0).Contains("__allyPlayer"), "自己档不变");
 				Check("V0.3.256：校验器不再对「能量 + 下回合生效 + 队友」误报只作用于自己",
 					!ProfileValidator.Validate(t256NextProf).Any((ValidationIssue i) => i.Message.Contains("只作用于自己") && i.Message.Contains("获得能量")), "不再误报");
+			}
+			// ===== V0.3.260（TheDemon (8).json 用户报「更新后所有抽牌和生成卡牌的对象自动变成单体敌人」）=====
+			// V0.3.256 的 NeedsChosenUnit 无条件把 Draw / GenerateCard 算作「要读 cardPlay.Target」；
+			// 但老存档这两类 TargetSide 默认值是 "Enemy"（=那时没填，生成端一直按 Self 处理）→
+			// 被误推成 TargetType.AnyEnemy，还要 ThrowIfNull(cardPlay.Target)。必须只对 Ally / AllAllies 生效。
+			{
+				var t260Prof = ProfileFactory.Sample();
+				var t260Draw = new CardSpec { Name = "自检旧抽牌目标", ClassName = "UiCheckT260LegacyDraw", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t260Draw.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 2m, TargetSide = "Enemy" });
+				var t260Gen = new CardSpec { Name = "自检旧生成目标", ClassName = "UiCheckT260LegacyGen", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t260Gen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, TargetSide = "Enemy", SpawnPick = "Fixed", SpawnCardId = "Strike", SpawnTo = "Hand" });
+				t260Prof.Cards.Add(t260Draw);
+				t260Prof.Cards.Add(t260Gen);
+				Check("V0.3.260：（回归）旧存档抽牌 / 生成卡牌遗留的 Enemy=没填 不再推成 AnyEnemy，也不生成目标判空",
+					CSharpCodeGen.TargetTypeOf(t260Draw) == "Self" && CSharpCodeGen.TargetTypeOf(t260Gen) == "Self"
+					&& !CSharpCodeGen.NeedsTargetNullCheck(t260Draw) && !CSharpCodeGen.NeedsTargetNullCheck(t260Gen)
+					&& !CSharpCodeGen.CardSource(t260Prof, t260Gen, 1).Contains("ArgumentNullException.ThrowIfNull(cardPlay.Target", StringComparison.Ordinal),
+					$"Draw={CSharpCodeGen.TargetTypeOf(t260Draw)}, Gen={CSharpCodeGen.TargetTypeOf(t260Gen)}");
+				ProfileFactory.Normalize(t260Prof);
+				Check("V0.3.260：读档 Normalize 把四条玩家侧效果遗留的 Enemy 归一回 Self（界面不再显示单体敌人）",
+					t260Draw.Effects[0].TargetSide == "Self" && t260Gen.Effects[0].TargetSide == "Self",
+					$"{t260Draw.Effects[0].TargetSide} / {t260Gen.Effects[0].TargetSide}");
 			}
 			// ===== V0.3.187（用户报「卡牌编辑 / 非锻造自定义状态里，生成卡牌和抽牌的目标无法指定为队友」）=====
 			// 真因：生成端 V0.3.184 就支持了，但 EffectFieldPolicy.UsesTargetSide **没列这两个种类** →
