@@ -1583,6 +1583,12 @@ public static class ForgeGraphGen
             sb.AppendLine("    public override bool HasTurnEndInHandEffect => true;");
         sb.AppendLine($"    {Signature(plan.Timing, ctx, methodName)}");
         sb.AppendLine("    {");
+        // V0.3.258：升级后图（isUpgraded=true）里独有的触发钩子（例如「这张牌被消耗时」）
+        // 以前生成为直接 override 时不带任何版本守卫 —— 未升级的牌也会跑它。
+        // 最明显的表现：一张自带 Exhaust 的牌，升级后图里有「被消耗时抽牌」，结果未升级卡
+        // 打出把自己消耗掉也会触发那段；看起来像「消耗卡牌串联没生效却执行了效果2」。
+        if (ctx.Scope == "Card" && ctx.Upgraded)
+            sb.AppendLine("        if (!base.IsUpgraded) return;   // V0.3.258：此钩子来自升级后图，未升级时不执行");
         // V0.2.176：「转化为先古卡」的预览收集列表（这条链上用到它才声明）
         if (ancientPreview)
         {

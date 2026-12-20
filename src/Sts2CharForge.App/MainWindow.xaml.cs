@@ -20486,6 +20486,32 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("V0.3.242：触发时机出口接了多个效果时全部执行（不再只看第一条抽牌）",
 				multiOutDrawAt >= 0 && multiOutBlockAt > multiOutDrawAt, $"Draw@{multiOutDrawAt} < Block@{multiOutBlockAt}");
 		}
+		// V0.3.258（DebtorMod (4)）：升级后图**独有**的钩子（例：这张牌被消耗时）没有版本守卫，
+		// 未升级的牌也会跑它 —— 自带 Exhaust 的牌打完把自己消耗掉就触发了升级后才该有的那条链。
+		{
+			var upOnlyProf = ProfileFactory.Sample();
+			var upOnlyCard = new CardSpec
+			{
+				Name = "自检仅升级后被消耗", ClassName = "UiCheckUpgradedOnlyHook258", CardType = "Skill",
+				Rarity = "Common", Cost = 1, InCardPool = true, IsForged = true, Exhausts = true,
+			};
+			var upOnlyGraph = new ForgeGraphSpec();
+			var upOnlyTrig = new ForgeNodeSpec { Kind = "Trigger" };
+			upOnlyTrig.SetField("Timing", ForgeTimings.CardExhausted);
+			var upOnlyDraw = new ForgeNodeSpec { Kind = "Effect" };
+			upOnlyDraw.SetField("Effect", "Draw");
+			upOnlyDraw.SetField("Amount", "1");
+			upOnlyGraph.Nodes.AddRange(new[] { upOnlyTrig, upOnlyDraw });
+			upOnlyGraph.Links.Add(new ForgeLinkSpec { From = upOnlyTrig.Id, To = upOnlyDraw.Id });
+			upOnlyCard.UpgradedForgeGraph = upOnlyGraph;
+			upOnlyProf.Cards.Add(upOnlyCard);
+			string upOnlySrc = CSharpCodeGen.CardSource(upOnlyProf, upOnlyCard, upOnlyProf.Cards.Count - 1);
+			int upOnlyHookAt = upOnlySrc.IndexOf("public override async Task AfterCardExhausted", StringComparison.Ordinal);
+			Check("V0.3.258：升级后图独有的「这张牌被消耗时」钩子带 base.IsUpgraded 守卫（未升级牌不会再跑）",
+				upOnlyHookAt >= 0
+				&& upOnlySrc.Substring(upOnlyHookAt).Contains("if (!base.IsUpgraded) return;", StringComparison.Ordinal)
+				&& upOnlySrc.Substring(upOnlyHookAt).Contains("CardPileCmd.Draw", StringComparison.Ordinal), "守卫在 hook 内");
+		}
 		// V0.3.232：状态「层数变化后」里选牌，敌人回合要改用阻塞上下文，否则会和敌方动作互相等死。
 		var enemyTurnProf = ProfileFactory.Sample();
 		var enemyTurnPower = new CustomPowerSpec { Name = "自检敌方回合选牌", ClassName = "UiCheckEnemyTurnChoice", Type = "Buff" };
