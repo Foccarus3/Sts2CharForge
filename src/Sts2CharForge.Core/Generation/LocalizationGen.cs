@@ -139,6 +139,33 @@ public static class LocalizationGen
         }
     }
 
+    /// <summary>
+    /// V0.3.261：老存档的自动描述/手写描述里，固定多段伤害的次数是字面量（如「伤害3次」）。
+    /// 现在生成端会声明 HitCountVar（本体拿它算拇指夹等遗物的预览加成），所以把卡面文字里这句
+    /// 换成 {HitCount:diff()}。只替换「伤害 N 次」/「随机敌人 N 次」这两种明确属于攻击段数的说法，
+    /// 不碰其它无关的「N 次」。
+    /// </summary>
+    private static string RewriteSavedHitCountText(string text, CardSpec c)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var names = CSharpCodeGen.HitCountVarNamesOf(c.Effects);
+        if (names.Count == 0) return text;
+        var byCount = new Dictionary<int, string>();
+        foreach (var e in c.Effects)
+            if (names.TryGetValue(e, out string? token) && !byCount.ContainsKey(e.RepeatCount))
+                byCount[e.RepeatCount] = token;
+        foreach (var (count, token) in byCount)
+        {
+            string n = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string ph = "{" + token + ":diff()}";
+            text = System.Text.RegularExpressions.Regex.Replace(
+                text, @"(伤害[ \t]*)" + n + @"([ \t]*)次", m => m.Groups[1].Value + ph + m.Groups[2].Value + "次");
+            text = System.Text.RegularExpressions.Regex.Replace(
+                text, @"(随机敌人[ \t]*)" + n + @"([ \t]*)次", m => m.Groups[1].Value + ph + m.Groups[2].Value + "次");
+        }
+        return text;
+    }
+
     public static string CardsJson(CharacterProfile p)
     {
         var n = Naming.From(p);
@@ -172,6 +199,8 @@ public static class LocalizationGen
             var descFormulas = CSharpCodeGen.CardDescFormulaExprs(c);
             customDesc = CSharpCodeGen.RewriteCardDescFormulas(customDesc, descFormulas);
             customUp = CSharpCodeGen.RewriteCardDescFormulas(customUp, descFormulas);
+            customDesc = RewriteSavedHitCountText(customDesc, c);
+            customUp = RewriteSavedHitCountText(customUp, c);
             // 自动描述：普通卡 = 效果栏自动写的那段；锻造卡 = 从**节点图**写出来的（以前这种卡是空的）。
             // 升级前 / 升级后各算一次：两段不一样（或你给升级后单独写了自定义描述）时，
             // 用本体的 {IfUpgraded:show:升级后|没升级} 包起来，游戏里按有没有升级自动显示对应那一版。
@@ -1398,6 +1427,8 @@ public static class LocalizationGen
         var list = effects as IList<EffectSpec> ?? effects.ToList();
         // 同名变量会带别名（Damage2 这种），描述里的 {占位符} 必须和生成代码一致
         var varMap = CSharpCodeGen.VarNamesOf(list);
+        // V0.3.261：固定多段伤害的卡面次数用 HitCountVar 的占位符（预览会吃拇指夹等遗物加成）
+        var hitCountTokens = isCard && !literalAmount ? CSharpCodeGen.HitCountVarNamesOf(list) : null;
         foreach (var e in list)
         {
             // V0.3.20（用户要求）：「变量」效果是内部记账，**卡牌描述里不生成它的变化**
@@ -1406,7 +1437,10 @@ public static class LocalizationGen
             // 数值 0 且升级也不加数值：连描述都不写（用户要求：游戏里不显示这条效果）
             if (CSharpCodeGen.IsInertZero(e)) continue;
             var one = new StringBuilder();
-            string text = DescribeEffect(e, p, potionTarget, isCard, starCostIsX, varMap, literalAmount: literalAmount);
+            string? hitCountToken = null;
+            if (hitCountTokens is not null) hitCountTokens.TryGetValue(e, out hitCountToken);
+            string text = DescribeEffect(e, p, potionTarget, isCard, starCostIsX, varMap, literalAmount: literalAmount,
+                hitCountToken: hitCountToken);
             // 斩杀条件写在**这句效果的最前面**（本体 FEED「造成…伤害。\n[gold]斩杀[/gold]时，永久获得…最大生命值。」），
             // 不跟别的条件一样单独占一行 —— 那样读起来像「另一条效果」。
             // 卡牌时机（需求⑩）同理：写成「当这张牌被消耗时，…」贴在效果前面（读起来才像一句条件句）。
@@ -1605,7 +1639,9 @@ public static class LocalizationGen
         // V0.2.209：主人是「锻造图说了算」的遗物 / 药水 / 状态时，源码里**不声明动态变量** →
         // 描述必须写数字字面量，否则游戏格式化时会抛
         // `Localization formatting error! No source extension could handle the selector named "VulnerablePower"`。
-        bool literalAmount = false)
+        bool literalAmount = false,
+        // V0.3.261：固定多段伤害的 HitCountVar 键（只有卡牌效果列表那条路会传；说明用 {键:diff()}）
+        string? hitCountToken = null)
     {
         // V0.3.20（用户要求）：卡牌描述不写「变量变化」这一句（内部记账）；遗物 / 药水 / 状态仍可写。
         if (isCard && e.IsVarWrite) return "";
@@ -1668,6 +1704,7 @@ public static class LocalizationGen
         string repeatText = !string.IsNullOrWhiteSpace(e.RepeatFormula)
             ? ForgeFormula.DisplayText(e.RepeatFormula)
             : Math.Max(1, e.RepeatCount).ToString();
+        if (hitCountToken is not null) repeatText = "{" + hitCountToken + ":diff()}";
         // 药水：统一用「药水作用目标」的措辞（和实际执行一致）
         string target = targetOverride ?? potionTarget ?? e.TargetSide switch
         {

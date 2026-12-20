@@ -3719,6 +3719,42 @@ public static class ExtraResourceEnergyCounterDiagPatch
     public static bool RepeatIsMulti(EffectSpec e, bool useX) =>
         (useX && e.RepeatIsX) || e.RepeatCount > 1 || !string.IsNullOrWhiteSpace(e.RepeatFormula);
 
+    /// <summary>
+    /// V0.3.261：这种「造成伤害」是不是固定多段、卡面次数可以交给本体的 <c>HitCountVar</c> 预览。
+    /// 本体 <c>HitCountVar.UpdateCardPreview</c> 会调 <c>Hook.ModifyAttackHitCount</c>，拇指夹
+    /// （Thumbscrew）正是在那里给多段攻击 +1 段 —— 卡面才会跟着遗物显示加成后的次数。
+    /// 次数是公式 / X 的不在这一档（本体 X 段牌的卡面也不走 HitCountVar）。
+    /// </summary>
+    internal static bool IsFixedMultiHitDamage(EffectSpec e) =>
+        e is not null && e.Kind == "Damage" && !IsInertZero(e)
+        && e.RepeatCount > 1 && string.IsNullOrWhiteSpace(e.RepeatFormula) && !e.RepeatIsX;
+
+    /// <summary>
+    /// V0.3.261：给每一张有固定多段伤害的卡声明一个 <c>HitCountVar</c>（别名规则同普通动态变量）。
+    /// 描述和 CanonicalVars 必须各用同一个名字（描述由 LocalizationGen.Describe 查同一份表）。
+    /// </summary>
+    internal static Dictionary<EffectSpec, string> HitCountVarNamesOf(IEnumerable<EffectSpec> effects)
+    {
+        var list = effects.Where(x => x is not null).ToList();
+        var names = new Dictionary<EffectSpec, string>();
+        var used = new HashSet<string>(VarNamesOf(list).Values, StringComparer.Ordinal);
+        int seq = 0;
+        foreach (var e in list)
+        {
+            if (!IsFixedMultiHitDamage(e)) continue;
+            seq++;
+            string name = seq == 1 ? "HitCount" : "HitCount" + seq.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            while (used.Contains(name))
+            {
+                seq++;
+                name = "HitCount" + seq.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            used.Add(name);
+            names[e] = name;
+        }
+        return names;
+    }
+
     /// <summary>「命中次数 / 对群数」在一次攻击里怎么求值（公式优先，其次 = X，最后固定值）。</summary>
     internal static string RepeatExpr(EffectSpec e, bool useX)
     {
@@ -6534,6 +6570,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string descVar = "ForgeCardDesc" + di.ToString(System.Globalization.CultureInfo.InvariantCulture);
             w.Line(DescVarDeclarationLine(p, c, descVar, descFormulas[di]));
         }
+        // V0.3.261：固定多段攻击声明 HitCountVar —— 本体的这个变量会在预览时走
+        // Hook.ModifyAttackHitCount，拇指夹（Thumbscrew）给多段攻击 +1 后卡面次数自动跟着变。
+        // 实际出段仍用 OnPlay 的 .WithHitCount(N)，本体 AttackCommand 内部也会走同一 hook。
+        foreach (var hitVar in HitCountVarNamesOf(c.Effects))
+            w.Line($"    new HitCountVar({Lit.Str(hitVar.Value)}, {Math.Max(1, hitVar.Key.RepeatCount)}),");
         // ⚠ V0.2.130：原来这里在 c.ShowPileCounts 为真时声明三个 ForgePileCountVar
         //   （{DrawPile} / {DiscardPile} / {ExhaustPile}）—— 用户要求整块去掉，连变量声明一起删。
         w.Line("];");
@@ -11448,6 +11489,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     "MaxHpVar" => "MaxHp",
                     "GoldVar" => "Gold",
                     "StarsVar" => "Stars",
+                    "HitCountVar" => "HitCount",
                     "CalculationBaseVar" => "CalculationBase",
                     "CalculationExtraVar" => "CalculationExtra",
                     "ExtraDamageVar" => "ExtraDamage",

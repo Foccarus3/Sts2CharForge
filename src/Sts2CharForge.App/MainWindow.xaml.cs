@@ -17859,7 +17859,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		characterProfile7.Cards.Add(cardSpec9);
 		string text12 = LocalizationGen.CardsJson(characterProfile7);
 		Check("「命中次数 = X」写进描述（本体旋风斩 / 天际钻头那种「点伤害 X 次」）", text12.Contains("点伤害 X 次。"), "点伤害 X 次。");
-		Check("固定命中次数也写进描述（普通人也能看懂打 3 下）", text12.Contains("点伤害 3 次。"), "点伤害 3 次。");
+		Check("V0.3.261：固定命中次数写进描述用 HitCountVar 占位符（预览可吃拇指夹等遗物的加段）", text12.Contains("点伤害 {HitCount:diff()} 次。"), "点伤害 {HitCount:diff()} 次。");
+		string text12Src = CSharpCodeGen.CardSource(characterProfile7, cardSpec9, characterProfile7.Cards.IndexOf(cardSpec9));
+		Check("V0.3.261：固定多段伤害声明本体 HitCountVar，出段仍用同一固定次数（拇指夹在 AttackCommand 的 hook 生效）",
+			text12Src.Contains("new HitCountVar(\"HitCount\", 3)") && text12Src.Contains(".WithHitCount(3)"), "HitCountVar(3) + WithHitCount(3)");
+		var hitCountProbe = ProfileFactory.Sample();
+		var legacyHitDescCard = new CardSpec { Name = "自检旧多段描述", ClassName = "UiCheckHitCountLegacyDesc261", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+		legacyHitDescCard.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 5m, TargetSide = "Enemy", RepeatCount = 3 });
+		legacyHitDescCard.CustomDescription = "造成{Damage:diff()}点伤害3次。";
+		legacyHitDescCard.CustomDescriptionReplaces = true;
+		hitCountProbe.Cards.Add(legacyHitDescCard);
+		string hitCountLegacyJson = LocalizationGen.CardsJson(hitCountProbe);
+		Check("V0.3.261：已保存的自定义描述「伤害3次」也迁成 {HitCount:diff()}，不要求用户重写描述",
+			hitCountLegacyJson.Contains("造成{Damage:diff()}点伤害{HitCount:diff()}次。", StringComparison.Ordinal)
+			&& !hitCountLegacyJson.Contains("点伤害3次", StringComparison.Ordinal), "旧描述已迁");
 		Check("资源量 X 卡牌的描述写「需要 X 点…（打出时消耗全部）」，不是那个固定的 1", LocalizationGen.CardsJson(characterProfile6).Contains("需要 X 点额外资源量（打出时消耗全部）。"), LocalizationGen.CardsJson(characterProfile6).Split('\n').FirstOrDefault((string l) => l.Contains("需要 X 点")) ?? "(没找到)");
 		CardSpec cardSpec10 = new CardSpec
 		{

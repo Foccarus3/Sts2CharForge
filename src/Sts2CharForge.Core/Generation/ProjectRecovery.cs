@@ -847,7 +847,10 @@ public static class ProjectRecovery
     /// 不挑出来的话，后面所有效果的变量都会错位一格（数值全串到别的效果上）。
     /// </summary>
     private static bool IsCalcVar(Var v) => v.Kind is
-        "CalculationBase" or "CalculationExtra" or "ExtraDamage" or "CalculatedBlock" or "CalculatedDamage";
+        "CalculationBase" or "CalculationExtra" or "ExtraDamage" or "CalculatedBlock" or "CalculatedDamage"
+        // V0.3.261：固定多段伤害多声明的 HitCountVar（只为卡面预览拇指夹加成，不是效果数值）
+        // 必须从按顺序配对效果的 vars 里摘掉，否则后面的 Damage/Block 变量会错位。
+        or "HitCount";
 
     /// <summary>按名字找计算变量的值（取出后就从 <paramref name="vars"/> 里删掉，免得被别的效果按顺序捡走）。</summary>
     private static decimal? TakeCalcVar(List<Var> vars, string kind)
