@@ -3890,7 +3890,7 @@ public static class ForgeGraphGen
                     // V0.2.226：复制到哪一摞由【效果】的「放到哪一摞」决定（默认手牌 = 老文本一个字不变）
                     if (!cvMods)
                     {
-                        sb.AppendLine(__ind + $"foreach (CardModel {selVar}C in {selVar}) await CardPileCmd.AddGeneratedCardToCombat({selVar}C.CreateClone(), {copyDestArg}, __fgPlayer);");
+                        sb.AppendLine(__ind + $"foreach (CardModel {selVar}C in {selVar}) await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat({selVar}C.CreateClone(), {copyDestArg}, __fgPlayer);");
                     }
                     else
                     {
@@ -3901,7 +3901,7 @@ public static class ForgeGraphGen
                         sb.AppendLine(__ind + "    {");
                         sb.AppendLine(__ind + $"        CardModel __clone = {selVar}C.CreateClone();");
                         EmitGraphSpawnModifiers(sb, p, cvSpec, __ind + "        ", "__clone", cvTempUp);
-                        sb.AppendLine(__ind + $"        await CardPileCmd.AddGeneratedCardToCombat(__clone, {copyDestArg}, __fgPlayer);");
+                        sb.AppendLine(__ind + $"        await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__clone, {copyDestArg}, __fgPlayer);");
                         sb.AppendLine(__ind + "    }");
                         sb.AppendLine(__ind + "}");
                     }
@@ -4058,7 +4058,7 @@ public static class ForgeGraphGen
                 sb.AppendLine(__ind2 + "{");
                 sb.AppendLine(__ind2 + $"    CardModel __gen = {combatState}.CreateCard<{CSharpCodeGen.CardTypeExpr(p, spawnCardClass)}>(__fgPlayer);");
                 EmitGraphSpawnModifiers(sb, p, genSpec, __ind2 + "    ", "__gen", genTempUp);
-                sb.AppendLine(__ind2 + $"    await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{genPile}, __fgPlayer);");
+                sb.AppendLine(__ind2 + $"    await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.{genPile}, __fgPlayer);");
                 sb.AppendLine(__ind2 + "}");
             });
             return;
@@ -4295,7 +4295,7 @@ public static class ForgeGraphGen
             // 「消耗 / 丢弃 / 升级 / 从某一摞拿牌」已经在上面内联生成了（提示语要 base.*），这里只管剩下的
             "GenerateCard" => spawnCardClass is null
                 ? null
-                : $"for (int __fgN = 0; __fgN < (int)({amount}); __fgN++) {{ CardModel __gen = {combatState}.CreateCard<{CSharpCodeGen.CardTypeExpr(p, spawnCardClass)}>(__fgPlayer); await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{node.Get("SpawnTo", "Hand")}, __fgPlayer); }}",
+                : $"for (int __fgN = 0; __fgN < (int)({amount}); __fgN++) {{ CardModel __gen = {combatState}.CreateCard<{CSharpCodeGen.CardTypeExpr(p, spawnCardClass)}>(__fgPlayer); await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.{node.Get("SpawnTo", "Hand")}, __fgPlayer); }}",
             // ---------- V0.2.168：卡牌页 / 状态页早就支持、节点图以前没接的这几种 ----------
             // 用户截图报的「删除卡牌（全局：从牌组删牌）」就是第一组里的一条。
             // 它们全都**不需要「打出这张牌」的上下文**，只要一个玩家（+ 选牌时一个 choiceContext）——

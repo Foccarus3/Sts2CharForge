@@ -21624,11 +21624,18 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				gpcCard.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 2m, TargetSide = "Self", SpawnTo = "Discard", SpawnFilter = "Curse", SpawnPick = "Random" });
 				gpcProf.Cards.Add(gpcCard);
 				string gpcSrc = GeneratedCardPileCountGen.Source(gpcProf);
-				Check("V0.3.252：生成卡牌进弃牌堆 → 生成补发 CardAddFinished 的牌堆计数补丁",
+				Check("V0.3.254：生成卡牌进弃牌堆 → 用普通 async 包装器补发 CardAddFinished（不再用 Harmony 补丁）",
 					GeneratedCardPileCountGen.Needs(gpcProf)
-					&& gpcSrc.Contains("AddGeneratedCardsToCombat")
+					&& gpcSrc.Contains("class ForgeGeneratedCardPileCount")
+					&& gpcSrc.Contains("async System.Threading.Tasks.Task AddGeneratedCardToCombat(")
+					&& gpcSrc.Contains("CardPileCmd.AddGeneratedCardToCombat(card, newPileType, creator, position)")
 					&& gpcSrc.Contains("InvokeCardAddFinished()")
+					&& !gpcSrc.Contains("HarmonyPatch")
 					&& gpcSrc.Contains("PileType.Draw") && gpcSrc.Contains("PileType.Discard") && gpcSrc.Contains("PileType.Exhaust"), "计数补丁");
+				string gpcCardSrc = CSharpCodeGen.CardSource(gpcProf, gpcCard, gpcProf.Cards.Count - 1);
+				Check("V0.3.254：生成卡牌的 await 调用改走普通包装器（不再用坏掉的异步 __result Postfix）",
+					gpcCardSrc.Contains("ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(")
+					&& !gpcCardSrc.Contains("CardPileCmd.AddGeneratedCardToCombat("), "包装器调用");
 			}
 			Check("V0.3.83：StartingDeck 用上原卡 + 两个副本类（不再重复同一个 ModelDb.Card<T>()）",
 				scpDeck.Contains("ModelDb.Card<ScpStrike>()")
@@ -37101,7 +37108,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			string exhaustSrc = CSharpCodeGen.CardSource(spawnProbe, exhaustGen, 0);
 			Check("V0.3.146：生成到消耗牌堆 → 明确建实例 + AddGeneratedCardToCombat（不走带预览的 AddToCombatAndPreview —— 那会让牌留在手牌里）",
 				exhaustSrc.Contains("CreateCard(ModelDb.Card<MegaCrit.Sts2.Core.Models.Cards.Shiv>(), base.Owner)")
-				&& exhaustSrc.Contains("CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Exhaust, base.Owner)")
+				&& exhaustSrc.Contains("ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.Exhaust, base.Owner)")
 				&& !exhaustSrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Shiv>(base.Owner.Creature, PileType.Exhaust"),
 				exhaustSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AddGeneratedCardToCombat"))?.Trim() ?? "没写 Exhaust");
 			Check("卡面描述写「放入消耗牌堆」", LocalizationGen.CardsJson(spawnProbe).Contains("放入消耗牌堆"), "描述对");
@@ -37122,14 +37129,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				spawn146.Cards.Add(discardGen);
 				string discardSrc = CSharpCodeGen.CardSource(spawn146, discardGen, 0);
 				Check("V0.3.146：生成到弃牌堆 → CreateCard + AddGeneratedCardToCombat(PileType.Discard)，不再用带预览的那个 API",
-					discardSrc.Contains("CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Discard, base.Owner)")
+					discardSrc.Contains("ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.Discard, base.Owner)")
 					&& !discardSrc.Contains("AddToCombatAndPreview<MegaCrit.Sts2.Core.Models.Cards.Shiv>(base.Owner.Creature, PileType.Discard"),
 					discardSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("PileType.Discard"))?.Trim() ?? "(没找到)");
 				CardSpec drawGen = new CardSpec { Name = "自检生成到抽牌堆146", ClassName = "UiCheckSpawnDraw146", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
 				drawGen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 2m, SpawnCardId = "Shiv", SpawnTo = "Draw" });
 				spawn146.Cards.Add(drawGen);
 				Check("V0.3.146：生成到抽牌堆同样明确落堆（PileType.Draw）",
-					CSharpCodeGen.CardSource(spawn146, drawGen, 0).Contains("CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Draw, base.Owner)"), "抽牌堆");
+					CSharpCodeGen.CardSource(spawn146, drawGen, 0).Contains("ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.Draw, base.Owner)"), "抽牌堆");
 				Check("V0.3.146（红线）：生成到 = 手牌（默认档）还是原来的 AddToCombatAndPreview，一个字都没变",
 					CSharpCodeGen.CardSource(spawn146, exhaustGen, 0).Length > 0
 					&& CSharpCodeGen.CardSource(spawnProbe, new CardSpec { Name = "x", ClassName = "UiCheckHand146", CardType = "Skill", Cost = 1, Effects = { new EffectSpec { Kind = "GenerateCard", Amount = 1m, SpawnCardId = "Shiv", SpawnTo = "Hand" } } }, 0)
@@ -39306,7 +39313,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					gpSrc.Contains("CardCmd.Upgrade(__gen);")
 					&& gpSrc.Contains("__gen.SetToFreeThisTurn();")
 					&& gpSrc.Contains("__gen.AddKeyword(CardKeyword.Retain);")
-					&& gpSrc.Contains("await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Hand, __fgPlayer);"),
+					&& gpSrc.Contains("await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.Hand, __fgPlayer);"),
 					gpSrc.Contains("CardCmd.Upgrade(__gen);") ? "生成了" : "(没生成)");
 				Check("V0.2.167：这几项**不再**被「配置检查」当成错误拦住（以前「生成被拦住了」就是它们）",
 					!ForgeGraphGen.Issues(gpCard.ForgeGraph, gp, "Card", null)
@@ -39350,7 +39357,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				gp4.Cards.Add(gpCard4);
 				string gpSrc4 = CSharpCodeGen.CardSource(gp4, gpCard4, gp4.Cards.Count - 1);
 				Check("V0.2.167：（对照）没勾附加处理的老图照旧是那一句「CreateCard + 放进牌堆」（红①：老图逐字不变）",
-					gpSrc4.Contains("CardModel __gen = base.CombatState.CreateCard<SevenSlash>(__fgPlayer); await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.Hand, __fgPlayer);")
+					gpSrc4.Contains("CardModel __gen = base.CombatState.CreateCard<SevenSlash>(__fgPlayer); await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.Hand, __fgPlayer);")
 					&& !gpSrc4.Contains("CardCmd.Upgrade(__gen);"),
 					gpSrc4.Contains("CardCmd.Upgrade(__gen);") ? "(多写了附加处理)" : "老样子");
 			}
@@ -40624,7 +40631,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("多选1（候选 3 张）：先抽 3 张候选 → 本体「发现」的界面 → 只生成选中的那一张",
 				chSrc.Contains("List<CardModel> __candidates = MegaCrit.Sts2.Core.Factories.CardFactory.GetDistinctForCombat(base.Owner, __genPool, 3,")
 				&& chSrc.Contains("CardModel? __picked = await CardSelectCmd.FromChooseACardScreen(choiceContext, __candidates, base.Owner, canSkip: false);")
-				&& chSrc.Contains("await CardPileCmd.AddGeneratedCardToCombat(__picked, PileType.Hand, base.Owner);")
+				&& chSrc.Contains("await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__picked, PileType.Hand, base.Owner);")
 				&& !chSrc.Contains("foreach (CardModel __gen in"), "对");
 			Check("多选1（候选 > 3 张）：本体 FromChooseACardScreen 超过 3 张会直接抛异常 → 改走网格选牌 + <卡>.selectionScreenPrompt",
 				chBigSrc.Contains("CardSelectCmd.FromSimpleGrid(choiceContext, __candidates, base.Owner, new CardSelectorPrefs(base.SelectionScreenPrompt, 1))")
@@ -40700,7 +40707,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& cpSrc.Contains("foreach (CardModel __src in __copyFrom)")
 				&& cpSrc.Contains("for (int __copyIdx = 0; __copyIdx < 2; __copyIdx++)")
 				&& cpSrc.Contains("CardModel __clone = __src.CreateClone();")
-				&& cpSrc.Contains("await CardPileCmd.AddGeneratedCardToCombat(__clone, PileType.Hand, base.Owner);"), "对");
+				&& cpSrc.Contains("await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__clone, PileType.Hand, base.Owner);"), "对");
 			Check("复制卡牌（随机）：从选定那一摞随机拿，同样每张复制 N 份",
 				cpRandSrc.Contains("PileType.Draw.GetPile(base.Owner).Cards")
 				&& cpRandSrc.Contains("for (int __copyPickIdx = 0; __copyPickIdx < 2; __copyPickIdx++)")

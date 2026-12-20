@@ -8043,7 +8043,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     GenBatchBegin();
                     w.Open($"for (int __genIdx = 0; __genIdx < {n}; __genIdx++)");
                     w.Line($"CardModel __gen = {creatureExpr}.CombatState.CreateCard(ModelDb.Card<{CardTypeExpr(p, card)}>(), {playerArg});");
-                    EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerArg});", countInto);
+                    EmitCounted(w, $"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerArg});", countInto);
                     w.Close();
                     GenBatchEnd();
                     return;
@@ -8061,7 +8061,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open($"for (int __genIdx = 0; __genIdx < {n}; __genIdx++)");
             w.Line($"CardModel __gen = {creatureExpr}.CombatState.CreateCard(ModelDb.Card<{CardTypeExpr(p, card)}>(), {playerExpr});");
             EmitSpawnModifiers(w, e, "__gen", tempUp, p, playerExpr, creatureExpr);
-            EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerExpr});", countInto);
+            EmitCounted(w, $"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerExpr});", countInto);
             w.Close();
             GenBatchEnd();
             return;
@@ -8098,7 +8098,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open("if (__picked is not null)");
             // V0.3.212：__picked 已经是候选实例，不能再 CreateCard（会多出一张不在堆里的克隆）。
             EmitSpawnModifiers(w, e, "__picked", tempUp, p, playerExpr, creatureExpr);
-            EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__picked, PileType.{pile}, {playerExpr});", countInto);
+            EmitCounted(w, $"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__picked, PileType.{pile}, {playerExpr});", countInto);
             w.Close();
             w.Close();
             return;
@@ -8127,7 +8127,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 : $"CardModel? __picked = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, __candidates, {playerExpr}, new CardSelectorPrefs(base.SelectionScreenPrompt, 1))).FirstOrDefault();");
             w.Open("if (__picked is not null)");
             EmitSpawnModifiers(w, e, "__picked", tempUp, p, playerExpr, creatureExpr);
-            EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__picked, PileType.{pile}, {playerExpr});", countInto);
+            EmitCounted(w, $"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__picked, PileType.{pile}, {playerExpr});", countInto);
             w.Close();
             w.Close();
             return;
@@ -8143,7 +8143,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             : $"foreach (CardModel __gen in MegaCrit.Sts2.Core.Factories.CardFactory.GetDistinctForCombat({playerExpr}, __genPool, {n}, {playerExpr}.RunState.Rng.CombatCardGeneration))");
         w.Open("");
         EmitSpawnModifiers(w, e, "__gen", tempUp, p, playerExpr, creatureExpr);
-        EmitCounted(w, $"await CardPileCmd.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerExpr});", countInto);
+        EmitCounted(w, $"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__gen, PileType.{pile}, {playerExpr});", countInto);
         w.Close();
     }
 
@@ -9332,7 +9332,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
     ///
     /// 参照本体「二刀流 DualWield」（它就是这个效果的官方做法）：
     ///   <c>CardSelectCmd.FromHand(prefs: new CardSelectorPrefs(base.SelectionScreenPrompt, 1), …)</c>
-    ///   → <c>selection.CreateClone()</c> → <c>CardPileCmd.AddGeneratedCardToCombat(clone, PileType.Hand, base.Owner)</c>。
+    ///   → <c>selection.CreateClone()</c> → <c>ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(clone, PileType.Hand, base.Owner)</c>。
     /// 注意 <c>CreateClone</c> 只允许**战斗牌堆**里的牌（本体源码里非战斗牌堆会直接抛
     /// InvalidOperationException），所以这里的三摞都是战斗牌堆；复制出来的牌是克隆，
     /// 升级状态 / 附魔都跟着原牌走（本体 CloneCard 的行为）。
@@ -9372,7 +9372,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
         w.Line($"CardModel __selfClone = {selfExpr}.CreateClone();");
         EmitSpawnModifiers(w, e, "__selfClone", tempUpVar, p, playerExpr, creatureExpr);
-        w.Line($"await CardPileCmd.AddGeneratedCardToCombat(__selfClone, {destPile}, {playerExpr}{destPos});");
+        w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__selfClone, {destPile}, {playerExpr}{destPos});");
         w.Close();
     }
 
@@ -9415,7 +9415,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
             w.Line($"CardModel __selfClone = {sourceExpr}.CreateClone();");
             EmitSpawnModifiers(w, e, "__selfClone", tempUp, p, playerExpr, creatureExpr);
-            w.Line($"await CardPileCmd.AddGeneratedCardToCombat(__selfClone, {destPile}, {playerExpr}{destPos});");
+            w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__selfClone, {destPile}, {playerExpr}{destPos});");
             w.Close();
             return;
         }
@@ -9428,7 +9428,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
             w.Line("CardModel __clone = __src.CreateClone();");
             EmitSpawnModifiers(w, e, "__clone", tempUp, p, playerExpr, creatureExpr);
-            w.Line($"await CardPileCmd.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
+            w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
             w.Close();
             w.Close();
             return;
@@ -9448,7 +9448,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
             w.Line("CardModel __clone = __src.CreateClone();");
             EmitSpawnModifiers(w, e, "__clone", tempUp, p, playerExpr, creatureExpr);
-            w.Line($"await CardPileCmd.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
+            w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
             w.Close();
             w.Close();
             w.Close();
@@ -9465,7 +9465,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
             w.Line("CardModel __clone = __src.CreateClone();");
             EmitSpawnModifiers(w, e, "__clone", tempUp, p, playerExpr, creatureExpr);
-            w.Line($"await CardPileCmd.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
+            w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__clone, {destPile}, {playerExpr}{destPos});");
             w.Close();
             w.Close();
         }

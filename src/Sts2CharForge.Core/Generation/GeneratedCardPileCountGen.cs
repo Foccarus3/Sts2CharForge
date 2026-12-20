@@ -9,9 +9,15 @@ namespace Sts2CharForge.Core.Generation;
 /// 因此 <c>CardPile.CardAddFinished</c> 不会触发 —— 顶部牌堆计数（NCombatCardPile 靠这个事件 +1）还是 0。
 /// 数据本身已经加进牌堆、牌堆查看界面也能看到（它看 ContentsChanged）。
 ///
-/// 这里只补「AddGeneratedCardsToCombat 成功之后」的计数通知：对 Draw / Discard / Exhaust
+/// 这里只补「AddGeneratedCardToCombat 成功之后」的计数通知：对 Draw / Discard / Exhaust
 /// 调用 <c>InvokeCardAddFinished()</c>。 NCombatCardPile.AddCard 内部用
 /// <c>Math.Min(_currentCount + 1, _pile.Cards.Count)</c> 封顶，所以即使别的补丁/路径已经通知过也不会超过实际张数。
+///
+/// V0.3.254（V0.3.252 的事故修复）：V0.3.252 曾用 Harmony Postfix 直接读 __result，
+/// 但目标方法是 <c>Task&lt;IReadOnlyList&lt;CardPileAddResult&gt;&gt;</c>（不是同步返回列表）→
+/// Harmony 在挂补丁时抛异常，整个模组初始化失败，游戏里看不到角色。
+/// 现在改成生成一个普通 async 包装器（和原调用同一个 await 位置），由生成代码显式调用；
+/// **不再打任何 Harmony 补丁**，不需要反射、线程或补丁加载。
 /// </summary>
 public static class GeneratedCardPileCountGen
 {
@@ -29,29 +35,26 @@ public static class GeneratedCardPileCountGen
 namespace {{n.Namespace}};
 
 /// <summary>
-/// V0.3.252：新生成的牌没有旧节点可做飞牌动画，原版不会触发 CardAddFinished，
-/// 顶部牌堆计数会停在旧值（常见：弃牌堆已经有牌但显示 0）。这里在新生成的牌落进
-/// 抽牌堆 / 弃牌堆 / 消耗牌堆后补发一次计数通知。只影响计数，不改牌堆内容。
+/// 新生成的牌没有旧节点可做飞牌动画，原版不会触发 CardAddFinished，
+/// 顶部牌堆计数会停在旧值（常见：弃牌堆已经有牌但显示 0）。
+/// 这里 await 原版 AddGeneratedCardToCombat 之后，若新牌落在抽牌堆 / 弃牌堆 / 消耗牌堆，
+/// 补发一次计数通知。只影响计数，不改牌堆内容；没有 Harmony 补丁。
 /// </summary>
-[HarmonyLib.HarmonyPatch(typeof(MegaCrit.Sts2.Core.Commands.CardPileCmd), nameof(MegaCrit.Sts2.Core.Commands.CardPileCmd.AddGeneratedCardsToCombat))]
-internal static class {{n.CharClass}}GeneratedCardPileCountPatch
+internal static class ForgeGeneratedCardPileCount
 {
-    [HarmonyLib.HarmonyPostfix]
-    private static void After(
-        System.Collections.Generic.IReadOnlyList<MegaCrit.Sts2.Core.Entities.Cards.CardPileAddResult> __result)
+    public static async System.Threading.Tasks.Task AddGeneratedCardToCombat(
+        MegaCrit.Sts2.Core.Models.CardModel card,
+        MegaCrit.Sts2.Core.Entities.Cards.PileType newPileType,
+        MegaCrit.Sts2.Core.Entities.Players.Player? creator,
+        MegaCrit.Sts2.Core.Entities.Cards.CardPilePosition position = MegaCrit.Sts2.Core.Entities.Cards.CardPilePosition.Bottom)
     {
-        if (__result is null) return;
-        foreach (var r in __result)
-        {
-            if (!r.success || r.cardAdded is null) continue;
-            var pile = r.cardAdded.Pile;
-            if (pile is null) continue;
-            if (pile.Type != MegaCrit.Sts2.Core.Entities.Cards.PileType.Draw
-                && pile.Type != MegaCrit.Sts2.Core.Entities.Cards.PileType.Discard
-                && pile.Type != MegaCrit.Sts2.Core.Entities.Cards.PileType.Exhaust)
-                continue;
+        await MegaCrit.Sts2.Core.Commands.CardPileCmd.AddGeneratedCardToCombat(card, newPileType, creator, position);
+        var pile = card.Pile;
+        if (pile is not null
+            && (pile.Type == MegaCrit.Sts2.Core.Entities.Cards.PileType.Draw
+                || pile.Type == MegaCrit.Sts2.Core.Entities.Cards.PileType.Discard
+                || pile.Type == MegaCrit.Sts2.Core.Entities.Cards.PileType.Exhaust))
             pile.InvokeCardAddFinished();
-        }
     }
 }
 """;
