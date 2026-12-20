@@ -2088,7 +2088,7 @@ public static class ForgeGraphGen
 
             case "If":
             {
-                string cond = BoolExpr(p, g, node, "Cond", st, sb, indent, "false", ctx.Scope);
+                string cond = BoolExpr(p, g, node, "Cond", st, sb, indent, "false", ctx.Scope, ctx.Scope == "Card");
                 bool hasTrue = HasOut(g, node, "True");
                 bool hasFalse = HasOut(g, node, "False");
                 if (!hasTrue && !hasFalse)
@@ -2123,7 +2123,7 @@ public static class ForgeGraphGen
             {
                 if (!HasOut(g, node, "Loop") || !ConditionNeedsLive(p, g, node))
                 {
-                    string cond0 = BoolExpr(p, g, node, "Cond", st, sb, indent, "false", ctx.Scope);
+                    string cond0 = BoolExpr(p, g, node, "Cond", st, sb, indent, "false", ctx.Scope, ctx.Scope == "Card");
                     if (!HasOut(g, node, "Loop"))
                     {
                         sb.AppendLine($"{indent}// 【while】「循环」出口没接线：这一块什么都不做");
@@ -2164,7 +2164,7 @@ public static class ForgeGraphGen
                 try
                 {
                     st.Live = true;
-                    string cond = BoolExpr(p, g, node, "Cond", st, sb, indent + "    ", "false", ctx.Scope);
+                    string cond = BoolExpr(p, g, node, "Cond", st, sb, indent + "    ", "false", ctx.Scope, ctx.Scope == "Card");
                     sb.AppendLine(indent + $"    if (!({cond})) break;");
                     sb.AppendLine(indent + $"    if (++{guard} > 50) {{ MegaCrit.Sts2.Core.Logging.Log.Warn(\"[模组调试] 【while】跑了 50 轮还没结束，强制跳出（检查你的条件）\"); break; }}");
                     EmitInScope(sb, p, g, node, "Loop", ctx, st, indent + "    ");
@@ -2186,7 +2186,7 @@ public static class ForgeGraphGen
                 // 也就是【且】的第一个输入，而不是【且】自己的条件。于是「(A && B) → 再串一个【且】C」这种
                 // 图会生成 `if (A) { if ((A && B)) { … } }` —— **C 被整个丢掉**（且的第二个输入消失）。
                 // 现在改成查这个模块**自己**的条件（BoolVar），三层「且」也一个不落。
-                string cond = BoolVar(p, g, node, st, sb, indent, "true", ctx.Scope);
+                string cond = BoolVar(p, g, node, st, sb, indent, "true", ctx.Scope, ctx.Scope == "Card");
                 if (!HasOut(g, node, "Out"))
                 {
                     sb.AppendLine($"{indent}// 【{(node.Kind == "And" ? "且" : "或")}】右边没接线：这一支什么都不做");
@@ -2202,7 +2202,7 @@ public static class ForgeGraphGen
             case "Condition":
             {
                 // 同上：查这一块【条件】自己的内容，而不是它 Out 口上接进来的那一块。
-                string cond = BoolVar(p, g, node, st, sb, indent, "true", ctx.Scope);
+                string cond = BoolVar(p, g, node, st, sb, indent, "true", ctx.Scope, ctx.Scope == "Card");
                 if (!HasOut(g, node, "Out"))
                 {
                     sb.AppendLine($"{indent}// 【条件】右边没接线：这一支什么都不做");
@@ -2436,7 +2436,7 @@ public static class ForgeGraphGen
     /// 没接线时用 <paramref name="fallback"/>（【if】默认 false = 什么都不走；【且】【或】默认 true）。
     /// </summary>
     private static string BoolExpr(CharacterProfile p, ForgeGraphSpec g, ForgeNodeSpec node, string inPortKey,
-        GenState st, StringBuilder sb, string indent, string fallback, string ctxScope)
+        GenState st, StringBuilder sb, string indent, string fallback, string ctxScope, bool excludeCurrentPlay = false)
     {
         int port = PortIndexOf(node, inPortKey);
         if (port < 0) return fallback;
@@ -2447,12 +2447,12 @@ public static class ForgeGraphGen
             && IsBoolProducer(g.Node(l.From)));
         var up = link is null ? null : g.Node(link.From);
         if (up is null) return fallback;
-        return BoolVar(p, g, up, st, sb, indent, fallback, ctxScope);
+        return BoolVar(p, g, up, st, sb, indent, fallback, ctxScope, excludeCurrentPlay);
     }
 
     /// <summary>把一个模块翻成 C# 布尔表达式（【条件】/【且】/【或】；别的一律当"不限"）。</summary>
     private static string BoolVar(CharacterProfile p, ForgeGraphSpec g, ForgeNodeSpec node, GenState st,
-        StringBuilder sb, string indent, string fallback, string ctxScope)
+        StringBuilder sb, string indent, string fallback, string ctxScope, bool excludeCurrentPlay = false)
     {
         if (st.Depth > 48 || !st.Busy.Add(node.Id)) return fallback;
         st.Depth++;
@@ -2513,17 +2513,18 @@ public static class ForgeGraphGen
             // V0.2.300（用户报「锻造的条件模块怎么没修」）：条件「指定敌人的意图为（）」在图上也要有「意图」下拉
             Intent = node.Get("Intent") ?? "Attack",
                     };
-                    return CSharpCodeGen.ConditionExpr(spec, ctxKind, inOnPlay: ctxKind == CSharpCodeGen.CondCtx.Card);
+                    return CSharpCodeGen.ConditionExpr(spec, ctxKind, inOnPlay: ctxKind == CSharpCodeGen.CondCtx.Card,
+                        excludeCurrentPlay: excludeCurrentPlay && ctxKind == CSharpCodeGen.CondCtx.Card);
                 }
                 case "And":
-                    return "(" + BoolExpr(p, g, node, "A", st, sb, indent, "true", ctxScope) + " && " + BoolExpr(p, g, node, "B", st, sb, indent, "true", ctxScope) + ")";
+                    return "(" + BoolExpr(p, g, node, "A", st, sb, indent, "true", ctxScope, excludeCurrentPlay) + " && " + BoolExpr(p, g, node, "B", st, sb, indent, "true", ctxScope, excludeCurrentPlay) + ")";
                 case "Or":
-                    return "(" + BoolExpr(p, g, node, "A", st, sb, indent, "true", ctxScope) + " || " + BoolExpr(p, g, node, "B", st, sb, indent, "true", ctxScope) + ")";
+                    return "(" + BoolExpr(p, g, node, "A", st, sb, indent, "true", ctxScope, excludeCurrentPlay) + " || " + BoolExpr(p, g, node, "B", st, sb, indent, "true", ctxScope, excludeCurrentPlay) + ")";
                 case "Relate":
-                    return RelateExpr(p, g, node, st, sb, indent, ctxScope);
+                    return RelateExpr(p, g, node, st, sb, indent, ctxScope, excludeCurrentPlay);
                 case "If":
                     // 【if】的条件来自它自己那个「条件」插槽（用 PortIndexOf 找，入口 / 出口都认）
-                    return BoolExpr(p, g, node, "Cond", st, sb, indent, fallback, ctxScope);
+                    return BoolExpr(p, g, node, "Cond", st, sb, indent, fallback, ctxScope, excludeCurrentPlay);
                 default:
                     return fallback;
             }
@@ -2607,7 +2608,7 @@ public static class ForgeGraphGen
     /// 同时校验器会给一条错误（见 ForgeGraphGen.Issues）。
     /// </summary>
     private static string RelateExpr(CharacterProfile p, ForgeGraphSpec g, ForgeNodeSpec node, GenState st,
-        StringBuilder sb, string indent, string ctxScope)
+        StringBuilder sb, string indent, string ctxScope, bool excludeCurrentPlay = false)
     {
         string op = node.Get("Op", "Gt");
         bool needsBool = ForgeGraphCatalog.RelateNeedsBool(op);
@@ -2629,7 +2630,7 @@ public static class ForgeGraphGen
                 + $"这个运算符要的是「{(needsBool ? "条件" : "数值")}」—— 这一条恒为不成立（去「配置检查」看那条错误）。");
             return "false";
         }
-        if (needsBool) left = BoolVar(p, g, ln, st, sb, indent, "true", ctxScope);
+        if (needsBool) left = BoolVar(p, g, ln, st, sb, indent, "true", ctxScope, excludeCurrentPlay);
         else left = ValueVar(p, g, ln, st, sb, indent, lp) ?? "0m";
 
         if (unary) return $"(!({left}))";
@@ -2655,7 +2656,7 @@ public static class ForgeGraphGen
                 + $"这个运算符要的是「{(needsBool ? "条件" : "数值")}」—— 这一条恒为不成立（去「配置检查」看那条错误）。");
             return "false";
         }
-        else if (needsBool) right = BoolVar(p, g, rn, st, sb, indent, "true", ctxScope);
+        else if (needsBool) right = BoolVar(p, g, rn, st, sb, indent, "true", ctxScope, excludeCurrentPlay);
         else right = ValueVar(p, g, rn, st, sb, indent, rp) ?? "0m";
 
         return op switch

@@ -1401,9 +1401,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
         //   · `{st} is not null` —— 牌库 / 奖励界面这些没有战斗状态的地方（老条件都是这么防的）；
         //   · `{player} is not null` —— 状态挂在敌人身上时 `base.Owner.Player` 是 null。
         // 本场还没打过牌时 `LastOrDefault` 返回 null，`?.` 之后是 null，`null == CardType.X` 为假 ✓。
+        // V0.3.255（用户报「回旋」的「上一张是技能」的条件在 AfterCardPlayedLate 里不成立）：
+        // 本体在 OnPlay 之后、AfterCardPlayed / AfterCardPlayedLate 之前就把当前这一手记进了
+        // CardPlaysFinished；卡自己的后置钩子里直接 LastOrDefault 拿到的就是**自己**。
+        // excludeCurrentPlay=true 的上下文（卡牌后置钩子）要把传进来的当前 cardPlay 排除，才是真正的「上一张」。
+        // 默认 false（遗物 / 状态触发时机、IsPlayable、预览）保持原样：对它们来说刚落账的那张就是「上一张」。
+        string lastCardExclude = excludeCurrentPlay ? " && e.CardPlay != cardPlay" : "";
         string LastCardIs(string cardType) =>
             $"{st} is not null && {player} is not null"
-            + $" && CombatManager.Instance.History.CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == {player})"
+            + $" && CombatManager.Instance.History.CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == {player}{lastCardExclude})"
             + $"?.CardPlay.Card.Type == CardType.{cardType}";
 
         // V0.2.247（用户要求）：「上一张打出的牌带有某关键词 / 是某范围（可按组）」。
@@ -1412,7 +1418,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 会生成两个同名局部变量 → `CS0128 已在当前范围内定义名为 __lastCard 的局部变量`。
         // 所以直接把「取上一张牌」那一长串内联进判据里 —— `?.` 会短路整条成员链，没有上一张时是 false。
         string lastCardValue =
-            $"CombatManager.Instance.History.CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == {player})"
+            $"CombatManager.Instance.History.CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == {player}{lastCardExclude})"
             + "?.CardPlay.Card";
         string lastCardGuard = $"{st} is not null && {player} is not null";
         // 关键词：本体 CardKeyword 枚举名（旧存档 / 手改 JSON 写错的走校验器报错，这里退化成「永远不成立」）
@@ -6902,7 +6908,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string? cond;
             try
             {
-                cond = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true, chanceSlices: cardChanceSlices);
+                // V0.3.255：OnPlay 正常时当前这一手还没进 CardPlaysFinished（本体顺序是
+                // OnPlay → CardPlayFinished → AfterCardPlayed…），但多打 / 重放的同一张牌已有一份
+                // 旧的 CardPlay 记录。统一排除**这一次**的 cardPlay，保证「上一张」永远不是自己。
+                cond = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true, chanceSlices: cardChanceSlices,
+                    excludeCurrentPlay: true);
             }
             finally
             {

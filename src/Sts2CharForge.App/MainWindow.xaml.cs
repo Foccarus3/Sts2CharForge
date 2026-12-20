@@ -30154,7 +30154,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					string fcSrc = CSharpCodeGen.CardSource(fProf, fcCard, 0);
 					Check("V0.2.251：锻造【条件】「上一张打出的牌是某种范围的牌 + 范围=组」→ 生成按组展开的判据",
 						fcSrc.Contains("CardPlaysFinished.LastOrDefault")
-						&& fcSrc.Contains("ModelDb.Card<UiCheckFgA>().Id"), "图上也能填组");
+						&& fcSrc.Contains("ModelDb.Card<UiCheckFgA>().Id")
+						&& fcSrc.Contains("e.CardPlay != cardPlay"), "图上也能填组 / 排除当前这次打出");
 
 					// ② 图上没填范围 / 关键词 → 校验器要说出来（以前只走 ConditionExpr，没人校验）
 					fcCond.SetField("Scope", "");
@@ -44368,6 +44369,26 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					lcSrc.Contains("CombatManager.Instance.History.CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == base.Owner)?.CardPlay.Card.Type == CardType.Skill"), "表达式对");
 				Check("卡牌上：两个 null 判断都在（没有战斗状态 / 没有玩家时不会炸）",
 					lcSrc.Contains("base.CombatState is not null && base.Owner is not null && CombatManager.Instance.History.CardPlaysFinished.LastOrDefault"), "有防护");
+				Check("V0.3.255：卡牌 OnPlay 的「上一张」判据排除这一次 cardPlay（不会把自己当成上一张）",
+					lcSrc.Contains("CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == base.Owner && e.CardPlay != cardPlay)?.CardPlay.Card.Type == CardType.Skill")
+					&& lcSrc.Contains("OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)"), "OnPlay 排除当前这一手");
+				string lcPlayableLine = lcSrc.Replace("\r\n", "\n").Split('\n')
+					.FirstOrDefault((string line) => line.Contains("protected override bool IsPlayable")) ?? "";
+				Check("V0.3.255：（对照）IsPlayable / 描金边是打出前求值，不引用不存在的 cardPlay",
+					lcPlayableLine.Contains("CombatManager.Instance.History.CardPlaysFinished.LastOrDefault")
+					&& !lcPlayableLine.Contains("e.CardPlay != cardPlay"), "看卡面状态时仍看上一张结算完的");
+				var lcReturnProf = ProfileFactory.Sample();
+				var lcReturnCard = new CardSpec { Name = "自检回手上一张", ClassName = "UiCheckLastCardReturn", CardType = "Attack", Rarity = "Common", Cost = 1, InCardPool = true };
+				lcReturnCard.Effects.Add(new EffectSpec
+				{
+					Kind = "ReturnSelfToHand", Amount = 1m, TargetSide = "Self",
+					Condition = new ConditionSpec { Kind = "LastCardSkill" },
+				});
+				lcReturnProf.Cards.Add(lcReturnCard);
+				string lcReturnSrc = CSharpCodeGen.CardSource(lcReturnProf, lcReturnCard, lcReturnProf.Cards.Count - 1);
+				Check("V0.3.255：回手 AfterCardPlayedLate 的「上一张」判据排除当前这一手（否则永远是自己、永远不回手）",
+					lcReturnSrc.Contains("AfterCardPlayedLate(PlayerChoiceContext choiceContext, CardPlay cardPlay)")
+					&& lcReturnSrc.Contains("CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == base.Owner && e.CardPlay != cardPlay)?.CardPlay.Card.Type == CardType.Skill"), "AfterCardPlayedLate 排除当前这一手");
 				Check("卡面文案：「条件：上一张打出的牌是技能牌（不满足时这张牌的效果不生效）」",
 					LocalizationGen.CardsJson(lcProbe).Contains("上一张打出的牌是技能牌"), "文案对");
 				Check("校验器：这 5 条条件在卡牌上放行（不报「不能用在这里」）",
@@ -44393,6 +44414,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string lcPowerSrc = CustomPowerGen.Source(ProfileFactory.Sample(), lcPower, 0);
 				Check("自定义状态上：玩家那一侧取 base.Owner.Player（状态挂在生物身上），判的是状态牌",
 					lcPowerSrc.Contains("base.Owner.Player is not null && CombatManager.Instance.History.CardPlaysFinished.LastOrDefault(e => e.CardPlay.Player == base.Owner.Player)?.CardPlay.Card.Type == CardType.Status"), "表达式对");
+				Check("V0.3.255：（对照）遗物 / 药水 / 状态的「上一张」仍是刚结算完的那张，不排除 cardPlay",
+					!lcRelicSrc.Contains("e.CardPlay != cardPlay")
+					&& !lcPotionSrc.Contains("e.CardPlay != cardPlay")
+					&& !lcPowerSrc.Contains("e.CardPlay != cardPlay"), "别的链保持原义");
 				Check("回读：这 5 条条件的文案都是完整一句话（下拉 + 卡面用的是同一份）",
 					lcKinds.All((string k) => CSharpCodeGen.ConditionText(new ConditionSpec { Kind = k }).StartsWith("上一张打出的牌是", StringComparison.Ordinal)),
 					string.Join(" / ", lcKinds.Select((string k) => CSharpCodeGen.ConditionText(new ConditionSpec { Kind = k }))));
