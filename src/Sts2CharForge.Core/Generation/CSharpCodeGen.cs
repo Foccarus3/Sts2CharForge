@@ -148,6 +148,12 @@ public static class CSharpCodeGen
     ///   · Unpowered 不吃敏捷 / 虚弱（Frail），
     ///   · null 卡源让遗物「臂甲」Vambrace 认不出这是卡牌给的格挡。
     /// 这里改成 ValueProp.Move + 记录原卡牌，下回合那一下会走完整的格挡修正。
+    ///
+    /// V0.3.257：像本体「坚韧之环」那样，同牌「先给即时格挡、下回合再给同等格挡」时，
+    /// 下回合应**重复刚才实际拿到的格挡值**（含 Vambrace 的首次翻倍）——不是再走一次
+    /// 已经用过臂甲的动态结算。生成端给这种实例调 <c>MarkSnapshot()</c>，下回合用
+    /// <c>ValueProp.Unpowered + null 卡源</c> 快照入账（和 ToricToughnessPower 一样）。
+    /// 只有下回合格挡（没有即时段）仍走原动态路径，保留 V0.3.221 的完整修正。
     /// </summary>
     public static string NextTurnBlockPowerSource(CharacterProfile p)
     {
@@ -159,8 +165,14 @@ public static class CSharpCodeGen
          .Line()
          .Open($"public sealed class {cls} : PowerModel")
          .Line("private CardModel? __source;")
+         .Line("private bool __snapshot;")
          .Line("public override PowerType Type => PowerType.Buff;")
          .Line("public override PowerStackType StackType => PowerStackType.Counter;")
+         .Line()
+         .Line("// V0.3.257：同牌先有即时格挡时，下回合重复「这一次实际拿到的格挡」而不是再算一次修正。")
+         .Open("public void MarkSnapshot()")
+         .Line("__snapshot = true;")
+         .Close()
          .Line()
          .Open("public override Task BeforeApplied(Creature target, decimal amount, Creature? applier, CardModel? cardSource)")
          .Line("if (cardSource is not null) __source = cardSource;")
@@ -170,6 +182,13 @@ public static class CSharpCodeGen
          .Open("public override async Task AfterBlockCleared(Creature creature)")
          .Line("if (creature != base.Owner) return;")
          .Line("Flash();")
+         .Open("if (__snapshot)")
+         .Line("// 和本体 ToricToughnessPower 一样：快照已是「走完 ModifyBlock 的实际值」，")
+         .Line("// 下回合原样重复（不再让敏捷 / 虚弱 / 臂甲二次作用）。")
+         .Line("await CreatureCmd.GainBlock(base.Owner, base.Amount, ValueProp.Unpowered, null);")
+         .Line("await PowerCmd.Remove(this);")
+         .Line("return;")
+         .Close()
          .Line("CardPlay? __play = null;")
          .Open("if (__source is { Owner: { } __owner })")
          .Line("__play = new CardPlay")
@@ -5429,8 +5448,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string prefix = named ? Lit.Str(name) + ", " : "";
         // V0.3.227：同一张牌先给即时格挡、又给下回合格挡时，Vambrace 在打出时已经被即时格挡消耗。
         // 下回合格挡的卡面数字不能再让 Vambrace 翻倍，否则卡面 32 / 实际 16。
+        // V0.3.257：同牌同数值的延迟格挡现在改成「重复刚才实际拿到的格挡」（Toric Toughness 同款），
+        // 所以这种牌反而要保留正常预览（有臂甲时两行都显示翻倍后的值）。
         bool delayedBlockPreview = card is not null && e.Kind == "Block" && e.NextTurn
-            && CardHasImmediateBlock(card);
+            && CardHasImmediateBlock(card) && !UsesDelayedBlockSnapshot(card, e);
         // 「数值公式」（用户要求：卡面要看到**算出来的数字**，不是「M/2」这种公式文本）：
         // 声明一个「现算预览值」的动态变量（见 FormulaVarsSource）—— 本体的 {Damage:diff()} 显示的是
         // PreviewValue，普通 DamageVar 只会拿固定基准值，填了公式就会在卡面骗人。
@@ -5554,10 +5575,51 @@ public static class ExtraResourceEnergyCounterDiagPatch
         CardHoverEffects(card).Any(x => x is not null && x.Kind == "Block" && !x.NextTurn
             && !IsNegativeAmount(x, useX: false) && (x.Condition is null || x.Condition.IsNone));
 
+    /// <summary>
+    /// V0.3.257：同牌「先立刻获得一次无条件格挡，下回合再获得相同数值的格挡」时，模仿本体
+    /// <c>ToricToughness</c> / <c>ToricToughnessPower</c>：
+    /// 第一次 GainBlock 的**实际返回值**（含 Vambrace 的首次翻倍、敏捷、虚弱等）被下回合原样重复。
+    /// 这样「无敌」在有臂甲且尚未触发时：即时 16→32，下回合也得到 32（不是重新算一次 16）。
+    /// </summary>
+    private static bool IsSnapshotImmediateBlock(EffectSpec e) =>
+        e.Kind == "Block" && !e.NextTurn
+        && (e.TargetSide is null or "" or "Self" or "Player")
+        && (e.Condition is null || e.Condition.IsNone)
+        && !e.ChanceEnabled && !e.UsesCountFormula("Chance")
+        && !IsNegativeAmount(e, useX: false)
+        && !IsInertZero(e) && !IsUpgradeOnlyZero(e);
+
+    private static bool SameBlockValue(EffectSpec a, EffectSpec b) =>
+        a.Amount == b.Amount && a.UpgradeAmount == b.UpgradeAmount
+        && string.Equals(EffectSpec.FormulaText(a.AmountFormula), EffectSpec.FormulaText(b.AmountFormula), StringComparison.Ordinal);
+
+    /// <summary>同牌里这条「下回合格挡」前面有没有可复制的、数值相同的立即格挡；有就返回那张源效果。</summary>
+    private static EffectSpec? SnapshotBlockSource(CardSpec card, EffectSpec delayed)
+    {
+        if (delayed is null || delayed.Kind != "Block" || !delayed.NextTurn
+            || IsNegativeAmount(delayed, useX: false)
+            || delayed.TargetSide is not (null or "" or "Self" or "Player")
+            || !(delayed.Condition is null || delayed.Condition.IsNone))
+            return null;
+        int delayedIndex = card.Effects.IndexOf(delayed);
+        if (delayedIndex <= 0) return null;
+        for (int i = 0; i < delayedIndex; i++)
+        {
+            var source = card.Effects[i];
+            if (source is not null && IsSnapshotImmediateBlock(source) && SameBlockValue(source, delayed))
+                return source;
+        }
+        return null;
+    }
+
+    private static bool UsesDelayedBlockSnapshot(CardSpec card, EffectSpec delayed) =>
+        SnapshotBlockSource(card, delayed) is not null;
+
     /// <summary>V0.3.227：这张牌需要「下回合格挡预览跳过 cardSource 修正」。</summary>
     private static bool NeedsDelayedBlockPreview(CardSpec card) =>
         CardHasImmediateBlock(card)
-        && CardHoverEffects(card).Any(x => x is not null && x.Kind == "Block" && x.NextTurn);
+        && CardHoverEffects(card).Any(x => x is not null && x.Kind == "Block" && x.NextTurn
+            && !UsesDelayedBlockSnapshot(card, x));
 
     // ==================== 宠物效果（新增的那批）的动态变量 ====================
 
@@ -6830,6 +6892,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line("__fgFatalThisPlay = false;   // 每次打出从头算（「斩杀死 → 回手」那条效果读这个字段）");
             w.Line();
         }
+        // V0.3.257：同牌「即时格挡 + 同数值下回合格挡」→ 学本体坚韧之环，把立即那次实际拿到的
+        // 格挡值存下来给下回合重复（而不是下回合再拿已经消耗掉臂甲的动态判据算一次）。
+        EffectSpec? snapshotDelayed = onPlayEffects.FirstOrDefault(e => e is not null && SnapshotBlockSource(c, e) is not null);
+        EffectSpec? snapshotImmediate = snapshotDelayed is null ? null : SnapshotBlockSource(c, snapshotDelayed);
+        if (snapshotDelayed is not null)
+            w.Line("decimal __fgSnapshotBlock = 0m;   // V0.3.257：给同数值的下回合格挡复制的实测格挡（含臂甲）");
         // 「能打出但效果不生效」：老存档的整张牌条件不满足时整段效果都跳过
         bool wrapEffects = c.Condition is not null && !c.Condition.IsNone && !c.Condition.UnplayableWhenUnmet;
         if (wrapEffects)
@@ -6908,6 +6976,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // 条件里也能写「数值公式」（用户要求⑦）：求值同样要 __fgPlayer / __fgSelf ——
             // 所以这里先告诉 ConditionExpr「现在生成的是这张卡」（和次数公式共用那个生成期变量）。
+            bool __isBlockSnapshotSource = ReferenceEquals(e, snapshotImmediate);
+            if (__isBlockSnapshotSource)
+                w.Line("decimal __fgBlockBeforeSnapshot = base.Owner.Creature.Block;   // V0.3.257：记下立即格挡前的格挡值");
             CharacterProfile? prevCondOwner = _formulaOwner;
             _formulaOwner = p;
             string? cond;
@@ -6966,9 +7037,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 if (hasGuard) w.Open(cond!);
                 if (petGuard) w.Open($"if ({petVar} is not null)");
             }
-            EmitCardEffect(w, p, e, usesX, cardVars, petVar, petDef: null, effectComment: null, petLookup, captureFatal: usesFatal, capture: capture);
+            EmitCardEffect(w, p, e, usesX, cardVars, petVar, petDef: null, effectComment: null, petLookup, captureFatal: usesFatal, capture: capture,
+                nextTurnBlockSnapshotExpr: ReferenceEquals(e, snapshotDelayed) ? "__fgSnapshotBlock" : null);
             if (petGuard) w.Close();
             if (hasGuard) w.Close();
+            if (__isBlockSnapshotSource)
+                w.Line("__fgSnapshotBlock = base.Owner.Creature.Block - __fgBlockBeforeSnapshot;   // 实际拿到的格挡（含 Vambrace / 敏捷等）");
         }
         }   // ← 关闭「生成调试日志」的来源作用域（using）
         // 关闭最外层的「PlayerCombatState 不为 null」守卫 —— 只要这张牌有召唤/伙伴攻击就开过它
@@ -11230,7 +11304,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
     private static void EmitCardEffect(CodeWriter w, CharacterProfile p, EffectSpec e, bool useX = false,
         Dictionary<EffectSpec, string>? varMap = null, string? petVar = null, PetGen.PetDef? petDef = null,
         string? effectComment = null, IReadOnlyDictionary<string, string>? petLookup = null, bool captureFatal = false,
-        CardReadings capture = CardReadings.None)
+        CardReadings capture = CardReadings.None, string? nextTurnBlockSnapshotExpr = null)
     {
         // 数值 0 且升级也不加数值：整条丢掉（用户要求：不显示、也不执行）
         if (IsInertZero(e)) return;
@@ -11266,7 +11340,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 // 宠物类效果：在这条效果的**第一行**写一行标记（单行，回读按它认种类与公式，见 MarkerText）
                 if (IsPetKindForMarker(e.Kind))
                     x.Line($"// CET:PetEffect={MarkerText(e)}");
-                EmitCardEffectOnce(x, p, e, useX, varMap, petVar, petDef, effectComment, petLookup, captureFatal, capture);
+                EmitCardEffectOnce(x, p, e, useX, varMap, petVar, petDef, effectComment, petLookup, captureFatal, capture,
+                    nextTurnBlockSnapshotExpr: nextTurnBlockSnapshotExpr);
             }, useX);
         }
         finally
@@ -11484,7 +11559,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         Dictionary<EffectSpec, string>? varMap = null, string? petVar = null, PetGen.PetDef? petDef = null,
         string? effectComment = null, IReadOnlyDictionary<string, string>? petLookup = null, bool captureFatal = false,
         CardReadings capture = CardReadings.None,
-        bool inDelayedBody = false, IReadOnlyDictionary<string, string>? literalAmounts = null)
+        bool inDelayedBody = false, IReadOnlyDictionary<string, string>? literalAmounts = null,
+        string? nextTurnBlockSnapshotExpr = null)
     {
         // 「延迟状态」里没有卡牌的动态变量（CanonicalVars）也没有序号公式上下文 ——
         // 数值一律用生成期折好的字面量（键 = 变量名，见 DelayedVarMap）。
@@ -11555,7 +11631,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string blockAmt = formula is not null
             ? (e.UpgradeAmount != 0m ? UpgradeAwareAmount(e, formula) : formula)
             : BlockValueAccess(varMap, e);
-        EmitCardEffectSwitch(w, p, e, amt, useX, varMap, petVar, petDef, effectComment, petLookup, captureFatal, blockAmt, capture, inDelayedBody: inDelayedBody);
+        EmitCardEffectSwitch(w, p, e, amt, useX, varMap, petVar, petDef, effectComment, petLookup, captureFatal, blockAmt, capture,
+            inDelayedBody: inDelayedBody, nextTurnBlockSnapshotExpr: nextTurnBlockSnapshotExpr);
     }
 
     /// <summary>
@@ -11565,7 +11642,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     private static void EmitCardEffectSwitch(CodeWriter w, CharacterProfile p, EffectSpec e, string amt, bool useX = false,
         Dictionary<EffectSpec, string>? varMap = null, string? petVar = null, PetGen.PetDef? petDef = null,
         string? effectComment = null, IReadOnlyDictionary<string, string>? petLookup = null, bool captureFatal = false,
-        string? blockAmtOverride = null, CardReadings capture = CardReadings.None, string? petLitAmount = null, bool inDelayedBody = false)
+        string? blockAmtOverride = null, CardReadings capture = CardReadings.None, string? petLitAmount = null, bool inDelayedBody = false,
+        string? nextTurnBlockSnapshotExpr = null)
     {
         // ⚠ 延迟状态那条路传进来的 blockAmt 是**已经折好的字面量**（那里没有 base.DynamicVars）。
         string blockAmt = blockAmtOverride ?? BlockValueAccess(varMap, e);
@@ -11921,7 +11999,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
                         c => GuardBlockPerTarget(e, $"await CreatureCmd.LoseBlock(choiceContext, {c}, {AbsExpr(amt)}, base.Owner.Creature);   // 负数 = 失去格挡"));
                 else if (e.NextTurn)
                 {
-                    w.Line($"await PowerCmd.Apply<{NextTurnBlockPowerClass(p)}>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
+                    if (nextTurnBlockSnapshotExpr is null)
+                        w.Line($"await PowerCmd.Apply<{NextTurnBlockPowerClass(p)}>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
+                    else
+                    {
+                        w.Line($"var __fgBlockSnapshotPower = await PowerCmd.Apply<{NextTurnBlockPowerClass(p)}>(choiceContext, base.Owner.Creature, {nextTurnBlockSnapshotExpr}, base.Owner.Creature, this);");
+                        w.Line("if (__fgBlockSnapshotPower is not null) __fgBlockSnapshotPower.MarkSnapshot();   // V0.3.257：下回合原样重复刚才实际拿到的格挡（含臂甲）");
+                    }
                 }
                 else if (useX && e.AmountIsXEffective)
                     // 格挡 = X：BlockVar 那条重载只能吃固定值，X 要走 decimal 重载

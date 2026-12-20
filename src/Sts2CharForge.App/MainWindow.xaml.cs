@@ -36295,22 +36295,39 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						!stSrc.Contains("CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 1m)", StringComparison.Ordinal)
 						&& stSrc.Contains("CardSelectorPrefs(CardSelectorPrefs.TransformSelectionPrompt, 1)", StringComparison.Ordinal),
 						"用 int 表达式");
-					// V0.3.227：同一张牌先给即时格挡、再给下回合格挡：Vambrace 已被即时格挡触发，
-					// 下回合的卡面预览不能显示翻倍后的数字（否则卡面 32 / 实际 16）。
+					// V0.3.257：同牌「立即格挡 + 同数值下回合格挡」改成学本体坚韧之环：
+					// 立即 GainBlock 实际拿到多少（含 Vambrace 首次翻倍 / 敏捷等），下回合就原样重复多少。
 					var pbProf = ProfileFactory.Sample();
 					var pbCard = new CardSpec { Name = "自检延迟格挡预览", ClassName = "UiCheckDelayedPreview", CardType = "Skill", Rarity = "Common", Cost = 1 };
 					pbCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = false });
 					pbCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = true });
 					pbProf.Cards.Add(pbCard);
 					string pbSrc = CSharpCodeGen.CardSource(pbProf, pbCard, pbProf.Cards.Count - 1);
-					Check("V0.3.227：同牌有即时格挡时，下回合格挡卡面变量带「预览跳过 cardSource」开关",
-						pbSrc.Contains("ignoreCardSourceInPreview: true", StringComparison.Ordinal)
-						&& pbSrc.Contains("new ForgeFormulaBlockVar(\"Block2\"", StringComparison.Ordinal),
-						"Block2 带预览开关");
-					Check("V0.3.227：下回合格挡预览变量仍叠敏捷 / 虚弱，但跳过 Vambrace",
-						CSharpCodeGen.FormulaVarsSource(pbProf).Contains("if (_ignoreCardSourceInPreview && card.Owner is not null)", StringComparison.Ordinal)
-						&& CSharpCodeGen.FormulaVarsSource(pbProf).Contains("Hook.ModifyBlock(card.CombatState, card.Owner.Creature, BaseValue, Props, null, null, out _)", StringComparison.Ordinal),
-						"预览无 cardSource");
+					Check("V0.3.257：同牌同数值立即 + 延迟格挡 → 存实际拿到的格挡快照（含臂甲），下回合用它而不是再算一遍",
+						pbSrc.Contains("decimal __fgSnapshotBlock = 0m;", StringComparison.Ordinal)
+						&& pbSrc.Contains("decimal __fgBlockBeforeSnapshot = base.Owner.Creature.Block;", StringComparison.Ordinal)
+						&& pbSrc.Contains("__fgSnapshotBlock = base.Owner.Creature.Block - __fgBlockBeforeSnapshot;", StringComparison.Ordinal)
+						&& pbSrc.Contains($"PowerCmd.Apply<{CSharpCodeGen.NextTurnBlockPowerClass(pbProf)}>(choiceContext, base.Owner.Creature, __fgSnapshotBlock, base.Owner.Creature, this)", StringComparison.Ordinal)
+						&& pbSrc.Contains("__fgBlockSnapshotPower.MarkSnapshot()", StringComparison.Ordinal), "快照赋值 + MarkSnapshot");
+					Check("V0.3.257：快照型下回合格挡的预览不再跳过 cardSource（有臂甲时两行都显示翻倍后的值）",
+						!pbSrc.Contains("ignoreCardSourceInPreview: true", StringComparison.Ordinal)
+						&& pbSrc.Contains("new ForgeFormulaBlockVar(\"Block2\"", StringComparison.Ordinal), "不跳过 Vambrace 预览");
+					string pbPowerSrc = CSharpCodeGen.NextTurnBlockPowerSource(pbProf);
+					Check("V0.3.257：延迟 Power 的快照分支用 Unpowered + null 原样入账（和坚韧之环同款，不二次叠修正）",
+						pbPowerSrc.Contains("private bool __snapshot;", StringComparison.Ordinal)
+						&& pbPowerSrc.Contains("public void MarkSnapshot()", StringComparison.Ordinal)
+						&& pbPowerSrc.Contains("if (__snapshot)", StringComparison.Ordinal)
+						&& pbPowerSrc.Contains("CreatureCmd.GainBlock(base.Owner, base.Amount, ValueProp.Unpowered, null)", StringComparison.Ordinal)
+						&& pbPowerSrc.Contains("CreatureCmd.GainBlock(base.Owner, base.Amount, ValueProp.Move, __play)", StringComparison.Ordinal), "快照分支 + 原动态分支都在");
+					var pbOtherProf = ProfileFactory.Sample();
+					var pbOtherCard = new CardSpec { Name = "自检不同数值延迟格挡", ClassName = "UiCheckDelayedDifferent", CardType = "Skill", Rarity = "Common", Cost = 1 };
+					pbOtherCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = false });
+					pbOtherCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "20", TargetSide = "Self", NextTurn = true });
+					pbOtherProf.Cards.Add(pbOtherCard);
+					string pbOtherSrc = CSharpCodeGen.CardSource(pbOtherProf, pbOtherCard, pbOtherProf.Cards.Count - 1);
+					Check("V0.3.257：即时 16 / 下回合 20 这种数值不同的牌仍走旧动态判据（不带快照）",
+						!pbOtherSrc.Contains("__fgSnapshotBlock", StringComparison.Ordinal)
+						&& pbOtherSrc.Contains("ignoreCardSourceInPreview: true", StringComparison.Ordinal), "不同数值不快照");
 					var onlyDelayedProf = ProfileFactory.Sample();
 					var onlyDelayedCard = new CardSpec { Name = "自检仅延迟格挡", ClassName = "UiCheckOnlyDelayed", CardType = "Skill", Rarity = "Common", Cost = 1 };
 					onlyDelayedCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 0m, AmountFormula = "16", TargetSide = "Self", NextTurn = true });
