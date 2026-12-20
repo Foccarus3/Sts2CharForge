@@ -3381,8 +3381,9 @@ public static class ProfileValidator
                 issues.Add(new("提示", $"{owner} 的「{kind.Display}」数值 = X 且填了负数：X 要到打出时才知道正负，"
                     + "所以这条会按「获得 X」生成（负数被忽略）。"));
             // V0.2.306（用户要求「让回能和获得金币的对象能指定队友」）：
-            //   · 「下回合生效」那一档挂的是延迟状态（挂在谁身上就是谁），目前**只支持自己** ——
-            //     选了队友会退回自己，要说清（不然用户以为队友下回合能拿到能量）；
+            //   · 「下回合生效」那一档挂的是延迟状态（挂在谁身上就是谁）；V0.3.256 起
+            //     能量（Energy）的延迟状态也能挂给 Ally / AllAllies（按玩家逐个 Apply 到其 Creature），
+            //     所以只对仍未接上队友金币的 Gold 继续警告「只作用于自己」；
             //   · 这两档作用在**玩家**身上，「单体敌人 / 随机敌人 / 全部敌人 / 全体单位」那几档做不到，
             //     生成端按「自己」处理 —— 界面里已经只给三档候选，这里兜住手改 JSON / 换种类留下的旧值。
             if (e.Kind is "Energy" or "Gold")
@@ -3390,7 +3391,9 @@ public static class ProfileValidator
                 // ⚠ 老存档里这两个种类的「作用对象」一律是**默认值 "Enemy"**（那一栏以前根本不显示）——
                 // 它等于「没填」，别拿它报警（不然每个用到回能 / 金币的老存档都会凭空多一条提示）。
                 bool untouched = string.Equals(e.TargetSide, "Enemy", StringComparison.Ordinal);
-                if (!untouched && e.NextTurn && e.TargetSide != "Self")
+                bool delayedAllySupported = e.Kind == "Energy"
+                    && e.TargetSide is "Ally" or "AllAllies";
+                if (!untouched && e.NextTurn && e.TargetSide != "Self" && !delayedAllySupported)
                     issues.Add(new("警告", $"{owner} 的「{kind.Display}」勾了「下回合生效」，作用对象却是"
                         + $"「{EffectCatalog.TargetSideZh(e.TargetSide)}」—— 这一档挂的是延迟状态，"
                         + "**只作用于自己**（挂在你身上、下回合开始时给你加）；队友那一栏对「下回合生效」不生效。"));

@@ -6021,6 +6021,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     internal static bool NeedsChosenUnit(EffectSpec e) =>
         HitsEnemyKind(e) || e.Kind is "Energy" or "Gold"
+        // V0.3.256（TenshiMod 用户报「指定队友生成卡牌没发动」）：抽牌 / 生成卡牌也是按
+        // cardPlay.Target.Player 取队友的（V0.3.184 的 EmitPerPlayer 分支），但这两个以前没进
+        // 这里 → TargetType 推成 Self → cardPlay.Target 永远是 null → 内层 if 永远进不去。
+        // Draw 同样补上（同类漏洞）；只在 NeedsChosenTarget 里还会先要求 TargetSide=Ally。
+        || e.Kind is "Draw" or "GenerateCard"
         // V0.3.43（插件「碎甲」报「选 Enemy 但卡没有准星」）：插件效果自己声明了 needsTarget 时，
         // 也要按 TargetSide 把卡推成 AnyEnemy / AnyAlly；否则编辑器只认识内置效果 → 推成 Self，
         // 卡根本没有敌人目标，插件模板里的 {foe} / {target} 永远是 null。
@@ -11950,12 +11955,24 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             case "Energy":
                 if (e.NextTurn)
+                {
                     // 下回合生效：正数用本体的 EnergyNextTurnPower；负数（下回合少 N 点）它做不到
                     // （AfterEnergyReset 走的还是 GainEnergy，负数被忽略）→ 用我们生成的负债 Power。
-                    // V0.2.306：这一档还是只作用于**自己**（延迟状态挂在谁身上就是谁，校验器会把「选了队友」报出来）。
-                    w.Line(IsNegativeAmount(e, useX)
-                        ? $"await PowerCmd.Apply<{Naming.From(p).EnergyNextTurnDebtPowerClass}>(choiceContext, base.Owner.Creature, {AbsExpr(amt)}, base.Owner.Creature, this);   // 下回合少 N 点能量"
-                        : $"await PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
+                    // V0.3.256（TenshiMod 用户报「给予队友的能量反而变成给自己」）：以前这一档不管
+                    // TargetSide 一律挂在 base.Owner.Creature；现在和 Draw 的延迟分支同一个做法，
+                    // Ally / AllAllies 逐个玩家把延迟 Power 挂到**那个队友的 Creature** 上。
+                    // EnergyNextTurnPower.AfterEnergyReset 判 player == base.Owner.Player，
+                    // 挂给谁的下回合就由谁领能量；负债 Power 也是同一个 Owner.Player 判据。
+                    if (e.TargetSide is "Ally" or "AllAllies")
+                        EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", "cardPlay.Target",
+                            player => w.Line(IsNegativeAmount(e, useX)
+                                ? $"await PowerCmd.Apply<{Naming.From(p).EnergyNextTurnDebtPowerClass}>(choiceContext, {player}.Creature, {AbsExpr(amt)}, {player}.Creature, this);   // 下回合少 N 点能量"
+                                : $"await PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, {player}.Creature, {amt}, {player}.Creature, this);"));
+                    else
+                        w.Line(IsNegativeAmount(e, useX)
+                            ? $"await PowerCmd.Apply<{Naming.From(p).EnergyNextTurnDebtPowerClass}>(choiceContext, base.Owner.Creature, {AbsExpr(amt)}, base.Owner.Creature, this);   // 下回合少 N 点能量"
+                            : $"await PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, base.Owner.Creature, {amt}, base.Owner.Creature, this);");
+                }
                 else
                     // V0.2.306：作用对象能选队友了（自己 / 指定队友 / 全部友方）；「自己」那一档输出逐字不变
                     EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", "cardPlay.Target",

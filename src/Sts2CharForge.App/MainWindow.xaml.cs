@@ -21205,6 +21205,48 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.184：遗物上的「抽牌 → 指定队友」仍被拦住（遗物没有玩家选中的目标）",
 					ProfileValidator.Validate(adRelicProf).Any((ValidationIssue i) => i.IsError && i.Message.Contains("只能做在卡牌上")), "拦住");
 			}
+			// ===== V0.3.256（TenshiMod 用户报「指定队友生成卡牌不发动；给队友的能量变成给自己」）=====
+			// 生成卡牌 / 抽牌的 Ally 分支早就走 EmitPerPlayer 读 cardPlay.Target，但 NeedsChosenUnit 没列
+			// 这两个种类 → ResolveTargetType 仍推成 Self → cardPlay.Target 永远 null，内层 if 永远进不去。
+			{
+				var t256Prof = ProfileFactory.Sample();
+				var t256Gen = new CardSpec { Name = "自检队友生成目标类型", ClassName = "UiCheckT256GenTarget", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t256Gen.Effects.Add(new EffectSpec { Kind = "GenerateCard", Amount = 1m, TargetSide = "Ally", SpawnCardId = "Strike", SpawnTo = "Hand" });
+				var t256Draw = new CardSpec { Name = "自检队友抽牌目标类型", ClassName = "UiCheckT256DrawTarget", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t256Draw.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Ally" });
+				t256Prof.Cards.Add(t256Gen);
+				t256Prof.Cards.Add(t256Draw);
+				Check("V0.3.256：指定队友的「生成卡牌」→ TargetType.AnyAlly（不再是 Self），并生成目标判空",
+					CSharpCodeGen.TargetTypeOf(t256Gen) == "AnyAlly" && CSharpCodeGen.NeedsTargetNullCheck(t256Gen)
+					&& CSharpCodeGen.CardSource(t256Prof, t256Gen, 0).Contains("ThrowIfNull(cardPlay.Target"), "生成牌目标类型");
+				Check("V0.3.256：指定队友的「抽牌」→ TargetType.AnyAlly（同类漏洞一起补）",
+					CSharpCodeGen.TargetTypeOf(t256Draw) == "AnyAlly" && CSharpCodeGen.NeedsTargetNullCheck(t256Draw), "抽牌目标类型");
+
+				var t256NextProf = ProfileFactory.Sample();
+				var t256Next = new CardSpec { Name = "自检下回合给队友回能", ClassName = "UiCheckT256AllyEnergyNext", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t256Next.Effects.Add(new EffectSpec { Kind = "Energy", Amount = 2m, TargetSide = "Ally", NextTurn = true });
+				var t256NextAll = new CardSpec { Name = "自检下回合给全队回能", ClassName = "UiCheckT256AllEnergyNext", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t256NextAll.Effects.Add(new EffectSpec { Kind = "Energy", Amount = 2m, TargetSide = "AllAllies", NextTurn = true });
+				var t256NextSelf = new CardSpec { Name = "自检下回合给自己回能", ClassName = "UiCheckT256SelfEnergyNext", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+				t256NextSelf.Effects.Add(new EffectSpec { Kind = "Energy", Amount = 2m, TargetSide = "Self", NextTurn = true });
+				t256NextProf.Cards.Add(t256Next);
+				t256NextProf.Cards.Add(t256NextAll);
+				t256NextProf.Cards.Add(t256NextSelf);
+				string t256NextSrc = CSharpCodeGen.CardSource(t256NextProf, t256Next, 0);
+				Check("V0.3.256：下回合给指定队友能量 → EnergyNextTurnPower 挂到 __allyPlayer.Creature，不再给自己",
+					CSharpCodeGen.TargetTypeOf(t256Next) == "AnyAlly"
+					&& t256NextSrc.Contains("cardPlay.Target.Player is { } __allyPlayer")
+					&& t256NextSrc.Contains("PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, __allyPlayer.Creature, base.DynamicVars.Energy.BaseValue, __allyPlayer.Creature, this)")
+					&& !t256NextSrc.Contains("PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, base.Owner.Creature"), "队友延迟能量");
+				Check("V0.3.256：下回合给全部友方能量 → 逐玩家把 EnergyNextTurnPower 挂过去",
+					t256NextAll.Effects.Count == 1 && CSharpCodeGen.TargetTypeOf(t256NextAll) == "AllAllies"
+					&& CSharpCodeGen.CardSource(t256NextProf, t256NextAll, 0).Contains("PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, __allyPlayer.Creature"), "全队延迟能量");
+				Check("V0.3.256：（对照）下回合给自己能量仍用 base.Owner.Creature（老输出不变）",
+					CSharpCodeGen.CardSource(t256NextProf, t256NextSelf, 0).Contains("PowerCmd.Apply<EnergyNextTurnPower>(choiceContext, base.Owner.Creature, base.DynamicVars.Energy.BaseValue, base.Owner.Creature, this)")
+					&& !CSharpCodeGen.CardSource(t256NextProf, t256NextSelf, 0).Contains("__allyPlayer"), "自己档不变");
+				Check("V0.3.256：校验器不再对「能量 + 下回合生效 + 队友」误报只作用于自己",
+					!ProfileValidator.Validate(t256NextProf).Any((ValidationIssue i) => i.Message.Contains("只作用于自己") && i.Message.Contains("获得能量")), "不再误报");
+			}
 			// ===== V0.3.187（用户报「卡牌编辑 / 非锻造自定义状态里，生成卡牌和抽牌的目标无法指定为队友」）=====
 			// 真因：生成端 V0.3.184 就支持了，但 EffectFieldPolicy.UsesTargetSide **没列这两个种类** →
 			// 界面上「作用对象」那一栏根本不显示，用户看不到、自然也选不了。
