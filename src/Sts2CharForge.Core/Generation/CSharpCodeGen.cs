@@ -13914,7 +13914,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 {
                     w.Line("// 下回合开始时：把自己摘掉，并把这个状态整个移除（不按层数撤）")
                      .Open("public override async Task AfterPlayerTurnStart(PlayerChoiceContext choiceContext, Player player)")
-                     .Line("if (player != base.Owner.Player) return;")
+                     .Line("if (player != (base.Owner.Player ?? base.Owner.PetOwner)) return;   // V0.3.264：召唤物挂的临时状态跟它的主人一起清")
                      .Line("Flash();")
                      .Line("await PowerCmd.Remove(this);")
                      .Line($"PowerModel? __back = base.Owner.GetPower<{power}>();")
@@ -13925,7 +13925,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 {
                     w.Line("// 这一回合结束时：把自己摘掉，并把这个状态整个移除（不按层数撤）")
                      .Open("public override async Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)")
-                     .Open("if (participants.Contains(base.Owner))")
+                     .Open("if (participants.Contains(base.Owner) || (base.Owner.PetOwner is { } __petOwner && participants.Contains(__petOwner.Creature)))")
                      .Line("Flash();")
                      .Line("await PowerCmd.Remove(this);")
                      .Line($"PowerModel? __back = base.Owner.GetPower<{power}>();")
@@ -14037,7 +14037,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line("// 下回合开始时才撤：这一回合和敌人的回合都保留，到你的下一个回合开始时把这次临时变化还原、自己消失")
                  .Line("// ⚠ 还原一律写 -base.Amount：正数档（加层）撤成负数、负数档（扣层）撤成正数，两个方向都对")
                  .Open("public override async Task AfterPlayerTurnStart(PlayerChoiceContext choiceContext, Player player)")
-                 .Line("if (player != base.Owner.Player) return;")
+                 .Line("if (player != (base.Owner.Player ?? base.Owner.PetOwner)) return;   // V0.3.264：召唤物挂的临时状态跟它的主人一起清")
                  .Line("Flash();")
                  .Line("await PowerCmd.Remove(this);");
                 EmitTempPowerRevert(w, power, unitSteps);
@@ -14048,7 +14048,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 w.Line("// 这一回合结束：把这次临时变化还原，然后自己消失（还原带两条守卫，见 EmitTempPowerRevert）")
                  .Line("// ⚠ 还原一律写 -base.Amount：正数档（加层）撤成负数、负数档（扣层）撤成正数，两个方向都对")
                  .Open("public override async Task AfterSideTurnEnd(PlayerChoiceContext choiceContext, CombatSide side, IEnumerable<Creature> participants)")
-                 .Open("if (participants.Contains(base.Owner))")
+                 .Open("if (participants.Contains(base.Owner) || (base.Owner.PetOwner is { } __petOwner && participants.Contains(__petOwner.Creature)))")
                  .Line("Flash();")
                  .Line("await PowerCmd.Remove(this);");
                 EmitTempPowerRevert(w, power, unitSteps);

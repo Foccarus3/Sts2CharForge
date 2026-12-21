@@ -34804,6 +34804,17 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& tempPowersSrc.Contains("await PowerCmd.Remove(this);")
 				// V0.2.237：还原改成「先取实例 + 夹到不跨过 0」，不再盲写 -base.Amount
 				&& tempPowersSrc.Contains("await PowerCmd.Apply<StrengthPower>(choiceContext, base.Owner, __amount, base.Owner, null);"), "回合结束撤掉");
+			Check("V0.3.264：临时状态挂到召唤物身上也按主人结束回合（participants 只有玩家本体；PetOwner 的 Creature 在名单里就撤）",
+				tempPowersSrc.Contains("participants.Contains(base.Owner) || (base.Owner.PetOwner is { } __petOwner && participants.Contains(__petOwner.Creature))"),
+				"宠物主人参与者判断在");
+			var tempPowerNextProbe = ProfileFactory.Sample();
+			var tempPowerNextCard = new CardSpec { Name = "自检下回合临时力量", ClassName = "UiCheckTempPowerNext264", CardType = "Skill", Rarity = "Common", Cost = 1 };
+			tempPowerNextCard.Effects.Add(new EffectSpec { Kind = "TempPower", PowerId = "StrengthPower", Amount = 1m, TargetSide = "AllAllies", TempPowerReverse = TempPowerReverses.NextTurnStart });
+			tempPowerNextProbe.Cards.Add(tempPowerNextCard);
+			string tempPowersNextSrc = CSharpCodeGen.TempPowersSource(tempPowerNextProbe);
+			Check("V0.3.264：（同类）下回合开始才撤的临时状态，宠物也认主人 Player.PetOwner",
+				tempPowersNextSrc.Contains("if (player != (base.Owner.Player ?? base.Owner.PetOwner)) return;"),
+				"PetOwner 回合开始判断在");
 			Check("没配临时增益时不会生成临时 Power（UsesTempPower = false）",
 				!CSharpCodeGen.UsesTempPower(ProfileFactory.Sample()), "不生成");
 			string tempPowerCards = LocalizationGen.CardsJson(tempPowerProbe);
