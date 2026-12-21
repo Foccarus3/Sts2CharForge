@@ -683,10 +683,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	/// （用户实测报过：「追忆（增益）玩家回合开始时 → 从弃牌堆拿 1 张」被拦住）。"
 	/// 与其让用户选完才挨一句报错，不如一开始就不给选 —— 卡牌 / 遗物 / 药水照旧用全量 <see cref="Kinds"/>。"
 	/// </summary>
+	// V0.3.263：插件效果不再用 NeedsCard 过滤 —— NeedsCard 只是「要显示目标卡那一栏」（{card} /
+	// {spawncardtype}），插件作者可以只把它用在状态链里能跑的模板上（例：展示后加入抽牌堆）。
+	// 状态链是否能生成由插件 emit / 校验器判断；内置效果仍只按 PowerTriggers.Supports 白名单。
 	public IReadOnlyList<EffectKindOption> PowerKinds =>
 		EffectCatalog.AllEffectKinds
 			.Where(k => PowerTriggers.Supports(k.Kind)
-				|| (PluginRegistry.EffectOf(k.Kind) is { NeedsCard: false }))
+				|| PluginRegistry.EffectOf(k.Kind) is not null)
 			.ToList();
 
 	public IReadOnlyList<TriggerOption> RelicTriggers => _relicTriggers ??= EffectCatalog.AllRelicTriggers;
@@ -51693,7 +51696,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				    { "kind": "UiCheckPluginCtx", "display": "自检插件上下文效果", "unit": "点", "min": 0, "max": 99,
 				      "emit": "if ({combatState} is null) return;\nawait CreatureCmd.Heal({self}, {amount});" },
 				    { "kind": "UiCheckPluginTf", "display": "自检插件变化效果", "unit": "点", "min": 0, "max": 99,
-				      "emit": "{transformSelf:UiCheckTfTarget}" }
+				      "emit": "{transformSelf:UiCheckTfTarget}" },
+				    { "kind": "UiCheckPluginCardFx", "display": "自检插件需要目标卡效果", "unit": "点", "min": 0, "max": 99,
+				      "needsCard": true, "emit": "await CreatureCmd.Heal({self}, {amount});" }
 				  ],
 				  "units": [
 				    { "id": "UiCheckPluginUnit", "display": "自检对象（除目标外）",
@@ -51711,13 +51716,22 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				File.WriteAllText(Path.Combine(bad, "plugin.json"),
 					"{ \"id\": \"uicheckbad\", \"name\": \"坏插件\", \"apiVersion\": \"999\", \"effects\": [] }", new UTF8Encoding(false));
 
+				var powerKindsBuiltinBefore = PowerKinds.Where(k => !PluginRegistry.IsPluginEffect(k.Kind))
+					.Select(k => k.Kind).OrderBy(x => x, StringComparer.Ordinal).ToList();
 				int loaded = PluginRegistry.Load(pluginRoot);
 				Check("V0.2.315：能扫描 plugins 目录、装载合法插件（坏的只标问题不影响别人）",
 					loaded == 1 && PluginRegistry.Plugins.Count == 2
 					&& PluginRegistry.Plugins.Any(pp => pp.Id == "uicheckbad" && pp.Problems.Count > 0), $"loaded={loaded}");
 				Check("V0.2.315：插件贡献的效果种类进了「效果种类」下拉（AllEffectKinds）",
 					EffectCatalog.AllEffectKinds.Any(kk => kk.Kind == "UiCheckPluginFx")
-					&& EffectCatalog.AllEffectKinds.Count == EffectCatalog.EffectKinds.Count + 3, "进下拉了");
+					&& EffectCatalog.AllEffectKinds.Count == EffectCatalog.EffectKinds.Count + 4, "进下拉了");
+				Check("V0.3.263：自定义状态页的 PowerKinds 不再按 NeedsCard 排除插件效果（needsCard:true 也能选）",
+					PowerKinds.Any(k => k.Kind == "UiCheckPluginCardFx")
+					&& PluginRegistry.EffectOf("UiCheckPluginCardFx") is { NeedsCard: true }
+					&& PluginRegistry.EffectKinds.All(k => PowerKinds.Any(p => p.Kind == k.Kind)), "需要目标卡的插件效果已进入自定义状态下拉");
+				Check("V0.3.263：PowerKinds 的内置效果白名单不因放行插件效果而改变",
+					PowerKinds.Where(k => !PluginRegistry.IsPluginEffect(k.Kind)).Select(k => k.Kind)
+						.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(powerKindsBuiltinBefore), "内置白名单前后一致");
 				Check("V0.2.315：FindKind 认得出插件种类（不是退回「造成伤害」）",
 					EffectCatalog.FindKind("UiCheckPluginFx").Display == "自检插件效果", EffectCatalog.FindKind("UiCheckPluginFx").Kind);
 				Check("V0.2.315：插件效果的字段开关来自清单（needsTarget/needsPower 默认关）",
