@@ -17873,6 +17873,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Check("V0.3.261：已保存的自定义描述「伤害3次」也迁成 {HitCount:diff()}，不要求用户重写描述",
 			hitCountLegacyJson.Contains("造成{Damage:diff()}点伤害{HitCount:diff()}次。", StringComparison.Ordinal)
 			&& !hitCountLegacyJson.Contains("点伤害3次", StringComparison.Ordinal), "旧描述已迁");
+		Check("V0.3.262：校验器认得固定多段伤害的 HitCountVar —— 自动描述里的 {HitCount:diff()} 不再误报拦住构建",
+			!ProfileValidator.Validate(hitCountProbe).Any(i => i.Message.Contains("自检旧多段描述") && i.Message.Contains("没有声明过")),
+			"校验通过");
 		Check("资源量 X 卡牌的描述写「需要 X 点…（打出时消耗全部）」，不是那个固定的 1", LocalizationGen.CardsJson(characterProfile6).Contains("需要 X 点额外资源量（打出时消耗全部）。"), LocalizationGen.CardsJson(characterProfile6).Split('\n').FirstOrDefault((string l) => l.Contains("需要 X 点")) ?? "(没找到)");
 		CardSpec cardSpec10 = new CardSpec
 		{

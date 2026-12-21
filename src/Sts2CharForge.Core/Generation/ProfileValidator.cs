@@ -5174,6 +5174,11 @@ public static class ProfileValidator
         // 「没有声明过」。
         var declaredEffects = c.Effects.Concat(ForgeGraphGen.CardValueEffects(c)).ToList();
         var declared = CSharpCodeGen.DeclaredVarKeysOf(declaredEffects);
+        // V0.3.262：固定多段伤害另外声明了 HitCountVar（只来自效果列表；ForgeGraph 不声明），
+        // 校验器也要把同一批变量算进来 —— 否则自动描述里的 {HitCount:diff()} 会被误报成
+        // 「没有声明过的变量」而拦住整个一键构建（AkatsukiYatenmod 的 破军 / 即兴 / 迅风连打）。
+        foreach (string hitVar in CSharpCodeGen.HitCountVarNamesOf(c.Effects).Values)
+            declared.Add(hitVar);
 
         // 两段用户文本里的占位符都要查（自定义描述也可能写 {Damage:diff()}）
         var undeclaredDiff = new List<string>();
