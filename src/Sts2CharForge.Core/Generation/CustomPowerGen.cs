@@ -1943,7 +1943,8 @@ public static class CustomPowerGen
         w.Line();
         // 概率生效：这一个触发时机里所有勾了概率的效果共用一次掷骰
         var powerChanceSlices = CSharpCodeGen.ChanceSlices(t.Effects);
-        if (powerChanceSlices.Count > 0) w.Line(CSharpCodeGen.ChanceRollLine("base.Owner.Player"));
+        if (powerChanceSlices.Count > 0 || t.Effects.Any(z => z is not null && z.UsesCountFormula("Chance")))
+            w.Line(CSharpCodeGen.ChanceRollLine("base.Owner.Player"));
         // 「生成调试日志」（V0.2.142，默认档一个字都不写）：这一段的效果都属于「这个自定义状态」
         // （状态钩子里 base.Owner 本身就是 Creature，所以「自己」= base.Owner）。
         // 状态名字直接取生成期那个「当前状态」（_powerOwner），不额外往二十几个调用点加参数。
@@ -1967,7 +1968,16 @@ public static class CustomPowerGen
             void EmitOne(EffectSpec e, bool suppressTimes)
             {
                 // 每条效果自己的条件：不满足时只跳过这一条
-                string? cond = CSharpCodeGen.EffectConditionGuard(e, CSharpCodeGen.CondCtx.Power, chanceSlices: powerChanceSlices);
+                // V0.3.267：状态链的「概率（公式）」全内联展开（和数值 / 次数公式同一套口径）。
+                // 「概率 = 本状态的层数」直接拿 base.Amount；它和概率公式互斥，由校验器拦住同时勾。
+                string? chanceExpr = e.ChanceEnabled
+                    ? (e.ChanceIsStack
+                        ? "((decimal)base.Amount)"
+                        : CSharpCodeGen.InlineCountFormula(p, e, "Chance", "base.Owner.Player", "base.Owner",
+                            CSharpCodeGen.FirstEnemyOf("base.Owner.Player")))
+                    : null;
+                string? cond = CSharpCodeGen.EffectConditionGuard(e, CSharpCodeGen.CondCtx.Power,
+                    chanceSlices: powerChanceSlices, chanceFormulaExpr: chanceExpr);
                 if (cond is not null)
                 {
                     w.Line($"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{CSharpCodeGen.ConditionText(e.Condition)}（不满足时这条效果不生效）");

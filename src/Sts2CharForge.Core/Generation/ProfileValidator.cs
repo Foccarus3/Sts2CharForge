@@ -3663,14 +3663,7 @@ public static class ProfileValidator
                 issues.Add(new("错误", $"{owner} 的命中次数 {e.RepeatCount} 小于 1（固定次数至少填 1）。"));
             if (e.ChanceEnabled && e.ChancePercent is < 1 or > 100)
                 issues.Add(new("错误", $"{owner} 的「{kind.Display}」概率 {e.ChancePercent} 超出范围（1~100，单位是 %）。"));
-            // 药水的「概率生效」是老缺口（V0.2.127 查明）：界面上药水效果一直有那个勾选框，
-            // 但生成端 `EmitPotionEffect` 从来没有为药水写掷骰 —— 勾了等于没勾，而且**一句提示都没有**。
-            // 这一版**不补生成**（补了会改掉老存档的生成结果：老存档里可能勾过、一直被忽略，
-            // 而「老存档生成结果逐字不变」是红线），改成在这里明确报出来，不再静默。
-            if (ctx == "Potion" && e.ChanceEnabled)
-                issues.Add(new("警告", $"{owner} 的「{kind.Display}」勾了「概率生效」，但药水**不支持概率**："
-                    + "这一勾不会生成任何掷骰（在药水上一直是这样）。想去掉这条提示就把勾去掉；"
-                    + "真要「有概率地生效」请把它做成卡牌 / 遗物上的效果。"));
+            // V0.3.267：药水也支持概率生效 / 概率公式了（以前是明确报出来的老缺口，现在补上生成端）。
             // 「不同效果的概率之间是否独立」（V0.2.132）：勾了就说清它和默认档的区别 ——
             // 只在**显式勾上**时才有这条（老存档是 false，一句都不会多）。
             if (e.ChanceEnabled && e.ChanceIndependent)
@@ -4601,22 +4594,29 @@ public static class ProfileValidator
     private static void ValidateCountFormulas(List<ValidationIssue> issues, string owner, EffectSpec e,
         string ctx, CharacterProfile? p)
     {
+        // V0.3.267：概率 = 本状态的层数只做在自定义状态链上（base.Amount 只有 PowerModel 的子类才有）。
+        if (e.ChanceIsStack)
+        {
+            if (ctx != "Power")
+                issues.Add(new("错误", $"{owner} 勾了「概率 = 本状态的层数」，但只有自定义状态（能力）的触发器里有「本状态层数」"
+                    + "（base.Amount）；卡牌 / 遗物 / 药水 / 锻造节点图里没有这个值，请取消勾选。"));
+        }
         if (!e.UsesAnyCountFormula) return;
-        // 卡牌链之外：**只有「生效次数」**能写公式（V0.2.238，用户问「生效次数可以填写公式吗」）。
+        // 卡牌链之外：**只有「生效次数」「概率」**能写公式（V0.2.238 支持次数；V0.3.267 加概率）。
         // 遗物 / 药水走 EmitRepeated 的 inlineProfile 内联求值、自定义状态走 CustomPowerGen 的内联求值，
         // 都不再需要卡牌那套前置局部变量（__fgPlayer / __pM / __x …）。
-        // 其余几栏（命中次数 / 复制份数 / 重放次数 / 概率）这几条链的生成端**根本不读** ——
+        // 其余几栏（命中次数 / 复制份数 / 重放次数）这几条链的生成端**根本不读** ——
         // 留着就是「填了不生效」，照旧拦住并说清（绝不静默忽略）。
         if (ctx is "Relic" or "Potion" or "Curse" or "Power")
         {
             string where = ctx switch { "Relic" => "遗物", "Potion" => "药水", "Power" => "自定义状态的触发时机", _ => "诅咒" };
             var blocked = EffectSpec.CountFormulaKeys
-                .Where(k => k != "Times" && !string.IsNullOrWhiteSpace(e.CountFormula(k)))
+                .Where(k => k is not ("Times" or "Chance") && !string.IsNullOrWhiteSpace(e.CountFormula(k)))
                 .ToList();
             if (blocked.Count > 0)
                 issues.Add(new("错误", $"{owner} 的「{string.Join(" / ", blocked.Select(EffectSpec.CountFormulaZh))}」写了公式："
-                    + $"{where}这条链只认「生效次数」的公式（V0.2.238 起）—— "
-                    + "「命中次数 / 复制份数 / 重放次数 / 概率」的公式目前只做在卡牌和锻造【效果】里。"
+                    + $"{where}这条链只认「生效次数」「概率」的公式（V0.2.238 / V0.3.267）—— "
+                    + "「命中次数 / 复制份数 / 重放次数」的公式目前只做在卡牌和锻造【效果】里。"
                     + "请清空这几栏的公式，改用左边的固定值。"));
         }
         var (knownVars, knownParams) = FormulaNameSets(p);
@@ -4630,6 +4630,7 @@ public static class ProfileValidator
             {
                 "Times" => e.TimesIsX || e.TimesIsStack,
                 "Repeat" => e.RepeatIsX || e.RepeatIsStack,
+                "Chance" => e.ChanceIsStack,
                 _ => false,
             };
             if (clash)

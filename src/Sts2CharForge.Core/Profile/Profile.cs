@@ -1581,7 +1581,7 @@ public sealed class EffectSpec : SpecBase
         "Repeat" => UsesRepeatCount && !RepeatIsX && !RepeatIsStack,   // 命中次数：只对真的会用到它的种类显示（生成端判据；界面那一行见 ShowRepeatCountInput）
         "Copies" => ShowCopies,
         "Replay" => ShowReplayTimes,
-        "Chance" => ChanceEnabled,                    // 概率：勾了「概率生效」才能填
+        "Chance" => ChanceEnabled && !ChanceIsStack,   // 概率：勾了「概率生效」才能填；选「= 层数」时让位
         _ => false,
     };
 
@@ -1633,7 +1633,8 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>这个次数类字段设了公式没有（界面显隐 / 生成端判据）。</summary>
     public bool UsesCountFormula(string key) =>
-        ShowsCountFormula(key) && !string.IsNullOrWhiteSpace(CountFormula(key));
+        (key == "Chance" && ChanceEnabled && ChanceIsStack)
+        || (ShowsCountFormula(key) && !string.IsNullOrWhiteSpace(CountFormula(key)));
 
     /// <summary>这个效果有没有设任何一个次数类公式（生成端 / 回读 / 界面共用）。</summary>
     [JsonIgnore]
@@ -1678,8 +1679,8 @@ public sealed class EffectSpec : SpecBase
         "留空 = 用左边那个固定次数；写了 = 打出这张牌（或这条遗物 / 药水 / 状态触发）时现算。"
         + "写法与「数值公式」完全一样（参数 M / N…、X 当前能量、Y 当前额外资源量、"
         + "内置只读量 Turn / HandCount / DiscardedThisTurn / PowersOnMe… —— **完整清单见启动时弹出的「参数参考」窗**）。"
-        + "⚠ 「生效次数」的公式卡牌 / 遗物 / 药水 / 自定义状态 / 锻造【效果】五处都支持；"
-        + "「命中次数 / 复制份数 / 重放次数 / 概率」的公式只在卡牌和锻造【效果】里（其余几栏那几条链的生成端不读它）。"
+        + "⚠ 「生效次数」和「概率」的公式卡牌 / 遗物 / 药水 / 自定义状态 / 锻造【效果】五处都支持；"
+        + "「命中次数 / 复制份数 / 重放次数」的公式只在卡牌和锻造【效果】里（其余几栏那几条链的生成端不读它）。"
         + "而且和「= X / = 层数」那几个开关不能同时用（它们都是「改用算出来的值」）。"
         + "算出来的次数会被夹到 1 ~ 20，每次求值现算。"
         + "（不能写公式的地方：卡牌**费用** / 升级增量 / 页面常量（初始血量、初始金币、资源量上下限…）——"
@@ -1856,6 +1857,7 @@ public sealed class EffectSpec : SpecBase
 
     private bool _chanceEnabled;
     private decimal _chancePercent = 100m;   // V0.2.275：默认 100 = 必定（以前 50 会让「没勾也不想掷骰」的效果看起来像 50%）
+    private bool _chanceIsStack;
 
     /// <summary>
     /// 概率生效：勾上以后这一条效果只有这么多机会会真的执行（不满足时这条效果直接跳过，
@@ -1865,7 +1867,30 @@ public sealed class EffectSpec : SpecBase
     public bool ChanceEnabled
     {
         get => _chanceEnabled;
-        set { if (Set(ref _chanceEnabled, value)) Raise(nameof(Display)); }
+        set
+        {
+            if (!Set(ref _chanceEnabled, value)) return;
+            Raise(nameof(Display));
+            // 勾上「概率生效」后，概率公式输入框和「…」参数按钮要立刻出现 / 收起
+            RaiseCountFormulaBoxes();
+        }
+    }
+
+    /// <summary>
+    /// V0.3.267（用户要求）：「概率 = 本状态的层数（%）」。
+    /// 只在自定义状态的触发器里有意义：直接拿触发那一刻的 base.Amount 当百分比。
+    /// 勾上时自动打开「概率生效」；和概率公式互斥（都表示「现算概率」）。
+    /// </summary>
+    public bool ChanceIsStack
+    {
+        get => _chanceIsStack;
+        set
+        {
+            if (!Set(ref _chanceIsStack, value)) return;
+            if (value) ChanceEnabled = true;
+            RaiseCountFormulaBoxes();
+            Raise(nameof(Display));
+        }
     }
 
     /// <summary>生效概率（百分数，1~100）。</summary>
@@ -1898,6 +1923,8 @@ public sealed class EffectSpec : SpecBase
     /// <summary>概率那一行在效果列表 / 卡面上的文案（写了公式就印公式；选了「独立」再补一句）。</summary>
     [JsonIgnore]
     public string ChanceText => !ChanceEnabled ? ""
+        : ChanceIsStack
+            ? $"（概率 = 本状态的层数{(_chanceIndependent ? "，各自独立判定" : "")}）"
         : !string.IsNullOrWhiteSpace(ChanceFormula)
             ? $"（{Generation.ForgeFormula.DisplayText(ChanceFormula)}% 概率{(_chanceIndependent ? "，各自独立判定" : "")}）"
             : $"（{ChancePercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}% 概率{(_chanceIndependent ? "，各自独立判定" : "")}）";

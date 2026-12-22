@@ -564,9 +564,14 @@
                                    Text="概率（公式）"
                                    Visibility="{Binding ShowChanceFormulaBox, Converter={StaticResource BoolToVis}}"/>
                         <TextBox Width="150" Style="{StaticResource Field}"
+                                 x:Name="ChanceFormulaBoxCard"
                                  Text="{Binding ChanceFormula, UpdateSourceTrigger=PropertyChanged}"
                                  Visibility="{Binding ShowChanceFormulaBox, Converter={StaticResource BoolToVis}}"
                                  ToolTip="这条效果生效的百分比（0~100），现算。⚠ 写了公式的这条会**自己独立判一次**，不再和同组其它「概率生效」的效果共用一次掷骰。"/>
+                        <Button Content="…" Padding="6,1" Margin="4,0,0,0" Click="OnInsertFormulaParam"
+                                Tag="{Binding ElementName=ChanceFormulaBoxCard}"
+                                Visibility="{Binding ShowChanceFormulaBox, Converter={StaticResource BoolToVis}}"
+                                ToolTip="插入参数 / 内置读数"/>
                     </StackPanel>
                     <!-- 「不同效果的概率之间是否独立」：默认（不勾）= 老行为 —— 同一张牌里勾了概率的效果
                          共用一次掷骰、各占一段区间（互斥）；勾上 = 这一条自己掷一次。 -->
@@ -1154,6 +1159,18 @@
                                  IsEnabled="{Binding ChanceEnabled}"
                                  Text="{Binding ChancePercent, UpdateSourceTrigger=PropertyChanged}"/>
                         <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="Bold" Text="%"/>
+                        <TextBlock Margin="10,0,4,0" VerticalAlignment="Center" FontWeight="Bold" MinWidth="96"
+                                   Text="概率（公式）"
+                                   Visibility="{Binding ShowChanceFormulaBox, Converter={StaticResource BoolToVis}}"/>
+                        <TextBox Width="150" Style="{StaticResource Field}"
+                                 x:Name="ChanceFormulaBoxPlain"
+                                 Text="{Binding ChanceFormula, UpdateSourceTrigger=PropertyChanged}"
+                                 Visibility="{Binding ShowChanceFormulaBox, Converter={StaticResource BoolToVis}}"
+                                 ToolTip="这条效果生效的百分比（0~100），触发时现算；留空 = 用左边固定百分比。支持自定义参数（M / N…）、X / Y 和只读量（Turn / HandCount…）。写了公式的这条自己独立判一次，不再和同组其它固定概率共用掷骰。"/>
+                        <Button Content="…" Padding="6,1" Margin="4,0,0,0" Click="OnInsertFormulaParam"
+                                Tag="{Binding ElementName=ChanceFormulaBoxPlain}"
+                                Visibility="{Binding ShowChanceFormulaBox, Converter={StaticResource BoolToVis}}"
+                                ToolTip="插入参数 / 内置读数"/>
                         <TextBlock Margin="10,0,0,0" VerticalAlignment="Center" Foreground="#888" FontSize="11"
                                    Text="（1~100，只对「这一条效果」生效，其它效果不受影响）"/>
                     </StackPanel>
@@ -1806,9 +1823,13 @@
                               IsChecked="{Binding TimesIsStack}"
                               ToolTip="整条效果按层数重复执行：5 层 +「造成 2 点伤害」= 每次触发打 5 次（共 10 点，本体旋风斩那种多段）。勾上之后「生效次数」那一栏就不用了。层数很大时会执行很多次，注意别把层数堆到几百。"/>
                     <CheckBox Margin="6,0,0,0" Style="{StaticResource Check}"
-                              Content="命中次数 / 对群数 = 本状态的层数"
-                              IsChecked="{Binding RepeatIsStack}"
-                              ToolTip="只对「随机敌人」这类按次数挑目标的效果有意义：层数 = 挑几个目标。"/>
+                               Content="命中次数 / 对群数 = 本状态的层数"
+                               IsChecked="{Binding RepeatIsStack}"
+                               ToolTip="只对「随机敌人」这类按次数挑目标的效果有意义：层数 = 挑几个目标。"/>
+                    <CheckBox Margin="6,0,0,0" Style="{StaticResource Check}"
+                               Content="概率 = 本状态的层数（%）"
+                               IsChecked="{Binding ChanceIsStack}"
+                               ToolTip="触发那一刻的当前层数直接当概率百分比：1 层 = 1%，50 层 = 50%，100 层以上必定生效。会同时打开「概率生效」；和「概率（公式）」互斥。想在公式里组合层数可用自定义参数，或用「概率（公式）」写 Turn / HandCount 等只读量。"/>
                     <TextBlock Margin="6,2,0,0" TextWrapping="Wrap" Foreground="#888" FontSize="11"
                                Text="注意：层数本身不会让效果多跑几遍 —— 想让层数决定强度就勾「数值 = 层数」，想让层数决定次数就勾「生效次数 = 层数」。&#10;⚠ 勾了「数值 = 本状态的层数」之后，下面效果里的「数值」框填什么都**不用**了（用的是触发那一刻的当前层数）—— 所以「生成卡牌」会按当时的层数生成那么多张、伤害也会按层数算。想用固定数字就把这个勾去掉。"/>
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource EffectCommon}" Tag="Power"/>

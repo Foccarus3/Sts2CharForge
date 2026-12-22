@@ -16587,7 +16587,83 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				try { Directory.Delete(chRoot, true); } catch { }
 			}
 		}
-		// 用户实测报的：「设 A 为敌人的虚弱、伤害写 A+3，却没效果」—— 
+		// ===== V0.3.267：概率公式铺到遗物 / 药水 / 自定义状态；自定义状态可「概率 = 本状态层数」 =====
+		{
+			var cxProfile = ProfileFactory.Sample();
+			var cxRelic = cxProfile.Relics[1];
+			cxRelic.Effects.Clear();
+			cxRelic.Effects.Add(new EffectSpec { Kind = "Block", Amount = 4m, TargetSide = "Self", ChanceEnabled = true, ChanceFormula = "Turn * 10" });
+			var cxPotion = cxProfile.Potions[0];
+			cxPotion.Effects.Clear();
+			cxPotion.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self", ChanceEnabled = true, ChanceFormula = "Turn * 5" });
+			var cxPower = new CustomPowerSpec { Name = "自检概率公式状态", ClassName = "UiCheckChancePower267", Type = "Buff" };
+			var cxT1 = new PowerTriggerSpec { Kind = "TurnStart" };
+			cxT1.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self", ChanceEnabled = true, ChanceFormula = "Turn * 10" });
+			var cxT2 = new PowerTriggerSpec { Kind = "TurnStart" };
+			cxT2.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 2m, TargetSide = "Enemy", ChanceEnabled = true, ChanceIsStack = true });
+			cxPower.Triggers.Add(cxT1);
+			cxPower.Triggers.Add(cxT2);
+			cxProfile.CustomPowers.Add(cxPower);
+			string cxRelicSrc = CSharpCodeGen.RelicSource(cxProfile, cxRelic, 1);
+			string cxPotionSrc = CSharpCodeGen.PotionSource(cxProfile, cxPotion, 0);
+			string cxPowerSrc = CustomPowerGen.Source(cxProfile, cxPower, 0);
+			var cxStackSpec = new EffectSpec { Kind = "Damage" };
+			cxStackSpec.ChanceIsStack = true;
+			Check("V0.3.267：遗物 / 自定义状态的「概率（公式）」走内联求值（Turn * 10、trigger current time）",
+				cxRelicSrc.Contains("__chanceRoll < (double)(((base.Owner?.PlayerCombatState?.TurnNumber ?? 0) * (10m))")
+				&& cxPowerSrc.Contains("__chanceRoll < (double)(((base.Owner.Player?.PlayerCombatState?.TurnNumber ?? 0) * (10m))")
+				&& cxRelicSrc.Contains("// CET:ChanceSet=1|Pct=100|Independent=0|Stack=0"),
+				"遗物 / 状态：内联概率公式已生成");
+			Check("V0.3.267：药水也支持「概率（公式）」并生成共用掷骰（Turn * 5）",
+				cxPotionSrc.Contains("double __chanceRoll = base.Owner.RunState.Rng.Niche.NextDouble() * 100.0;")
+				&& cxPotionSrc.Contains("__chanceRoll < (double)(((base.Owner?.PlayerCombatState?.TurnNumber ?? 0) * (5m))"),
+				cxPotionSrc.Contains("__chanceRoll") ? "药水概率已生成" : "药水没生成概率");
+			Check("V0.3.267：自定义状态「概率 = 本状态的层数」用 base.Amount 当百分比，且勾上会自动打开概率生效、收起公式框",
+				cxPowerSrc.Contains("__chanceRoll < (double)(((decimal)base.Amount))")
+				&& cxPowerSrc.Contains("// CET:ChanceSet=1|Pct=100|Independent=0|Stack=1")
+				&& cxStackSpec.ChanceEnabled && cxStackSpec.ShowChanceFormulaBox == false,
+				"状态层数概率");
+			var cxIssues = ProfileValidator.Validate(cxProfile);
+			Check("V0.3.267：校验器允许遗物 / 药水 / 自定义状态写概率公式（不再提示只做在卡牌 / 锻造）",
+				!cxIssues.Any(i => i.IsError && (i.Message.Contains("概率") || i.Message.Contains("次数公式"))),
+				cxIssues.FirstOrDefault(i => i.IsError)?.Message ?? "没有错误");
+			var cxBad = ProfileFactory.Sample();
+			cxBad.Cards[0].Effects.Clear();
+			cxBad.Cards[0].Effects.Add(new EffectSpec { Kind = "Damage", Amount = 1m, TargetSide = "Enemy", ChanceEnabled = true, ChanceIsStack = true });
+			Check("V0.3.267：非自定义状态勾「概率 = 本状态层数」→ 校验器拦住（那里没有 base.Amount）",
+				ProfileValidator.Validate(cxBad).Any(i => i.IsError && i.Message.Contains("概率 = 本状态的层数")),
+				"拦住了");
+			string cxRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_chanceextra_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			try
+			{
+				cxProfile.Paths.OutputDir = cxRoot;
+				cxProfile.Paths.VanillaProject = Profile.Paths.VanillaProject;
+				cxProfile.Paths.GameDataDir = Profile.Paths.GameDataDir;
+				var cxGen = ModGenerator.Generate(cxProfile);
+				Check("（准备）V0.3.267：带遗物 / 药水 / 状态概率公式的存档能生成工程", cxGen.Success,
+					cxGen.Success ? cxGen.ProjectRoot : string.Join(" ｜ ", cxGen.Issues.Where(x => x.IsError).Select(x => x.Message)));
+				if (cxGen.Success)
+				{
+					var cxRec = ProjectRecovery.FromProject(cxGen.ProjectRoot);
+					var cxRelicBack = cxRec.Profile.Relics.FirstOrDefault(x => x.ClassName == "EmberHeart");
+					var cxPotionBack = cxRec.Profile.Potions.FirstOrDefault(x => x.ClassName == "SevenFlask");
+					var cxPowerBack = cxRec.Profile.CustomPowers.FirstOrDefault(x => x.ClassName == "UiCheckChancePower267");
+					var cxBackFx = cxPowerBack?.Triggers.SelectMany(x => x.Effects).ToList() ?? new List<EffectSpec>();
+					Check("V0.3.267：从工程恢复——概率开关 / 公式 / 百分比 / 概率 = 本状态层数都认得回来",
+						cxRelicBack?.Effects.FirstOrDefault() is { ChanceEnabled: true, ChanceFormula: "Turn * 10" }
+						&& cxPotionBack?.Effects.FirstOrDefault() is { ChanceEnabled: true, ChanceFormula: "Turn * 5" }
+						&& cxBackFx.Any(x => x.ChanceEnabled && x.ChanceFormula == "Turn * 10" && !x.ChanceIsStack)
+						&& cxBackFx.Any(x => x.ChanceEnabled && x.ChanceIsStack)
+						&& !cxRec.HasUnparsed,
+						$"遗物={cxRelicBack?.Effects.FirstOrDefault()?.ChanceEnabled}/{cxRelicBack?.Effects.FirstOrDefault()?.ChanceFormula} 药水={cxPotionBack?.Effects.FirstOrDefault()?.ChanceEnabled}/{cxPotionBack?.Effects.FirstOrDefault()?.ChanceFormula} 状态数={cxBackFx.Count}");
+				}
+			}
+			finally
+			{
+				try { Directory.Delete(cxRoot, true); } catch { }
+			}
+		}
+		// 用户实测报的：「设 A 为敌人的虚弱、伤害写 A+3，却没效果」——
 		// 根因是那张牌是「对所有敌人」→ 打出时不选目标"→ cardPlay.Target 是 null → A 恒为 0。"
 		CharacterProfile aoeFormulaProfile = ProfileFactory.Sample();
 		aoeFormulaProfile.CustomParams.Clear();
@@ -17679,9 +17755,13 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					chanceProfile.Potions.Clear();
 					chanceProfile.Potions.Add(chancePotion);
 					var chanceIssues = ProfileValidator.Validate(chanceProfile);
-					Check("校验器：药水上勾了「概率生效」→ 警告说清不会生成（以前是静默忽略）",
-						chanceIssues.Any(i => i.Level == "警告" && i.Message.Contains("药水**不支持概率**")),
-						chanceIssues.FirstOrDefault(i => i.Message.Contains("不支持概率"))?.Message ?? "(没报)");
+					// V0.3.267：药水以前勾「概率生效」不会掷骰（旧限制）—— 现在生成端真的支持了。
+					string chancePotionSrc = CSharpCodeGen.PotionSource(chanceProfile, chancePotion, 0);
+					Check("V0.3.267：药水也支持「概率生效」—— 共用一次掷骰、按固定百分比的区间生效（不再报「药水不支持概率」）",
+						!chanceIssues.Any(i => i.Message.Contains("药水**不支持概率**"))
+						&& chancePotionSrc.Contains("double __chanceRoll = base.Owner.RunState.Rng.Niche.NextDouble() * 100.0;")
+						&& chancePotionSrc.Contains("__chanceRoll >= 0 && __chanceRoll < 50"),
+						chancePotionSrc.Contains("double __chanceRoll") ? "已生成掷骰" : "没生成掷骰");
 					Check("校验器：药水「造成伤害」填了「命中次数」→ 警告说清不生效（以前是静默忽略）",
 						chanceIssues.Any(i => i.Level == "警告" && i.Message.Contains("药水不支持命中次数")),
 						chanceIssues.FirstOrDefault(i => i.Message.Contains("不支持命中次数"))?.Message ?? "(没报)");

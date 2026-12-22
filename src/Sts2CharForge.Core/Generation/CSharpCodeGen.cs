@@ -477,11 +477,13 @@ public static class CSharpCodeGen
              // 玩家侧的 `participants` 里没有自己、或者已经不是第 1 回合 → 直接退出。
              .Line("if (base.Owner.PlayerCombatState?.TurnNumber > 1) return;   // 战斗开始时（每场战斗只跑一次）");
             var extraChance = ChanceSlices(x.Effects);
-            if (extraChance.Count > 0) w.Line(ChanceRollLine());
+            if (extraChance.Count > 0 || x.Effects.Any(z => z is not null && z.UsesCountFormula("Chance"))) w.Line(ChanceRollLine());
             int extraIdx = 0;
             foreach (var e in x.Effects)
             {
-                string? cond = EffectConditionGuard(e, CondCtx.Relic, chanceSlices: extraChance);
+                string? cond = EffectConditionGuard(e, CondCtx.Relic, chanceSlices: extraChance,
+                    chanceFormulaExpr: InlineCountFormula(p, e, "Chance", "base.Owner", "base.Owner.Creature",
+                        FirstEnemyOf("base.Owner")));
                 if (cond is not null)
                 {
                     // 和遗物链同一句注释：回读「每条效果自己的条件」靠它（见 ProjectRecovery 的块栈）
@@ -1721,7 +1723,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
     internal static string? EffectConditionGuard(EffectSpec e, CondCtx ctx, bool inOnPlay = false,
         Dictionary<EffectSpec, (double Start, double End)>? chanceSlices = null, string? fatalExprOverride = null,
-        bool excludeCurrentPlay = false)
+        bool excludeCurrentPlay = false, string? chanceFormulaExpr = null)
     {
         string player = ctx == CondCtx.Power ? "base.Owner.Player" : "base.Owner";
         var parts = new List<string>();
@@ -1741,7 +1743,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 这里用 run 的通用随机数（Rng.Niche），保证同一局里可复现、也不跟抽牌/选目标抢随机序列。
         // 写了「概率公式」的那条（用户要求⑦ 批次 3）：百分比现算 → **自己独立判一次**
         //（不能参与「同组共用一次掷骰、各占一段区间」—— 那段区间是生成时按固定百分比算的）。
-        if (CountFormulaExpr(_formulaOwner, e, "Chance", out _) is { } chanceF)
+        // V0.3.267：非卡牌链把概率公式用 InlineCountFormula 算成可直接展开的表达式（传进来）；
+        // 卡牌链仍走 CountFormulaExpr + 前置局部变量（这里留 null）。
+        if (!string.IsNullOrWhiteSpace(chanceFormulaExpr))
+            parts.Add($"__chanceRoll < (double)({chanceFormulaExpr})");
+        else if (CountFormulaExpr(_formulaOwner, e, "Chance", out _) is { } chanceF)
             parts.Add($"__chanceRoll < (double)({chanceF})");
         else if (e.ChanceEnabled && e.ChanceIndependent)
             // V0.2.132：「不同效果的概率之间是否独立」勾上的那一条 —— **自己独立掷一次**
@@ -1762,7 +1768,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         var bits = new List<string>();
         if (e.Condition is not null && !e.Condition.IsNone) bits.Add("条件：" + ConditionText(e.Condition));
         if (e.ChanceEnabled)
-            bits.Add(string.IsNullOrWhiteSpace(e.ChanceFormula)
+            bits.Add(e.ChanceIsStack
+                ? "概率 = 本状态层数（现算，自己独立判一次）"
+                : string.IsNullOrWhiteSpace(e.ChanceFormula)
                 ? $"{e.ChancePercent.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}% 概率生效"
                   + (e.ChanceIndependent ? "（各自独立判定）" : "")
                 : $"{ForgeFormula.DisplayText(e.ChanceFormula)}% 概率生效（现算，自己独立判一次）");
@@ -4882,10 +4890,18 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// </summary>
     internal static void EmitCountFormulaMarker(CodeWriter w, EffectSpec e)
     {
-        if (!e.UsesAnyCountFormula) return;
-        w.Line("// CET:CountFormulas=" + EscapeMarker(string.Join("|", EffectSpec.CountFormulaKeys
-            .Where(k => !string.IsNullOrWhiteSpace(e.CountFormula(k)))
-            .Select(k => k + "=" + ForgeFormula.DisplayText(e.CountFormula(k))))));
+        if (e.UsesAnyCountFormula)
+            w.Line("// CET:CountFormulas=" + EscapeMarker(string.Join("|", EffectSpec.CountFormulaKeys
+                .Where(k => !string.IsNullOrWhiteSpace(e.CountFormula(k)))
+                .Select(k => k + "=" + ForgeFormula.DisplayText(e.CountFormula(k))))));
+        // V0.3.267：概率配置（含「概率 = 本状态层数」）也要能回读。以前只有「各自独立」才写标记，
+        // 普通过概率（尤其遗物 / 药水 / 自定义状态）从工程恢复后会静默变回「每次都生效」。
+        // 只在 ChanceEnabled 时写 —— 老存档没勾概率时一个标记都不多。
+        if (e.ChanceEnabled)
+            w.Line("// CET:ChanceSet=1|Pct="
+                + e.ChancePercent.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)
+                + "|Independent=" + (e.ChanceIndependent ? "1" : "0")
+                + "|Stack=" + (e.ChanceIsStack ? "1" : "0"));
     }
 
     /// <summary>
@@ -6330,11 +6346,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
              .Open("protected override async Task OnTurnEndInHand(PlayerChoiceContext choiceContext)");
             // 概率生效：同一张诅咒的所有效果共用一次掷骰（和卡牌 / 遗物一致）
             var curseChance = ChanceSlices(c.Effects);
-            if (curseChance.Count > 0) w.Line(ChanceRollLine());
+            if (curseChance.Count > 0 || c.Effects.Any(z => z is not null && z.UsesCountFormula("Chance"))) w.Line(ChanceRollLine());
             int petAllSeq = 0;
             foreach (var e in c.Effects)
             {
-                string? cond = EffectConditionGuard(e, CondCtx.Relic, chanceSlices: curseChance);
+                string? cond = EffectConditionGuard(e, CondCtx.Relic, chanceSlices: curseChance,
+                    chanceFormulaExpr: InlineCountFormula(p, e, "Chance", "base.Owner", "base.Owner.Creature",
+                        FirstEnemyOf("base.Owner")));
                 if (cond is not null)
                 {
                     w.Line($"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{ConditionText(e.Condition)}（不满足时这条效果不触发）");
@@ -7866,6 +7884,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Open(nest
              ? "public override async Task AfterCardDrawn(PlayerChoiceContext choiceContext, CardModel card, bool fromHandDraw)"
              : "public override Task AfterCardDrawn(PlayerChoiceContext choiceContext, CardModel card, bool fromHandDraw)");
+        if (list.Any(z => z is not null && z.UsesCountFormula("Chance"))) w.Line(ChanceRollLine());
         foreach (var e in list)
         {
             string comment = EffectGuardComment(e);
@@ -7878,7 +7897,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string? live = e.UsesAmountFormula
                 ? InlineAmountFormula(p, e, "this.Owner", "this.Owner?.Creature", null)
                 : null;
-            string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true);
+            string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true,
+                chanceFormulaExpr: InlineCountFormula(p, e, "Chance", "this.Owner", "this.Owner?.Creature", null));
             if (live is not null)
             {
                 w.Open(guard is null ? "if (card == this)" : guard);
@@ -7943,6 +7963,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Line("/// 在 OnPlay 里搬会被那一步覆盖 —— 本体的「回响 MakeItSo」也是覆写这个钩子。")
          .Line("/// </summary>")
          .Open("public override async Task AfterCardPlayedLate(PlayerChoiceContext choiceContext, CardPlay cardPlay)");
+        if (list.Any(z => z is not null && z.UsesCountFormula("Chance"))) w.Line(ChanceRollLine());
         foreach (var e in list)
         {
             string comment = EffectGuardComment(e);
@@ -7952,7 +7973,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // 这个钩子跑在 CardPlayFinished 之后，当前这一手已经在历史里；「还没打出过」必须把它排除，
             // 否则恒为 false。其它链 / IsPlayable 里的同名条件仍按原语义 include 当前记录。
             string? guard = EffectConditionGuard(e, CondCtx.Card, inOnPlay: true,
-                fatalExprOverride: "__fgFatalThisPlay", excludeCurrentPlay: true);
+                fatalExprOverride: "__fgFatalThisPlay", excludeCurrentPlay: true,
+                chanceFormulaExpr: InlineCountFormula(p, e, "Chance", "this.Owner", "this.Owner?.Creature", null));
             if (guard is not null) w.Open(guard);
             w.Open("if (cardPlay is not null && cardPlay.Card == this && base.Pile is not null && base.Pile.Type != PileType.Hand)");
             w.Line("await CardPileCmd.Add(this, PileType.Hand);");
@@ -15786,7 +15808,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         // 概率生效：这只遗物这一次触发里，所有勾了概率的效果共用一次掷骰
         var relicChanceSlices = ChanceSlices(effects);
-        if (relicChanceSlices.Count > 0) w.Line(ChanceRollLine());
+        if (relicChanceSlices.Count > 0 || effects.Any(z => z is not null && z.UsesCountFormula("Chance"))) w.Line(ChanceRollLine());
         int petAllSeq = 0;
         // 「转化为先古卡」的预览收集：所有配对行的结果汇总到这一个 List，方法末尾一次性弹本体那个预览界面
         bool hasAncientTranscend = effects.Any(x => x.Kind == "AncientTranscend");
@@ -15794,7 +15816,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         foreach (var e in effects)
         {
             // 每条效果自己的条件：不满足时只跳过这一条
-            string? cond = EffectConditionGuard(e, CondCtx.Relic, chanceSlices: relicChanceSlices);
+            string? cond = EffectConditionGuard(e, CondCtx.Relic, chanceSlices: relicChanceSlices,
+                chanceFormulaExpr: InlineCountFormula(p, e, "Chance", "base.Owner", "base.Owner.Creature",
+                    FirstEnemyOf("base.Owner")));
             if (cond is not null)
             {
                 w.Line($"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{ConditionText(e.Condition)}（不满足时这条效果不触发）");
@@ -16923,7 +16947,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
             // 「生成调试日志」（V0.2.142，默认关）：这一段的效果都属于「这瓶药水」
             using (DebugLogGen.Begin(p, "药水", s.Name, cls, "base.Owner.Creature"))
-            foreach (var e in s.Effects) EmitPotionEffect(w, p, e, s.TargetType, potionVars);
+            {
+                // V0.3.267：药水也补上概率生效（以前勾了也被忽略的老缺口）。
+                // 同一瓶药水的所有概率效果共用一次掷骰（和卡牌 / 遗物 / 状态一致）。
+                var potionChanceSlices = ChanceSlices(s.Effects);
+                if (potionChanceSlices.Count > 0 || s.Effects.Any(z => z is not null && z.UsesCountFormula("Chance")))
+                    w.Line(ChanceRollLine());
+                foreach (var e in s.Effects) EmitPotionEffect(w, p, e, s.TargetType, potionVars, potionChanceSlices);
+            }
 
             w.Close();
         }
@@ -18054,29 +18085,26 @@ public static class ExtraResourceEnergyCounterDiagPatch
     }
 
     private static void EmitPotionEffect(CodeWriter w, CharacterProfile p, EffectSpec e, string potionTarget,
-        Dictionary<EffectSpec, string>? varMap = null)
+        Dictionary<EffectSpec, string>? varMap = null,
+        Dictionary<EffectSpec, (double Start, double End)>? chanceSlices = null)
     {
         if (IsInertZero(e)) return;   // 数值 0：整条丢掉（用户要求：不显示、也不执行）
         // V0.2.164：药水上也能写「数值公式」了 —— 同样写一行标记，「从工程恢复存档」按它认回来
         if (e.UsesAmountFormula) w.Line($"// CET:AmountFormula={EscapeMarker(e.AmountFormula)}");
         // V0.2.238：「生效次数」的公式在药水上也认了 —— 回读标记同一份口径
         EmitCountFormulaMarker(w, e);
-        // 每条效果自己的条件（用户要求第 6 条：药水页右下角也能选「单条效果的条件」，照遗物页那套）：
-        // 不满足时只跳过这一条，别的效果照常执行。
-        //
-        // ⚠ 这里**只包条件、刻意不包概率**：药水效果的「概率生效」这一栏从界面一直存在，
-        // 但生成端从来没为药水生成过掷骰（老缺口）。一起补上会改掉老存档的生成结果
-        // （老存档里可能勾过、一直被忽略），而「老存档生成结果逐字不变」是红线 ——
-        // 那个缺口改成由**校验器明确报出来**（不再静默），补生成留到用户拍板。
-        // ⚠ 老存档不可能带药水条件：校验器以前对 ctx=="Potion" 一律报**错误**
-        //（「药水不支持条件选项」），带条件的存档根本生成不出来 —— 所以这一段不会改到任何老存档的输出。
-        string? cond = e.Condition is null || e.Condition.IsNone
-            ? null
-            : ConditionExpr(e.Condition, CondCtx.Potion);
+        // 每条效果自己的条件 + 概率（V0.3.267：药水以前勾了概率也不掷骰，是明确报出来的老缺口；
+        // 现在一起补上。概率公式用和值 / 次数公式同一套内联求值，概率 = 本状态层数只属于状态链）。
+        string? cond = EffectConditionGuard(e, CondCtx.Potion, chanceSlices: chanceSlices,
+            chanceFormulaExpr: InlineCountFormula(p, e, "Chance", "base.Owner", "base.Owner.Creature",
+                FirstEnemyOf("base.Owner")));
         if (cond is not null)
         {
-            w.Line($"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{ConditionText(e.Condition!)}（不满足时这条效果不触发）");
-            w.Open($"if ({cond})");
+            // 保留「只有条件」时的原注释原文（老自检 / 老工程的逐字比较）；新增的概率才另写一句。
+            w.Line(e.Condition is not null && !e.Condition.IsNone
+                ? $"// 条件（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{ConditionText(e.Condition)}（不满足时这条效果不触发）"
+                : $"// 概率（只对「{EffectCatalog.FindKind(e.Kind).Display}」这条效果）：{EffectGuardComment(e)}（没掷中时这条效果不触发）");
+            w.Open(cond);
         }
         EmitRepeated(w, e, x => EmitPotionEffectOnce(x, p, e, potionTarget, varMap),
             inlineProfile: p, inlinePlayer: "base.Owner", inlineSelf: "base.Owner.Creature");

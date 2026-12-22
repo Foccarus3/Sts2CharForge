@@ -1038,6 +1038,12 @@ public static class ProjectRecovery
         // 「不同效果的概率之间是否独立」（V0.2.132）：`// CET:ChanceIndependent=1 CET:ChancePct=70`
         // 由紧跟着那条效果认领（只在显式勾了「独立」时才写）。
         decimal? pendingChanceIndependent = null;
+        // V0.3.267：完整的概率配置标记（含 Enabled / Pct / Independent / 概率 = 本状态层数）。
+        // 普通固定概率以前回读不回来；现在所有链都写 `CET:ChanceSet=1|Pct=…|Independent=…|Stack=…`。
+        bool pendingChanceSet = false;
+        decimal pendingChancePct = 100m;
+        bool pendingChanceIndep = false;
+        bool pendingChanceStack = false;
 
         // 「给予卡牌关键词」：生成时写一行 `// CET:GiveKeyword=<本体枚举名 或 custom:键> CET:GiveKeywordTemp=0/1`。
         // 关键词和「是不是临时」只能靠这行标记还原；数值 / 选牌方式 / 哪一摞牌从紧跟着的那几行代码里读，
@@ -1156,6 +1162,15 @@ public static class ProjectRecovery
                 e.ChanceIndependent = true;
                 e.ChancePercent = chancePct;
                 pendingChanceIndependent = null;
+            }
+            if (pendingChanceSet)
+            {
+                e.ChanceEnabled = true;
+                e.ChancePercent = pendingChancePct;
+                e.ChanceIndependent = pendingChanceIndep;
+                e.ChanceIsStack = pendingChanceStack;
+                pendingChanceSet = false;
+                pendingChanceStack = false;
             }
             // 「生成 / 变化卡牌」的附加设置（范围限定 / 升级 / 免费…）：标记行存下来的那几项配到这条效果上。
             // 「范围界定」（需求 ③：消耗 / 丢弃 / 升级 / 给关键词 / 复制 / 重放 / 回合结束自动打出 /
@@ -1375,6 +1390,14 @@ public static class ProjectRecovery
                 // 见 EffectSpec.ChanceIndependent 的注释）。默认档一个字节都不会出现。
                 if (line.Contains("CET:ChanceIndependent=1", StringComparison.Ordinal))
                     pendingChanceIndependent = Dec(line, @"CET:ChancePct=([\d.]+)", 50m);
+                string? chanceSetRaw = Match(line, @"CET:ChanceSet=(.*)$");
+                if (chanceSetRaw is not null)
+                {
+                    pendingChanceSet = true;
+                    pendingChancePct = Dec(chanceSetRaw, @"(?:^|\|)Pct=([\d.]+)", 100m);
+                    pendingChanceIndep = chanceSetRaw.Contains("Independent=1", StringComparison.Ordinal);
+                    pendingChanceStack = chanceSetRaw.Contains("Stack=1", StringComparison.Ordinal);
+                }
                 // 条件数值的公式（用户要求⑦）：整条条件都在这一行里
                 string? condRaw = Match(line, @"CET:CondFull=(.*)$");
                 if (condRaw is not null)
