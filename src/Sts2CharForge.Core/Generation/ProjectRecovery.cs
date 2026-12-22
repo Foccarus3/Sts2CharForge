@@ -318,6 +318,26 @@ public static class ProjectRecovery
             }
         }
 
+        // ---- 公共遗物（V0.3.265）：登记的痕迹在 cs/ModEntry.cs 里 ----
+        // 和上面的无色卡同理：勾了公共池的遗物不在角色专属 RelicPool 里，只留下
+        // `ModHelper.AddModelToPool(__sharedRelicPool, __r<类名>)` 这一行可认。
+        {
+            string entryFile = Path.Combine(cs, "ModEntry.cs");
+            if (File.Exists(entryFile))
+            {
+                var sharedRelics = new List<string>();
+                foreach (Match m in Regex.Matches(File.ReadAllText(entryFile, Encoding.UTF8), @"AddModelToPool\(__sharedRelicPool,\s*__r(\w+)\)"))
+                    sharedRelics.Add(m.Groups[1].Value);
+                if (sharedRelics.Count > 0)
+                {
+                    foreach (var relic in p.Relics)
+                        if (relic is not null && sharedRelics.Contains(relic.ClassName, StringComparer.Ordinal))
+                            relic.InSharedRelicPool = true;
+                    result.Notes.Add($"公共遗物：{sharedRelics.Count} 只（进本体公共遗物池）");
+                }
+            }
+        }
+
         // ---- 初始卡组里的**本体卡**（打击 ×5 / 防御 ×5）----
         // 生成的代码里它们是 ModelDb.Card<StrikeIronclad>()，没有对应的 cs/Cards/*.cs，
         // 所以上面那轮扫不到 —— 这里补成「本体卡引用」条目（只在初始卡组里用本体的英文类名，不生成自己的类）。

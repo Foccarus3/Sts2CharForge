@@ -143,6 +143,39 @@ public static class PatchesGen
             }
         }
 
+        // V0.3.265：公共遗物（用户要求）—— 勾了「加入公共池」的遗物通过本体的公共遗物池
+        // SharedRelicPool 登记，所有角色（本体角色 + 任意自制角色）的奖励/商店都能抽到。
+        // 和上面的无色卡同理：只能在 ModInitializer（游戏初始化之前）用 ModHelper.AddModelToPool；
+        // 对应的角色专属 RelicPoolSource 已把这些遗物排除，避免一物两池导致奖励袋重复。
+        {
+            var sharedRelics = new List<(RelicSpec Relic, string ClassName)>();
+            for (int ri = 0; ri < p.Relics.Count; ri++)
+            {
+                var relic = p.Relics[ri];
+                if (relic is null || !relic.InSharedRelicPool) continue;
+                sharedRelics.Add((relic, n.RelicClassName(relic, ri)));
+            }
+            if (sharedRelics.Count > 0)
+            {
+                w.Line()
+                 .Line("// 公共遗物（勾了「加入公共池」）：登记进本体的公共遗物池 SharedRelicPool ——")
+                 .Line("// 所有角色（本体 + 自制）的奖励/商店都能抽到；它们已从本角色的专属 RelicPool 排除。")
+                 .Open("try")
+                 .Line("var __sharedRelicPool = typeof(MegaCrit.Sts2.Core.Models.RelicPools.SharedRelicPool);")
+                 .Line("var __sharedRelicAsm = System.Reflection.Assembly.GetExecutingAssembly();");
+                foreach (var (relic, cls) in sharedRelics)
+                {
+                    w.Line($"if (__sharedRelicAsm.GetType({Lit.Str(n.Namespace + "." + cls)}) is {{ }} __r{cls})")
+                     .Line($"    MegaCrit.Sts2.Core.Modding.ModHelper.AddModelToPool(__sharedRelicPool, __r{cls});   // 「{relic.Name}」")
+                     .Line($"else Log.Warn({Lit.Str("公共遗物类找不到，跳过登记：" + cls)});");
+                }
+                w.Close()
+                 .Open("catch (Exception e)")
+                 .Line("Log.Error(\"公共遗物登记失败（这些遗物不会进公共遗物池）：\" + e.Message);")
+                 .Close();
+            }
+        }
+
         // 逐帧动画：把每个动作的帧资源注册进生成的 FrameAnimRegistry（不勾总开关时一行都不写）
         if (animPlan is not null)
             foreach (string line in FrameAnimGen.RegistrationLines(p, animPlan)) w.Line(line);

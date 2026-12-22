@@ -3336,7 +3336,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Line("[");
         // 同上：池成员必须全覆盖（本体 RelicModel.Pool 用 First 查找，找不到会抛异常）
         for (int i = 0; i < p.Relics.Count; i++)
+        {
+            // V0.3.265：勾了「加入公共池」的遗物改为在 ModEntry.cs 里用 ModHelper.AddModelToPool
+            // 登记进本体的 SharedRelicPool；不能再放进这个角色的专属池（否则同一只遗物会在
+            // 奖励袋里按公共 + 角色池各出现一次，而且 RelicModel.Pool 的反查结果不确定）。
+            if (p.Relics[i].InSharedRelicPool) continue;
             w.Line($"    ModelDb.Relic<{n.RelicClassName(p.Relics[i], i)}>(),");
+        }
         // 额外资源量的隐藏起始遗物也必须进池：
         // 本体 RelicModel.Pool 是 First(...) 查找，找不到就抛 InvalidOperationException ——
         // 实测症状是「在选人界面点这个角色就报错，然后游戏继续用铁甲战士开局」。
@@ -3354,7 +3360,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Line("var keep = base.GetUnlockedRelics(unlockState).ToList();");
         var rexcl = new List<string>();
         for (int i = 0; i < p.Relics.Count; i++)
-            if (!p.Relics[i].InRelicPool) rexcl.Add($"ModelDb.Relic<{n.RelicClassName(p.Relics[i], i)}>()");
+            if (!p.Relics[i].InSharedRelicPool && !p.Relics[i].InRelicPool) rexcl.Add($"ModelDb.Relic<{n.RelicClassName(p.Relics[i], i)}>()");
         if (rexcl.Count > 0)
         {
             w.Line($"keep.RemoveAll(r => r.Id == {rexcl[0]}.Id");

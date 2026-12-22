@@ -4756,6 +4756,7 @@ public sealed class RelicSpec : SpecBase, IRelicSlotRow
     private string _rarity = "Common";
     private bool _isStartingRelic;
     private bool _inRelicPool = true;
+    private bool _inSharedRelicPool;
 
     private string _triggerLimitMode = "Unlimited";
     private int _triggerLimitCount = 1;
@@ -4948,6 +4949,23 @@ public sealed class RelicSpec : SpecBase, IRelicSlotRow
         }
     }
     public bool InRelicPool { get => _inRelicPool; set => Set(ref _inRelicPool, value); }
+
+    /// <summary>
+    /// V0.3.265：加入本体的公共遗物池 SharedRelicPool，让所有角色（本体角色 / 其它模组角色）
+    /// 都能在奖励、商店里抽到它。勾上后这只遗物改由公共池登记，**不再放进本角色的专属遗物池**
+    /// （一个遗物只属于一个池；否则同一只会在 公共池 + 角色池 里各出现一次）。
+    /// </summary>
+    public bool InSharedRelicPool
+    {
+        get => _inSharedRelicPool;
+        set
+        {
+            if (!Set(ref _inSharedRelicPool, value)) return;
+            // 一个遗物只属于一个池：勾公共池时把「加入本角色遗物池」取消，界面不会剩一个
+            // 勾着却无效的复选框；以后取消公共池时再自己勾回角色池即可。
+            if (value && _inRelicPool) InRelicPool = false;
+        }
+    }
 
     /// <summary>
     /// 老字段：「只对哪类牌生效」（**第 1 条时机的代理**）。

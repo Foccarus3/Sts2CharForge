@@ -13188,6 +13188,25 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("校验器：无色卡会提示「不进你角色卡池 / 用本体无色卡框」",
 				ProfileValidator.Validate(clProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("无色") && i.Message.Contains("卡框")),
 				"提示了");
+			// ===== V0.3.265（用户要求）：遗物属性加「加入公共池」=====
+			{
+				var shrProbe = ProfileFactory.Sample();
+				var shrRelic = new RelicSpec { Name = "自检公共遗物", ClassName = "UiCheckSharedRelic265", Rarity = "Common", Trigger = "CombatStart", InRelicPool = true };
+				shrRelic.InSharedRelicPool = true;
+				shrProbe.Relics.Add(shrRelic);
+				Check("V0.3.265：勾「加入公共池」后本角色遗物池勾选自动取消（一个遗物只属于一个池）",
+					shrRelic.InSharedRelicPool && !shrRelic.InRelicPool, $"shared={shrRelic.InSharedRelicPool} private={shrRelic.InRelicPool}");
+				string shrPoolSrc = CSharpCodeGen.RelicPoolSource(shrProbe);
+				Check("V0.3.265：公共遗物不在角色专属 RelicPool 的成员表里（公共池 + 角色池不能重复出现）",
+					!shrPoolSrc.Contains("UiCheckSharedRelic265"), shrPoolSrc.Contains("UiCheckSharedRelic265") ? "还在角色池" : "已排除");
+				string shrEntrySrc = PatchesGen.ModEntrySource(shrProbe, null);
+				Check("V0.3.265：公共遗物在 ModEntry.Initialize 里用本体 ModHelper.AddModelToPool 登记进 SharedRelicPool",
+					shrEntrySrc.Contains("MegaCrit.Sts2.Core.Models.RelicPools.SharedRelicPool")
+					&& shrEntrySrc.Contains("AddModelToPool(__sharedRelicPool, __rUiCheckSharedRelic265)")
+					&& !shrEntrySrc.Contains("AddModelToPool(__colorlessPool, __tUiCheckSharedRelic265)"), "登记在 ModEntry");
+				Check("V0.3.265：没勾公共池时 ModEntry 一句公共遗物登记都不写（老存档生成结果不变）",
+					!PatchesGen.ModEntrySource(ProfileFactory.Sample(), null).Contains("__sharedRelicPool"), "没写");
+			}
 			// 生成 → 真编译 → 回读
 			string clRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_colorless_" + Guid.NewGuid().ToString("N").Substring(0, 8));
 			try

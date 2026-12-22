@@ -83,6 +83,8 @@
                 <TextBox Style="{StaticResource Field}" Text="{Binding ClassName, UpdateSourceTrigger=PropertyChanged}"/>
                 <CheckBox Content="作为初始遗物" Style="{StaticResource Check}" IsChecked="{Binding IsStartingRelic}"/>
                 <CheckBox Content="加入遗物池（可被奖励/商店抽到）" Style="{StaticResource Check}" IsChecked="{Binding InRelicPool}"/>
+                <CheckBox Content="加入公共池（所有角色都能抽到）" Style="{StaticResource Check}" IsChecked="{Binding InSharedRelicPool}"
+                          ToolTip="登记进本体的公共遗物池 SharedRelicPool：本体角色和所有自制角色都能在奖励/商店抽到它。勾了它之后，上面的「加入遗物池」对本遗物不再生效（避免同一只遗物在公共池和角色池里重复出现）。"/>
                             <TextBlock Text="触发次数限制" Style="{StaticResource Label}" TextWrapping="Wrap"/>
                             <ComboBox Style="{StaticResource Pick}"
                                       ItemsSource="{Binding RelicLimitModes, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1750,6 +1752,8 @@
                                       DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding Rarity}"/>
                             <CheckBox Content="作为初始遗物" Style="{StaticResource Check}" IsChecked="{Binding IsStartingRelic}"/>
                             <CheckBox Content="加入遗物池（宝箱/精英/商店）" Style="{StaticResource Check}" IsChecked="{Binding InRelicPool}"/>
+                            <CheckBox Content="加入公共池（所有角色都能抽到）" Style="{StaticResource Check}" IsChecked="{Binding InSharedRelicPool}"
+                                      ToolTip="登记进本体的公共遗物池 SharedRelicPool：本体角色和所有自制角色都能在奖励/商店抽到它。勾了它之后，上面的「加入遗物池」对本遗物不再生效（避免同一只遗物在公共池和角色池里重复出现）。"/>
                             <!-- V0.3.211：整只遗物的触发次数限制（默认无限制） -->
                             <TextBlock Text="触发次数限制" Style="{StaticResource Label}" TextWrapping="Wrap"/>
                             <ComboBox Style="{StaticResource Pick}"

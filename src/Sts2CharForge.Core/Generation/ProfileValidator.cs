@@ -2387,11 +2387,11 @@ public static class ProfileValidator
             if (r is null) continue;
             // 稀有度「先古」（用户要求加的）：本体所有先古遗物都是**先古之民给的**，不在普通奖励 / 商店里
             //（本体 RelicRarity.Ancient 就是为它们留的那一档）。
-            if (r.Rarity == "Ancient" && r.InRelicPool)
+            if (r.Rarity == "Ancient" && (r.InRelicPool || r.InSharedRelicPool))
                 issues.Add(new("提示", $"遗物「{r.Name}」的稀有度是「先古」：本体这一档的遗物（古老牙齿 / 星盘 / 黑星…）"
-                    + "**不会从普通奖励 / 商店里抽出来**，是先古之民给的。你现在还勾着「加入遗物池」——"
+                    + "**不会从普通奖励 / 商店里抽出来**，是先古之民给的。你现在还勾着「加入遗物池 / 公共池」——"
                     + "想让它在奖励池里出现就把稀有度改成 Common / Uncommon / Rare / Shop；"
-                    + "确实要做先古遗物就取消那个勾，用「先古之民」页安排它（或自己的效果发放）。"));
+                    + "确实要做先古遗物就取消那些勾，用「先古之民」页安排它（或自己的效果发放）。"));
             // V0.2.126：效果是**整只遗物唯一那一份**（触发时机只说明「什么时候触发」）→ 扫它一份
             var relicAllFx = r.Effects.Where(e => e is not null).ToList();
             Scan($"遗物「{r.Name}」", relicAllFx, forPotion: false);
