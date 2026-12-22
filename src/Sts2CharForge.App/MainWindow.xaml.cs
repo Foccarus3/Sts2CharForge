@@ -52384,6 +52384,54 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				cntSkillSrc.Contains("(cardPlay.Card.Type == CardType.Skill ? 1 : 0)"), "筛选同步");
 		}
 
+		// ===== V0.3.268（用户报「残害」）：CardResolved 计数把施加它的那张牌算成了第 1 张 =====
+		// AfterCardPlayedLate 会在「刚把状态挂上去的那张牌」上立刻跑一次；旧基准 __cnt-1 使 delta=1，
+		// 再随便打 1 张就凑够 2 触发。改成：首次 hook 如果是同一张施加牌，基准取 __cnt（这张不算），
+		// 后续才是第 1、2…张；换回合的复位仍取 __cnt-1，第一张照常计数。
+		{
+			var tagProf = ProfileFactory.Sample();
+			var tagPow = new CustomPowerSpec { Name = "自检结算后计数", ClassName = "UiCheckCardResolvedAppliedBy", Enabled = true };
+			tagPow.Triggers.Add(new PowerTriggerSpec
+			{
+				Kind = "CardResolved", CardFilter = "Any", TriggerAmount = 2, TriggerScope = "Combat",
+				Effects = { new EffectSpec { Kind = "Block", Amount = 1m, TargetSide = "Self" } },
+			});
+			tagProf.CustomPowers.Add(tagPow);
+			string tagSrc = CustomPowerGen.Source(tagProf, tagPow, tagProf.CustomPowers.Count - 1);
+			Check("V0.3.268：CardResolved 计数状态生成 AfterApplied 记下施加牌，首次同一张牌取 __cnt（不把施加牌算第 1 张）",
+				tagSrc.Contains("private CardModel? __cntAppliedByCard;")
+				&& tagSrc.Contains("public override Task AfterApplied(Creature? applier, CardModel? cardSource)")
+				&& tagSrc.Contains("__cntAppliedByCard = cardSource;")
+				&& tagSrc.Contains("if (__cntCardResolvedCombat == int.MinValue) __cntCardResolvedCombat = cardPlay.Card == __cntAppliedByCard ? __cnt : __cnt - 1;")
+				&& tagSrc.Contains("else if (__cnt <= __cntCardResolvedCombat) __cntCardResolvedCombat = __cnt - 1;"),
+				"新基准");
+			// 模拟：先打 1 张别的牌，再打施加状态的牌（第 2 张）。之后应在第 4、6、8 张触发，而不是旧版的 3、5、7。
+			int tagBase = int.MinValue;
+			int tagAppliedAt = 2;
+			var tagFires = new List<int>();
+			for (int tagCnt = 1; tagCnt <= 8; tagCnt++)
+			{
+				if (tagCnt < tagAppliedAt) continue;
+				if (tagBase == int.MinValue) tagBase = tagCnt == tagAppliedAt ? tagCnt : tagCnt - 1;
+				else if (tagCnt <= tagBase) tagBase = tagCnt - 1;
+				if (tagCnt > tagBase && (tagCnt - tagBase) % 2 == 0) tagFires.Add(tagCnt);
+			}
+			Check("V0.3.268：「每 2 张牌」在残害（第 2 张）结算时不再立刻触发；之后是第 4、6、8 张才触发",
+				tagFires.SequenceEqual(new[] { 4, 6, 8 }), $"触发于第 {string.Join("、", tagFires)} 张");
+			var tagOldProf = ProfileFactory.Sample();
+			var tagOldPow = new CustomPowerSpec { Name = "自检旧基准不变", ClassName = "UiCheckOldCountBase", Enabled = true };
+			tagOldPow.Triggers.Add(new PowerTriggerSpec
+			{
+				Kind = "CardPlayed", CardFilter = "Any", TriggerAmount = 2, TriggerScope = "Turn",
+				Effects = { new EffectSpec { Kind = "Block", Amount = 1m, TargetSide = "Self" } },
+			});
+			tagOldProf.CustomPowers.Add(tagOldPow);
+			string tagOldSrc = CustomPowerGen.Source(tagOldProf, tagOldPow, tagOldProf.CustomPowers.Count - 1);
+			Check("V0.3.268：CardPlayed 等其它计数时机保持原基准写法（不生成 __cntAppliedByCard，换回合仍从第 1 张数）",
+				!tagOldSrc.Contains("__cntAppliedByCard")
+				&& tagOldSrc.Contains("if (__cntCardPlayedTurn == int.MinValue || __cnt <= __cntCardPlayedTurn) __cntCardPlayedTurn = __cnt - 1;"),
+				"不误加");
+		}
 		// ===== V0.2.342：状态互相触发成环 → 打出的牌停在出牌位浮空（用户报「破解这张牌在游戏中会浮在空中」）=====
 		// 已核对：牌自己的代码没问题（没有 cardPlay.Target，不是 V0.2.217/243 那个洞）；浮空的机制是
 		// 本体 CardModel.Play「等 OnPlay 返回 → 才把牌放进结果堆」，所以 OnPlay 里那条触发链没跑完（或抛异常）就会悬着。

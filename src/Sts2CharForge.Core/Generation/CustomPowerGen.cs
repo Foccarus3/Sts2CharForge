@@ -372,6 +372,22 @@ public static class CustomPowerGen
                 w.Line("/// 「两张牌就该给，但第三张才给」）。");
                 w.Line("/// </summary>");
                 w.Line("private int " + string.Join(", ", fields.Select(f => f + " = int.MinValue")) + ";");
+                // V0.3.268：CardResolved（一张牌结算完毕时）是唯一的例外 ——
+                // 用一张牌把本状态挂上去时，它自己的 AfterCardPlayedLate 也会跑（OnPlay 已经加进了监听器）。
+                // 旧基准 = __cnt - 1 会把「施加这张牌」记成第 1 张，于是每 N 张的第 N=2 时只要再打 1 张就触发。
+                // 这里记下施加牌：若第一次触发就是同一张牌，基准取 __cnt（当前牌不算）；否则照常取 __cnt - 1。
+                if (countTriggers.Any(t => string.Equals(PowerTriggers.Canonical(t.Kind), "CardResolved", StringComparison.Ordinal)))
+                {
+                    w.Line();
+                    w.Line("/// <summary>CardResolved 计数的「施加这张牌的牌」：同一张牌结算完时不能被算成第 1 张。</summary>");
+                    w.Line("private CardModel? __cntAppliedByCard;");
+                    w.Line();
+                    w.Line("public override Task AfterApplied(Creature? applier, CardModel? cardSource)");
+                    w.Open("");
+                    w.Line("if (cardSource is not null) __cntAppliedByCard = cardSource;");
+                    w.Line("return base.AfterApplied(applier, cardSource);");
+                    w.Close();
+                }
             }
             // V0.2.336（用户报「花掉能量后」的计数从战斗开始算）：花能量 / 花额外资源量这两条时机以前
             // 直接用本体历史的总量 → 上状态之前花掉的也算进去。这里同样给每个状态实例记一份基准
@@ -836,8 +852,19 @@ public static class CustomPowerGen
                        + (t.UsesTriggerFormula ? $" CET:TriggerAmountFormula={CSharpCodeGen.EscapeMarker(t.TriggerFormula)}" : ""));
                 w.Open("");   // 裸块：__cnt 这个局部变量不和别条时机 / 外层撞名
                 w.Line($"int __cnt = {countExpr};   // 本体历史里到现在为止一共有多少次（含正在打出的这一张）");
-                w.Line($"if ({field} == int.MinValue || __cnt <= {field}) {field} = __cnt - 1;   // 本状态刚上 / 换了新回合：从现在开始数");
-                // V0.2.173：外加 `__cnt > {field}` —— **施加这个状态的那一张牌不算**。
+                if (string.Equals(kind, "CardResolved", StringComparison.Ordinal))
+                {
+                    // V0.3.268（用户报「残害」）：AfterCardPlayedLate 是唯一会在「施加牌本人」身上立刻跑的计数钩子
+                    //（OnPlay 期间刚把它加进监听器）。第一次 hook 若是同一张牌，基准取 __cnt（这张不算）；
+                    // 若状态是更早 / 别处挂上的（第一次 hook 是后来的牌），仍取 __cnt - 1 让这张从 1 数。
+                    w.Line($"if ({field} == int.MinValue) {field} = cardPlay.Card == __cntAppliedByCard ? __cnt : __cnt - 1;   // 刚上状态：施加它的这张牌不算；否则当前牌从 1 数");
+                    w.Line($"else if (__cnt <= {field}) {field} = __cnt - 1;   // 换了新回合：第一张牌照常从 1 开始数");
+                }
+                else
+                {
+                    w.Line($"if ({field} == int.MinValue || __cnt <= {field}) {field} = __cnt - 1;   // 本状态刚上 / 换了新回合：从现在开始数");
+                }
+                // V0.2.173：外加 `__cnt > {field}` —— **施加这个状态的那一张牌不触发**。
                 if (stepFormula1 is not null)
                 {
                     // 公式可能算出 0 / 负数 → 夹到 1，避免除零
