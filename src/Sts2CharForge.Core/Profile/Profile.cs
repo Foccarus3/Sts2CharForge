@@ -349,6 +349,7 @@ public sealed class EffectSpec : SpecBase
     private int _times = 1;
     private bool _allowDuplicates = true;
     private bool _nextTurn;
+    private bool _global;
     // ===== V0.2.132（《卡牌页优化.md》右侧④）=====
     // 「全部友方」这一档**要不要把召唤物排除在外**（默认 false = 老行为：同一边的玩家单位全算，
     // 召唤物也算友方）。只有 TargetSide == "AllAllies" 时它才有意义；默认档生成出来的代码与
@@ -500,6 +501,7 @@ public sealed class EffectSpec : SpecBase
                 Raise(nameof(TargetCardRowLabel));
                 Raise(nameof(PlayCardTypes));
                 Raise(nameof(ShowForceRemoveRow));
+                Raise(nameof(ShowGlobalRow));
                 Raise(nameof(UsesSelectPile));
                 // V0.3.195（用户报「换成放置卡牌后没有『放到哪几摞』、标题还停在丢弃」）：
                 // 这两项都只由 Kind 决定，换种类时必须通知；否则行不出现 / 标题不刷新。
@@ -2021,6 +2023,15 @@ public sealed class EffectSpec : SpecBase
     public int Times { get => _times; set => Set(ref _times, value); }
     public bool AllowDuplicates { get => _allowDuplicates; set => Set(ref _allowDuplicates, value); }
     public bool NextTurn { get => _nextTurn; set => Set(ref _nextTurn, value); }
+    /// <summary>
+    /// V0.3.266：只对「增加能量上限」有意义 —— 勾上 = 本局游戏内跨战斗保留（新开一局清零）；
+    /// 不勾（默认）= 只在本场战斗内生效（战斗结束恢复）。
+    /// </summary>
+    public bool Global { get => _global; set => Set(ref _global, value); }
+
+    /// <summary>界面 XAML 直接绑：「作用于全局」勾选框只在「增加能量上限」效果上显示。</summary>
+    [JsonIgnore]
+    public bool ShowGlobalRow => EffectFieldPolicy.UsesGlobal(Kind);
 
     /// <summary>
     /// 「生成卡牌 + 按范围随机」时：**候选 = 这一组范围里的全部卡**，玩家自己挑一张
@@ -3082,6 +3093,7 @@ public sealed class EffectSpec : SpecBase
                 "Block" => "格挡",
                 "Draw" => "抽牌",
                 "Energy" => "能量",
+                "MaxEnergy" => "能量上限" + (Global ? "（全局）" : ""),
                 "Heal" => "生命",
                 "HpLoss" => "失去生命",
                 "MaxHp" => "最大生命",

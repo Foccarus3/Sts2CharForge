@@ -335,6 +335,8 @@
                     <RowDefinition Height="Auto"/>
                     <!-- V0.3.250：「强制删牌」勾选项 -->
                     <RowDefinition Height="Auto"/>
+                    <!-- V0.3.266：「增加能量上限」的「作用于全局」勾选项 -->
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- 效果种类（全量）：卡牌 / 遗物 / 药水用这一份。
@@ -1254,6 +1256,13 @@
                           IsChecked="{Binding ForceRemove}"
                           Visibility="{Binding ShowForceRemoveRow, Converter={StaticResource BoolToVis}}"
                           ToolTip="只在「删除卡牌（全局：从牌组删牌）」的「自己选」模式出现。勾上：选牌界面不能取消，必须至少删 1 张；数量不够时最多把现有能删的牌删掉。没勾 = 维持原来的可取消界面。随机 / 全部 / 数值 0=删自己 本来就会直接执行，不受这个勾选项影响；「永恒」等不可移除牌仍不会出现在候选里。"/>
+                <!-- V0.3.266（用户要求）：增加能量上限的全局勾选项（默认不勾 = 只在本场战斗生效） -->
+                <CheckBox Grid.Row="23" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,2,0,0"
+                          Style="{StaticResource Check}"
+                          Content="作用于全局（勾上 = 本局游戏内跨战斗保留；不勾 = 只在本场战斗生效）"
+                          IsChecked="{Binding Global}"
+                          Visibility="{Binding ShowGlobalRow, Converter={StaticResource BoolToVis}}"
+                          ToolTip="只对「增加能量上限」显示。不勾（默认）：只在本场战斗内加上 / 扣除每回合能量上限，战斗结束恢复。勾上：本局游戏里跨战斗持续生效（新开一局清零；读同一局存档保留内存中的加成）。数值填负数 = 扣除能量上限。只改上限，当前剩余能量不会立即补满。"/>
             </Grid>
         </DataTemplate>
 

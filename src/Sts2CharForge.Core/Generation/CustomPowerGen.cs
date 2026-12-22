@@ -2504,6 +2504,11 @@ public static class CustomPowerGen
                     + "   // 额外资源量上限提高");
                 break;
 
+            // V0.3.266：增加能量上限（负数 = 扣除）—— 状态链的 base.Owner 是 Creature，账本助手会找它的玩家 / 主人
+            case "MaxEnergy":
+                w.Line(MaxEnergyGen.ApplyLine(p!, "base.Owner", amt, e.Global));
+                break;
+
             // ===== V0.3.57：状态链补齐的「选牌 / 牌堆」类效果 =====
             case "Scry":
                 CSharpCodeGen.EmitScryPublic(w, p, e, useX: false, countExpr: Math.Max(1, (int)e.Amount).ToString(), playerExpr: "base.Owner.Player");

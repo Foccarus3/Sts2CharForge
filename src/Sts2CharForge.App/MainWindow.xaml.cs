@@ -28861,8 +28861,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			&& PowerTriggers.Supports("ReplayCard")
 			&& !PowerTriggers.Supports("CopyCard") && PowerTriggers.Supports("EndTurn"),
 			$"{PowerTriggers.SupportedEffectKinds.Count} 种可用");
-		Check("V0.3.57：状态可用效果补齐到 68 种（V0.3.248 补上「打出指定牌」；只留 5 个真正需要「这张牌」的种类）",
-			PowerTriggers.SupportedEffectKinds.Count == 68
+		Check("V0.3.57：状态可用效果补齐到 69 种（V0.3.266 补上「增加能量上限」；只留 5 个真正需要「这张牌」的种类）",
+			PowerTriggers.SupportedEffectKinds.Count == 69
 			&& PowerTriggers.Supports("Scry") && PowerTriggers.Supports("ScrapeDraw")
 			&& PowerTriggers.Supports("TransformCard") && PowerTriggers.Supports("PlaceCard")
 			&& PowerTriggers.Supports("FillHand") && PowerTriggers.Supports("CostDown")
@@ -28871,6 +28871,40 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			&& !PowerTriggers.Supports("CheapenSelf") && !PowerTriggers.Supports("CopyCard")
 			&& !PowerTriggers.Supports("TurnEndPlay"),
 			$"{PowerTriggers.SupportedEffectKinds.Count} 种可用");
+		// ===== V0.3.266（用户要求）：新效果「增加能量上限」+「作用于全局」勾选项 =====
+		{
+			var meSpec = new EffectSpec { Kind = "MaxEnergy", Amount = 2m };
+			Check("V0.3.266：新效果「增加能量上限」存在、不要求作用对象，默认不勾全局（只本场战斗）",
+				EffectCatalog.EffectKinds.Any(k => k.Kind == "MaxEnergy")
+				&& !EffectCatalog.FindKind("MaxEnergy").NeedsTarget
+				&& meSpec.ShowGlobalRow && !meSpec.Global && !meSpec.ShowTargetSideRow
+				&& PowerTriggers.Supports("MaxEnergy"), $"Kind=MaxEnergy Global={meSpec.Global}");
+			var meProf = ProfileFactory.Sample();
+			var meLocal = new CardSpec { Name = "自检临时能量上限", ClassName = "UiCheckMaxEnergyLocal266", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true };
+			meLocal.Effects.Add(new EffectSpec { Kind = "MaxEnergy", Amount = 2m, Global = false, TargetSide = "Self" });
+			var meGlobal = new CardSpec { Name = "自检全局能量上限", ClassName = "UiCheckMaxEnergyGlobal266", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true };
+			meGlobal.Effects.Add(new EffectSpec { Kind = "MaxEnergy", Amount = -1m, Global = true, TargetSide = "Self" });
+			meProf.Cards.Add(meLocal);
+			meProf.Cards.Add(meGlobal);
+			string meLocalSrc = CSharpCodeGen.CardSource(meProf, meLocal, meProf.Cards.Count - 2);
+			string meGlobalSrc = CSharpCodeGen.CardSource(meProf, meGlobal, meProf.Cards.Count - 1);
+			string meRuntime = MaxEnergyGen.Source(meProf);
+			Check("V0.3.266：不勾全局的「增加能量上限」只记本场战斗账本（false），走 Hook.ModifyMaxEnergy 后缀",
+				meLocalSrc.Contains("ForgeMaxEnergy.Apply(base.Owner, base.DynamicVars[\"MaxEnergy\"].BaseValue, false);")
+				&& !meLocalSrc.Contains("ForgeMaxEnergy.Apply(base.Owner, base.DynamicVars[\"MaxEnergy\"].BaseValue, true);")
+				&& meRuntime.Contains("__combatBonus") && meRuntime.Contains("Hook.ModifyMaxEnergy"), "本场账本");
+			Check("V0.3.266：勾全局的「增加能量上限」记本局账本（true），带跨战斗保留 + 新开一局重置",
+				meGlobalSrc.Contains("ForgeMaxEnergy.Apply(base.Owner, base.DynamicVars[\"MaxEnergy\"].BaseValue, true);")
+				&& meRuntime.Contains("__runBonus[player.NetId]") && meRuntime.Contains("ResetRun")
+				&& meRuntime.Contains("EnsureRun") && meRuntime.Contains("SetUpNewSingleplayer"), "全局账本");
+			string meLoc = LocalizationGen.CardsJson(meProf);
+			Check("V0.3.266：能量上限描述区分正 / 负和全局（自动描述用 {MaxEnergy:diff()}）",
+				meLoc.Contains("每回合能量上限增加 {MaxEnergy:diff()} 点。")
+				&& meLoc.Contains("每回合能量上限减少 1 点（本局游戏内持续）。"), "描述文案");
+			Check("V0.3.266：只有用到能量上限才生成账本 / 补丁（老存档不多文件）",
+				MaxEnergyGen.Needed(meProf) && MaxEnergyGen.NeedsGlobal(meProf)
+				&& !MaxEnergyGen.Needed(ProfileFactory.Sample()), "按需生成");
+		}
 		CharacterProfile cpProbe = ProfileFactory.Sample();
 		cpProbe.CustomPowers.Clear();
 		Check("没填自定义状态时不生成 Power 文件", !CustomPowerGen.HasAny(cpProbe));
@@ -37982,6 +38016,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					((k, plain) => EffectFieldPolicy.UsesCardPick(k), s => s.ShowCardPickRow, "CardPick", "选牌方式"),
 					((k, plain) => EffectFieldPolicy.UsesUpgradeAmount(k), s => s.ShowUpgradeAmountRow, "UpgradeAmount", "升级增量"),
 					((k, plain) => EffectFieldPolicy.UsesNextTurn(k), s => s.ShowNextTurn, "NextTurn", "下回合生效"),
+					((k, plain) => EffectFieldPolicy.UsesGlobal(k), s => s.ShowGlobalRow, "Global", "作用于全局"),
 					// ⚠ 生效次数 / 升级增量这两条是**卡牌链专用**的行（遗物 / 药水那一份是老控件，
 					// 判据不是这一份），所以 plain 一侧直接放行，不去管它。
 					((k, plain) => plain || EffectFieldPolicy.UsesTimes(k), s => s.ShowCardTimesRow, "Times", "生效次数"),

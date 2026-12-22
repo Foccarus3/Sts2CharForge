@@ -547,6 +547,14 @@ public static class ModGenerator
                 + string.Join("、", withReplace.Select(a => a.AncientId)) + "）");
         }
 
+        // V0.3.266：增加能量上限（本场 / 本局跨战斗）的账本 + Hook.ModifyMaxEnergy 后缀补丁
+        if (MaxEnergyGen.Needed(profile))
+        {
+            ProjectFilesGen.WriteText(Path.Combine(cs, MaxEnergyGen.FileName + ".cs"), MaxEnergyGen.Source(profile));
+            Log("  已生成「增加能量上限」账本与 ModifyMaxEnergy 补丁"
+                + (MaxEnergyGen.NeedsGlobal(profile) ? "（含本局跨战斗的全局账本）" : ""));
+        }
+
         // 额外资源量：外观补丁（配了名字 / 图标才需要）——上限那套单独判，见下面
         // ⚠ V0.2.176：`HasExtraResourceUi` 的前置条件里有 `ExtraResource.Enabled` —— 而
         // 「增加额外资源量上限值」在节点图上用到时也会引用 `SevenForgeStarCapPower`，

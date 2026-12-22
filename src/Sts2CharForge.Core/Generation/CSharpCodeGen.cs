@@ -3424,6 +3424,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         "Block" => "Block",
         "Draw" => "Cards",
         "Energy" => "Energy",
+        "MaxEnergy" => "MaxEnergy",
         // 透支能量：和「获得能量」共用本体的 EnergyVar（键 = Energy）—— 卡面 {Energy:diff()}、
         // 升级增量、同一张牌上的别名（Energy2）全都照旧能用
         "OverdraftEnergy" => "Energy",
@@ -5563,6 +5564,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             "Energy" => $"new EnergyVar({prefix}{Lit.Int(e.Amount)})",
             // 透支能量：同样用 EnergyVar（数值 = 透支的点数；升级增量 / 别名都照常）
             "OverdraftEnergy" => $"new EnergyVar({prefix}{Lit.Int(e.Amount)})",
+            // V0.3.266：增加能量上限：普通 DynamicVar（键 = MaxEnergy），卡面 {MaxEnergy:diff()} 随升级走
+            "MaxEnergy" => $"new DynamicVar({Lit.Str(name)}, {Lit.Dec(e.Amount)})",
             "Heal" => $"new HealVar({prefix}{Lit.Dec(e.Amount)})",
             "HpLoss" => $"new HpLossVar({prefix}{Lit.Dec(e.Amount)})",
             "MaxHp" => $"new MaxHpVar({prefix}{Lit.Dec(e.Amount)})",
@@ -12119,7 +12122,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 else
                     // V0.2.306：作用对象能选队友了（自己 / 指定队友 / 全部友方）；「自己」那一档输出逐字不变
                     EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", "cardPlay.Target",
-                        player => GainEnergyLine(e, amt, useX, player));
+                         player => GainEnergyLine(e, amt, useX, player));
+                break;
+
+            // V0.3.266：增加能量上限（负数 = 扣除）。不勾「作用于全局」只记本场战斗；
+            // 勾上后记本局跨战斗账本，统一由生成的 Hook.ModifyMaxEnergy 后缀加到上限上。
+            case "MaxEnergy":
+                w.Line(MaxEnergyGen.ApplyLine(p, "base.Owner", amt, e.Global));
                 break;
 
             // V0.2.278（用户要求「效果加个即死」）：直接杀掉目标（本体 CreatureCmd.Kill，CreatureCmd.cs:446）
@@ -16633,6 +16642,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                         player => GainEnergyLine(e, amt, useX: false, player));
                 break;
 
+            // V0.3.266：增加能量上限（负数 = 扣除）—— 本场 / 本局跨战斗（e.Global）
+            case "MaxEnergy":
+                w.Line(MaxEnergyGen.ApplyLine(p, "base.Owner", amt, e.Global));
+                break;
+
             // V0.2.278：即死（遗物 / 药水共用这条链的写法）
             case "InstantKill":
                 EmitPerCreature(w, e, useX: false, "base.Owner.Creature", null, "base.Owner.Creature.CombatState.HittableEnemies",
@@ -18318,6 +18332,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     // 「指定队友」那一档退回自己；校验器会把这件事报出来）
                     EmitPerPlayer(w, e, "base.Owner", "base.Owner.Creature", null,
                         player => GainEnergyLine(e, amt, useX: false, player));
+                break;
+            // V0.3.266：增加能量上限（负数 = 扣除）—— 本场 / 本局跨战斗（e.Global）
+            case "MaxEnergy":
+                w.Line(MaxEnergyGen.ApplyLine(p, "base.Owner", amt, e.Global));
                 break;
             // V0.2.278：即死（药水链）
             case "InstantKill":

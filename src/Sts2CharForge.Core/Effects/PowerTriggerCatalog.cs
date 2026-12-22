@@ -228,7 +228,7 @@ public static class PowerTriggers
     /// </summary>
     public static IReadOnlyList<string> SupportedEffectKinds { get; } = new[]
     {
-        "Damage", "Block", "Draw", "Energy", "Heal", "HpLoss", "MaxHp", "Gold",
+        "Damage", "Block", "Draw", "Energy", "MaxEnergy", "Heal", "HpLoss", "MaxHp", "Gold",
         "PlayDesignatedCard",
         "ExtraResource", "ApplyPower", "TempPower", "Stun", "GenerateCard", "ExtraTurn", "CardReward",
         "AddCardGlobal", "TransformCardGlobal", "RemoveCardGlobal",
@@ -461,6 +461,7 @@ public static class PowerTriggers
             "Block" => $"获得 [blue]{n}[/blue] 点格挡",
             "Draw" => $"抽 [blue]{n}[/blue] 张牌",
             "Energy" => $"{(negAmount ? "失去" : "获得")} [blue]{nAbs}[/blue] 点能量",
+            "MaxEnergy" => $"{(negAmount ? "扣除" : "增加")} [blue]{nAbs}[/blue] 点能量上限" + (e.Global ? "（本局内持续）" : ""),
             "Heal" => $"回复 [blue]{n}[/blue] 点生命",
             "HpLoss" => $"失去 [blue]{n}[/blue] 点生命",
             "MaxHp" => $"最大生命 [blue]{n}[/blue]",

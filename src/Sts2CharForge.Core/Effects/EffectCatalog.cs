@@ -1007,6 +1007,9 @@ public static class EffectCatalog
         // 负数 = 失去 N 点能量（本体的 PlayerCmd.GainEnergy 第一句就是 `if (!(amount > 0m)) return;` ——
         // 非正数什么都不做，所以负数必须改走 PlayerCmd.LoseEnergy，见 CSharpCodeGen.IsNegativeAmount）。
         new EffectKindOption(Kind: "Energy", Display: "获得能量（负数 = 失去）", Unit: "点", Min: -10, Max: 10, NeedsTarget: true),
+        // V0.3.266（用户要求）：增加每回合的能量上限，负数 = 扣除上限；不勾「作用于全局」时本场战斗有效，
+        // 勾上后本局内跨战斗保留（生成端用 HiddenMaxEnergy 的静态账本 + Hook.ModifyMaxEnergy 补丁实现）。
+        new EffectKindOption(Kind: "MaxEnergy", Display: "增加能量上限（负数 = 扣除）", Unit: "点", Min: -99, Max: 99, NeedsTarget: false),
         // 透支：现在拿 N 点能量，下回合少 N 点（本体的 GainEnergy 会忽略负数，所以走我们生成的负债 Power）
         new EffectKindOption(Kind: "OverdraftEnergy", Display: "透支能量（下回合少）", Unit: "点", Min: 0, Max: 10, NeedsTarget: false),
         new EffectKindOption(Kind: "Heal", Display: "回复生命", Unit: "点", Min: -999, Max: 999, NeedsTarget: true),

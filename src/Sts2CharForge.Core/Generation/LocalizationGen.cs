@@ -1819,6 +1819,11 @@ public static class LocalizationGen
             "Energy" => e.Amount < 0 && var != "X"
                 ? (who.Length == 0 ? $"{repeat}{when}失去 {-e.Amount} 点能量。" : $"{repeat}{when}{forWho}失去 {-e.Amount} 点能量。")
                 : (who.Length == 0 ? $"{repeat}{when}获得 {var} 点能量。" : $"{repeat}{when}{forWho}获得 {var} 点能量。"),
+            // V0.3.266：增加能量上限（负数 = 扣除）；Global 勾上时写明本局内持续
+            "MaxEnergy" => (e.Amount < 0 && var != "X" && formulaText is null
+                    ? $"{repeat}每回合能量上限减少 {-e.Amount:0.##} 点"
+                    : $"{repeat}每回合能量上限增加 {var} 点")
+                + (e.Global ? "（本局游戏内持续）" : "") + "。",
             "Heal" => e.Amount < 0 && var != "X" && formulaText is null
                 ? (who.Length == 0 ? $"失去 {-e.Amount} 点生命。" : $"{forWho}失去 {-e.Amount} 点生命。")
                 : (who.Length == 0 ? $"{repeat}回复 {var} 点生命。" : $"{repeat}{forWho}回复 {var} 点生命。"),

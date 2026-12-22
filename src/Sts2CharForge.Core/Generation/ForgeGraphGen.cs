@@ -4291,6 +4291,8 @@ public static class ForgeGraphGen
             "Energy" when !amountN.Runtime && amountN.Value < 0m =>
                 PlayerPass($"await PlayerCmd.LoseEnergy({Lit(Math.Abs((double)amountN.Value))}m, {{0}});   // 负数 = 失去能量（本体 GainEnergy 对非正数直接返回）"),
             "Energy" => PlayerPass($"await PlayerCmd.GainEnergy({amount}, {{0}});"),
+            // V0.3.266：增加能量上限（负数 = 扣除）—— 本场 / 本局跨战斗（节点 EffectSpec.Global）
+            "MaxEnergy" => MaxEnergyGen.ApplyLine(p, "__fgPlayer", amount, EffectFromNode(node).Global),
             "ExtraResource" when amountN.Runtime =>
                 // GainStars 传负数**会抛异常**（不是静默）—— 同样按符号分两支
                 $"{{ decimal __fgStars = {amount}; if (__fgStars >= 0m) await PlayerCmd.GainStars(__fgStars, __fgPlayer); else await PlayerCmd.LoseStars(-(__fgStars), __fgPlayer); }}   // 公式可能为负：正 = 获得、负 = 失去",
@@ -5076,7 +5078,7 @@ public static class ForgeGraphGen
     public static IReadOnlySet<string> SupportedEffectKinds { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         // ---------- 基础（单体 / 群体都走 foreach 或群体命令）----------
-        "Damage", "Block", "Draw", "Energy", "Heal", "HpLoss", "MaxHp", "Gold", "ExtraResource",
+        "Damage", "Block", "Draw", "Energy", "MaxEnergy", "Heal", "HpLoss", "MaxHp", "Gold", "ExtraResource",
         "ApplyPower", "Stun", "DoublePower", "ClearPowerOne", "ClearPowerDebuffs", "ForbidBlock",
         // V0.2.309：即死（用户报「卡牌「监视」的即死节点图里还没接上」）—— 生成 CreatureCmd.Kill
         "InstantKill",

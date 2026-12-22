@@ -120,6 +120,9 @@ public static class EffectFieldPolicy
     /// </summary>
     public static bool UsesTimes(string? kind) => kind is not ("ReturnSelfToHand" or "CheapenSelfOnDraw");
 
+    /// <summary>V0.3.266：「作用于全局」勾选框只属于新增的「增加能量上限」效果。</summary>
+    public static bool UsesGlobal(string? kind) => kind == "MaxEnergy";
+
     /// <summary>
     /// 「范围界定（哪些牌能选）」那一栏 —— 选牌类效果限定「只对哪一类牌 / 哪一组牌动手」。
     /// 和「范围限定（随机出什么）」共用同一个 <c>SpawnFilter</c> 字段，只是两个入口。

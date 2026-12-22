@@ -56,6 +56,7 @@ public static class EffectFieldUsage
         new("ChanceIndependent", "概率各自独立", s => { s.ChanceEnabled = true; s.ChancePercent = 100m; s.ChanceIndependent = true; }),
         new("ChanceFormula", "概率（公式）", s => { s.ChanceEnabled = true; s.ChanceFormula = "120"; }),
         new("NextTurn", "下回合生效", s => s.NextTurn = true),
+        new("Global", "作用于全局", s => s.Global = true),
         new("PowerId", "增益 / 减益", s => s.PowerId = "VulnerablePower"),
         new("SpawnCardId", "目标卡", s => s.SpawnCardId = "<card>"),
         new("SpawnTo", "生成到", s => s.SpawnTo = "Exhaust"),

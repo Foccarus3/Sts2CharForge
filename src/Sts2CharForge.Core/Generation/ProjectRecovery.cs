@@ -2088,6 +2088,23 @@ public static class ProjectRecovery
                 continue;
             }
 
+            // V0.3.266：增加能量上限。生成的是 <角色>ForgeMaxEnergy.Apply(所有者, 数值, true/false)；
+            // 第三参是全局勾选项（true = 本局内跨战斗，false = 只本场）。数值从紧随其后的 MaxEnergy 变量取，
+            // 没有 CanonicalVars 的状态链则从实参兜底。
+            if (line.Contains("ForgeMaxEnergy.Apply(", StringComparison.Ordinal) && line.EndsWith(");", StringComparison.Ordinal))
+            {
+                int meOpen = line.IndexOf("ForgeMaxEnergy.Apply(", StringComparison.Ordinal) + "ForgeMaxEnergy.Apply(".Length;
+                int meClose = line.LastIndexOf(')');
+                var meArgs = meClose > meOpen ? SplitArgs(line.Substring(meOpen, meClose - meOpen)) : new List<string>();
+                var meSpec = new EffectSpec { Kind = "MaxEnergy" };
+                if (meArgs.Count >= 3 && bool.TryParse(meArgs[2].Trim(), out bool meGlobal)) meSpec.Global = meGlobal;
+                FillAmount(meSpec, NextVar(vars, ref varIdx, "MaxEnergy"), nameToPowerId,
+                    fallbackExpr: meArgs.Count >= 2 ? meArgs[1].Trim() : null);
+                ApplyLoop(meSpec, frames);
+                Done(meSpec);
+                continue;
+            }
+
             // 负数「获得能量」= 扣除（生成的是 LoseEnergy(System.Math.Abs(…))）：回读成负数
             if (line.StartsWith("await PlayerCmd.LoseEnergy(", StringComparison.Ordinal))
             {
@@ -3237,6 +3254,11 @@ public static class ProjectRecovery
                 "Heal" => v.Kind == "Heal",
                 "HpLoss" => v.Kind == "HpLoss",
                 "MaxHp" => v.Kind == "MaxHp",
+                // V0.3.266：增加能量上限用的普通 DynamicVar（名字是 MaxEnergy，同一张牌第二次起叫 MaxEnergy2）
+                "MaxEnergy" => v.Kind == "DynamicVar" && v.PowerId is not null
+                    && (v.PowerId == "MaxEnergy"
+                        || (v.PowerId.StartsWith("MaxEnergy", StringComparison.Ordinal)
+                            && v.PowerId.Length > 9 && v.PowerId[9..].All(char.IsDigit))),
                 // 强化指定卡牌：生成时用的是普通 DynamicVar，名字是 Boost（同一张牌上第二次起叫 Boost2）
                 "Boost" => v.Kind == "DynamicVar" && v.PowerId is not null
                     && (v.PowerId == "Boost"
