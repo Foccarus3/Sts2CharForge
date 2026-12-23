@@ -3599,12 +3599,7 @@ public static class ProfileValidator
             //   · 只有选牌类效果用得到 —— 别的效果上填了会被忽略；
             //   · 「随机」那条路**没有选牌界面**，「任意张」无从谈起 → 提示会被当成「恰好 N 张」；
             //   · 「任意张」时没有数字可显示，升级增量也没有落点 → 提示。
-            // V0.2.365（用户澄清）：「从哪里选牌 = 全部牌堆」+「选牌方式 = 自己选」→ 本体没有跨四摞的选牌界面
-            //（选牌界面是按摞的），生成端只能退回手牌 —— 那是静默错，必须拦。
-            if (string.Equals(e.SelectPile, "All", StringComparison.Ordinal) && e.CardPick == "Chosen")
-                issues.Add(new("错误", $"{owner} 的「{kind.Display}」选了「从哪里选牌 = 全部牌堆」，但「选牌方式」是「自己选」——"
-                    + "本体没有「四摞一起挑」的选牌界面（选牌界面是按摞的），这条生成出来只会从手牌挑。"
-                    + "想要散射炮那种「四摞里全拿」请把「选牌方式」改成「全部」；只想挑某一摞就把「从哪里选牌」改成那一摞。"));
+            // V0.3.271：「全部牌堆 / 多个来源 + 自己选」现在用本体 FromSimpleGrid 显示合并后的候选，不再拦。
             if (!string.IsNullOrWhiteSpace(e.CountMode) && !e.UsesCountMode)
                 issues.Add(new("提示", $"{owner} 的「{kind.Display}」填了「取几张 = {CountModes.Zh(e.CountMode)}」，"
                     + "但这个选项只有「消耗 / 丢弃 / 升级卡牌」和「从抽牌堆 / 弃牌堆 / 消耗牌堆拿牌」用得到 —— 这条会被忽略。"));
@@ -3721,15 +3716,16 @@ public static class ProfileValidator
                     // 运行时「范围 / 名单都空 = 所有牌」—— 和「一张都不减」正好相反，说清楚（以前那句温馨提示是错的）
                     issues.Add(new("提示", $"{owner} 的「减少卡牌费用」没选范围也没勾「只对这张卡」→ 等于**所有牌**都减费"
                         + "（腐化那样）。只想减某一类牌请选「范围界定」，只减某一张请勾「只对这张卡」。"));
-                else if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter)
-                    && EffectCatalog.CardCollectionCards(p, e.SpawnFilter).Count == 0)
+                else if (EffectCatalog.SplitConditionSelection(e.SpawnFilter)
+                    .Any(id => EffectCatalog.IsCardCollectionFilter(id)
+                        && EffectCatalog.CardCollectionCards(p, id).Count == 0))
                     issues.Add(new("警告", $"{owner} 的「减少卡牌费用」选了一个**空组 / 没有牌的关键词或标签** —— "
                         + "这一类牌一张都匹配不到，减费不会生效。到「组」页给它勾几张牌，或者给卡牌写上这个标签。"));
                 else if (e.Amount <= 0m)
                     issues.Add(new("提示", $"{owner} 的「减少卡牌费用」数值填的是 0 → 这一类牌的**费用变成 0**"
                         + "（腐化那种）。想「减 1 费」请填 1。"));
             }
-            if (e.Kind == "GenerateCard" && e.SpawnToPile == "Exhaust")
+            if (e.Kind == "GenerateCard" && EffectCatalog.SplitPileIds(e.SpawnTo).Contains("Exhaust", StringComparer.Ordinal))
                 issues.Add(new("提示", $"{owner} 的「生成卡牌」生成出来的牌会**直接进消耗牌堆**"
                     + "（不经过手牌 / 抽牌堆，所以抽不到它；用来触发「消耗时」「消耗牌堆里的牌」这类效果，"
                     + "或者只是做个计数）。"));
@@ -3764,7 +3760,7 @@ public static class ProfileValidator
             if (e.Kind is "ExhaustCard" or "TransformCard" or "DiscardCard" && e.Amount is < 0 or > 9)
                 issues.Add(new("错误", $"{owner} 的「{kind.Display}」张数 {e.Amount} 超出范围（0~9，0 = 这条效果不生效）。"));
             // 从消耗牌堆「消耗」：那摞里的牌本来就已经消耗掉了，再消耗一次没有意义（不拦，只提示）
-            if (e.Kind == "ExhaustCard" && e.SelectPile == "Exhaust")
+            if (e.Kind == "ExhaustCard" && EffectCatalog.SplitPileIds(e.SelectPile).Contains("Exhaust", StringComparer.Ordinal))
                 issues.Add(new("提示", $"{owner} 的「消耗卡牌」选的是**消耗牌堆**：那摞里的牌本来就已经被消耗了，"
                     + "再「消耗」一次没有任何变化（想要「把消耗牌堆里的牌拿回来」请用「从消耗牌堆拿牌到手牌」）。"));
             if (e.Kind == "TransformCard" && string.IsNullOrWhiteSpace(e.SpawnCardId))
@@ -3820,9 +3816,9 @@ public static class ProfileValidator
             // 以前完全静默，用户只会看到「升级没生效」。这里说清楚，并指出让自己建的状态牌能升级的开关。
             if (e.Kind is "UpgradeCard" or "UpgradeCardGlobal")
             {
-                string upScope = (e.SpawnFilter ?? "").Trim();
-                bool statusScope = string.Equals(upScope, "Status", StringComparison.Ordinal);
-                bool curseScope = string.Equals(upScope, "Curse", StringComparison.Ordinal);
+                var upScopeIds = EffectCatalog.SplitConditionSelection(e.SpawnFilter);
+                bool statusScope = upScopeIds.Contains("Status", StringComparer.Ordinal);
+                bool curseScope = upScopeIds.Contains("Curse", StringComparer.Ordinal);
                 // 「只升级这张卡」直接点名了某张状态 / 诅咒牌时同样成立
                 if (!statusScope && !curseScope && e.HasScopeCardId)
                 {
@@ -3850,31 +3846,34 @@ public static class ProfileValidator
             else if (!string.IsNullOrWhiteSpace(e.SpawnRarity) && (!e.UsesSpawnOptions || !e.IsSpawnRandom))
                 issues.Add(new("提示", $"{owner} 的「{kind.Display}」填了稀有度限定「{e.SpawnRarityZh}」，"
                     + "但它只在「生成 / 变化卡牌的取卡方式 = 按范围随机」时生效 —— 这条会被忽略。"));
-            if ((spawnScope || cardScope) && EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
+            if (spawnScope || cardScope)
             {
-                bool byGroup = EffectCatalog.IsCardGroupFilter(e.SpawnFilter);
-                bool byTag = EffectCatalog.IsCustomTagFilter(e.SpawnFilter);   // V0.3.174
-                string scopeWord = cardScope ? "范围界定" : "范围限定";
-                string groupName = byTag ? EffectCatalog.CustomTagFilterName(e.SpawnFilter)
-                    : byGroup ? EffectCatalog.CardGroupFilterName(p, e.SpawnFilter) : EffectCatalog.KeywordFilterName(e.SpawnFilter);
-                var group = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
-                string what = byTag ? $"标签「{groupName}」" : byGroup ? $"组「{groupName}」" : $"自定义关键词「{groupName}」";
-                if (group.Count == 0)
-                    issues.Add(new("错误", $"{owner} 的「{kind.Display}」{scopeWord}选了{what}，"
-                        + (byTag
-                            ? "但**没有任何一张你自己的牌带这个标签** —— 这一组是空的，效果会什么都不做。"
-                              + "请到卡牌页给牌写上这个标签，或者换一个范围限定。"
-                            : byGroup
-                            ? "但**这个组里一张牌都没有** —— 这一组是空的，效果会什么都不做。"
-                              + "请到「卡牌」页（或「自定义参数 / 组」页）把牌勾进这个组，或者换一个范围限定。"
-                            : "但**没有任何一张你自己的牌带这个关键词** —— 这一组是空的，效果会什么都不做。"
-                              + "请到卡牌页给这一组牌勾上这个关键词，或者换一个范围限定。")));
-                else
-                    issues.Add(new("提示", $"{owner} 的「{kind.Display}」{scopeWord} = {what}那一组，"
-                        + $"共 {group.Count} 张牌（{string.Join("、", group.Take(6).Select(c => c.Name))}"
-                        + (group.Count > 6 ? " …" : "") + "）。"
-                        + "生成时会把这些牌直接列进候选表（这一层分组是我们自己的标注，游戏里没有对应枚举，只能在生成时按配置查出来）。"
-                        + "注意：本体的候选过滤会排除「基础 / 先古 / 事件」稀有度的牌，所以起始的打击 / 防御不会出现在这一组里。"));
+                foreach (string scopeId in EffectCatalog.SplitConditionSelection(e.SpawnFilter).Where(EffectCatalog.IsCardCollectionFilter))
+                {
+                    bool byGroup = EffectCatalog.IsCardGroupFilter(scopeId);
+                    bool byTag = EffectCatalog.IsCustomTagFilter(scopeId);   // V0.3.174
+                    string scopeWord = cardScope ? "范围界定" : "范围限定";
+                    string groupName = byTag ? EffectCatalog.CustomTagFilterName(scopeId)
+                        : byGroup ? EffectCatalog.CardGroupFilterName(p, scopeId) : EffectCatalog.KeywordFilterName(scopeId);
+                    var group = EffectCatalog.CardCollectionCards(p, scopeId);
+                    string what = byTag ? $"标签「{groupName}」" : byGroup ? $"组「{groupName}」" : $"自定义关键词「{groupName}」";
+                    if (group.Count == 0)
+                        issues.Add(new("错误", $"{owner} 的「{kind.Display}」{scopeWord}选了{what}，"
+                            + (byTag
+                                ? "但**没有任何一张你自己的牌带这个标签** —— 这一组是空的，效果会什么都不做。"
+                                  + "请到卡牌页给牌写上这个标签，或者换一个范围限定。"
+                                : byGroup
+                                ? "但**这个组里一张牌都没有** —— 这一组是空的，效果会什么都不做。"
+                                  + "请到「卡牌」页（或「自定义参数 / 组」页）把牌勾进这个组，或者换一个范围限定。"
+                                : "但**没有任何一张你自己的牌带这个关键词** —— 这一组是空的，效果会什么都不做。"
+                                  + "请到卡牌页给这一组牌勾上这个关键词，或者换一个范围限定。")));
+                    else
+                        issues.Add(new("提示", $"{owner} 的「{kind.Display}」{scopeWord} = {what}那一组，"
+                            + $"共 {group.Count} 张牌（{string.Join("、", group.Take(6).Select(c => c.Name))}"
+                            + (group.Count > 6 ? " …" : "") + "）。"
+                            + "生成时会把这些牌直接列进候选表（这一层分组是我们自己的标注，游戏里没有对应枚举，只能在生成时按配置查出来）。"
+                            + "注意：本体的候选过滤会排除「基础 / 先古 / 事件」稀有度的牌，所以起始的打击 / 防御不会出现在这一组里。"));
+                }
             }
 
             // ===== 范围界定（需求 ③：选牌类效果只对某一类牌 / 某一组牌动手）=====
@@ -3918,7 +3917,7 @@ public static class ProfileValidator
                 issues.Add(new("提示", $"{owner} 的「生成卡牌」勾了「多选1」：会先随机抽 {(int)e.SpawnChoice} 张候选"
                     + "（互不重复）弹选牌界面让你挑 1 张，**只生成选中那一张** —— 所以「数值」里的张数这时用不上"
                     + "（它就是候选张数）；候选池里的牌不够时有多少给多少。"));
-                if (e.SpawnToPile == "Exhaust")
+                if (EffectCatalog.SplitPileIds(e.SpawnTo).Contains("Exhaust", StringComparer.Ordinal))
                     issues.Add(new("提示", $"{owner} 的「生成卡牌」生成到消耗牌堆 + 多选1：选中的那张会直接进消耗牌堆。"));
             }
             else if (e.Kind == "GenerateCard" && e.SpawnChoice > 1m && !e.IsSpawnRandom)
@@ -4038,7 +4037,7 @@ public static class ProfileValidator
                 // 状态钩子里没有，CustomPowerGen.EmitEffect 对 CopyCard 只写一行「已忽略」。
                 if (ctx == "Power")
                     issues.Add(new("警告", $"{owner} 的「复制卡牌」在**自定义状态**里用不了，生成时会被忽略 —— 请把它放到卡牌或药水上。"));
-                if (e.SelectPile == "Deck" || e.SelectPile is not ("Hand" or "Draw" or "Discard" or "Exhaust" or "Top"))
+                if (EffectCatalog.SplitPileIds(e.SelectPile).Any(id => id is not ("Hand" or "Draw" or "Discard" or "Exhaust" or "Top" or "All")))
                     issues.Add(new("错误", $"{owner} 的「复制卡牌」只能从手牌 / 抽牌堆 / 弃牌堆 / 消耗牌堆 / 牌顶里复制"
                         + "（本体 CreateClone 要求原牌在战斗牌堆里，牌组里的牌不能直接克隆）。"));
             }

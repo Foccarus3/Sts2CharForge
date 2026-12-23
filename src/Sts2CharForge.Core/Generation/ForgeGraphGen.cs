@@ -3881,14 +3881,30 @@ public static class ForgeGraphGen
                     ctx.CardSelfExpr, "__fgPlayer", "__fgSelf", cvTempUp));
                 return;
             }
+            // V0.3.271：复制卡牌有多个「放到哪一摞」时，走卡牌链同一份多目的地实现
+            //（单目的地仍走下面锻造专属的老写法，老图输出逐字不变）。
+            if (kind == "CopyCard" && EffectCatalog.SplitPileIds(cvE.PlaceTo).Length > 1)
+            {
+                EmitRepeatLoop(sb, indent, timesExpr, __ind => ViaCodeWriterAppend(sb, __ind, w =>
+                    CSharpCodeGen.EmitCopyCardPublic(w, p, cvE, countExpr: $"(int)({amount})",
+                        playerExpr: "__fgPlayer", creatureExpr: "__fgSelf", sourceExpr: ctx.CardSelfExpr,
+                        choiceExpr: ctx.ChoiceVar, tempUpVar: cvTempUp)));
+                return;
+            }
             EmitRepeatLoop(sb, indent, timesExpr, __ind =>
             {
                 if (cvAll)
                     sb.AppendLine(__ind + $"var {selVar} = ({GraphAllPickExpr(cvSpec)}{GraphWhere(cvPred)}).ToList();");
                 else if (chosen)
-                    sb.AppendLine(__ind + (IsHandPick(cvSpec)
-                        ? $"var {selVar} = (await CardSelectCmd.FromHand(context: {ctx.ChoiceVar}, player: __fgPlayer, prefs: {cvPrefs}, filter: {cvPred ?? "null"}, source: {ctx.CardSelfExpr})).ToList();"
-                        : $"var {selVar} = (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {GraphPileExpr(cvSpec)}, __fgPlayer, {cvPrefs}{GraphFilterArg(cvPred)})).ToList();"));
+                {
+                    if (IsHandPick(cvE))
+                        sb.AppendLine(__ind + $"var {selVar} = (await CardSelectCmd.FromHand(context: {ctx.ChoiceVar}, player: __fgPlayer, prefs: {cvPrefs}, filter: {cvPred ?? "null"}, source: {ctx.CardSelfExpr})).ToList();");
+                    else if (CSharpCodeGen.IsSingleOrdinaryPile(cvE))
+                        sb.AppendLine(__ind + $"var {selVar} = (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {GraphPileExpr(cvE)}, __fgPlayer, {cvPrefs}{GraphFilterArg(cvPred)})).ToList();");
+                    else
+                        // V0.3.271：多来源 / 全部牌堆合并候选走 FromSimpleGrid（变换用 cvPred，复制用范围界定）。
+                        sb.AppendLine(__ind + $"var {selVar} = (await CardSelectCmd.FromSimpleGrid({ctx.ChoiceVar}, {CSharpCodeGen.PileCardsExpr(cvE, "__fgPlayer")}{GraphWhere(cvPred)}.ToList(), __fgPlayer, {cvPrefs})).ToList();");
+                }
                 else
                     sb.AppendLine(__ind + $"var {selVar} = ({ctx.ChoiceVar} is null ? new List<CardModel>() : {GraphRandomPickExpr(cvSpec, CSharpCodeGen.RangeN(cvE, $"(int)({amount})"), cvPred)});");
                 if (kind == "CopyCard")
@@ -4046,6 +4062,15 @@ public static class ForgeGraphGen
         if (kind == "GenerateCard" && GraphSpec(node) is { IsSpawnRandom: true } genRandom)
         {
             ViaCodeWriterAppend(sb, indent, w => CSharpCodeGen.EmitGenerateCard(w, p, genRandom,
+                countExpr: $"(int)({amount})", tempUpSource: ctx.CardSelfExpr,
+                playerExpr: "__fgPlayer", creatureExpr: "__fgSelf", playerArg: "__fgPlayer", choiceExpr: ctx.ChoiceVar));
+            return;
+        }
+        // V0.3.271：生成到多个牌堆时也共用卡牌链那份 EmitGenerateCard（它会按目的地各生成一份）。
+        var genToSpec = GraphSpec(node) ?? ForgeEffectBridge.Ensure(node);
+        if (kind == "GenerateCard" && EffectCatalog.SplitPileIds(genToSpec.SpawnTo).Length > 1)
+        {
+            ViaCodeWriterAppend(sb, indent, w => CSharpCodeGen.EmitGenerateCard(w, p, genToSpec,
                 countExpr: $"(int)({amount})", tempUpSource: ctx.CardSelfExpr,
                 playerExpr: "__fgPlayer", creatureExpr: "__fgSelf", playerArg: "__fgPlayer", choiceExpr: ctx.ChoiceVar));
             return;
@@ -4895,7 +4920,8 @@ public static class ForgeGraphGen
 
     /// <summary>这个效果是不是「从手牌里挑」（没设 / 手牌 → 老写法；别的三摞 → FromCombatPile）。</summary>
     private static bool IsHandPick(EffectSpec? s) =>
-        s is null || string.IsNullOrWhiteSpace(s.SelectPile) || string.Equals(s.SelectPile, "Hand", StringComparison.OrdinalIgnoreCase);
+        s is null || string.IsNullOrWhiteSpace(s.SelectPile)
+        || (CSharpCodeGen.PileSelectionIds(s) is ["Hand"]);
 
     private static void EmitCardPick(StringBuilder sb, EmitCtx ctx, ForgeNodeSpec node, string kind, string amount, string indent,
         CharacterProfile? p = null, ForgeGraphSpec? g = null, string? gateVar = null)
@@ -4993,9 +5019,15 @@ public static class ForgeGraphGen
         }
         string prefs = CSharpCodeGen.SelectPrefsExpr(e, prompt, $"(int)({amount})");
         if (chosen)
-            sb.AppendLine(indent + (IsHandPick(spec)
-                ? $"var {var} = (await CardSelectCmd.FromHand(context: {ctx.ChoiceVar}, player: __fgPlayer, prefs: {prefs}, filter: {pred ?? "null"}, source: {ctx.CardSelfExpr})).ToList();"
-                : $"var {var} = (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {GraphPileExpr(spec)}, __fgPlayer, {prefs}{GraphFilterArg(pred)})).ToList();"));
+        {
+            if (IsHandPick(spec))
+                sb.AppendLine(indent + $"var {var} = (await CardSelectCmd.FromHand(context: {ctx.ChoiceVar}, player: __fgPlayer, prefs: {prefs}, filter: {pred ?? "null"}, source: {ctx.CardSelfExpr})).ToList();");
+            else if (CSharpCodeGen.IsSingleOrdinaryPile(e))
+                sb.AppendLine(indent + $"var {var} = (await CardSelectCmd.FromCombatPile({ctx.ChoiceVar}, {GraphPileExpr(spec)}, __fgPlayer, {prefs}{GraphFilterArg(pred)})).ToList();");
+            else
+                // V0.3.271：多来源 / 全部牌堆用并集候选走 FromSimpleGrid。
+                sb.AppendLine(indent + $"var {var} = (await CardSelectCmd.FromSimpleGrid({ctx.ChoiceVar}, {CSharpCodeGen.CardScopeFiltered(e, p, CSharpCodeGen.PileCardsExpr(e, "__fgPlayer"))}.ToList(), __fgPlayer, {prefs})).ToList();");
+        }
         else
             sb.AppendLine(indent + $"var {var} = ({ctx.ChoiceVar} is null ? new List<CardModel>() : {GraphRandomPickExpr(spec, CSharpCodeGen.RangeN(e, $"(int)({amount})"), pred)});");
         if (countExhaust)
@@ -5029,8 +5061,14 @@ public static class ForgeGraphGen
     private static string GraphFilterArg(string? pred) => pred is null ? "" : ", " + pred;
 
     /// <summary>「取几张 = 全部」那一摞的全部牌（不弹选牌界面；手牌 / 别的三摞都是这个写法）。</summary>
-    private static string GraphAllPickExpr(EffectSpec? s) =>
-        $"CardPile.GetCards(__fgPlayer, {GraphPileTypeExpr(s)})";
+    private static string GraphAllPickExpr(EffectSpec? s)
+    {
+        if (s is null) return "CardPile.GetCards(__fgPlayer, PileType.Hand)";
+        var ids = CSharpCodeGen.PileSelectionIds(s);
+        // V0.3.271：多来源 / 全部牌堆走并集牌表；单来源保持旧文本。
+        if (ids.Length > 1 || ids is ["All"]) return CSharpCodeGen.PileCardsExpr(s, "__fgPlayer");
+        return $"CardPile.GetCards(__fgPlayer, {GraphPileTypeExpr(s)})";
+    }
 
     /// <summary>
     /// 「取几张」不是默认档（最多 N / 任意张 / 全部）时写一行标记 —— 回读靠它还原
@@ -5052,6 +5090,9 @@ public static class ForgeGraphGen
         // 取到的那张不是状态牌 → 结果空 → 什么都不消耗（N 大时才"看起来能用"）。
         // 现在先过滤再取，语义 = 「在符合条件的牌里随机挑 N 张」。
         string where = pred is null ? "" : $".Where({pred})";
+        if (s is not null && (CSharpCodeGen.PileSelectionIds(s).Length > 1 || CSharpCodeGen.PileSelectionIds(s) is ["All"]))
+            return $"{CSharpCodeGen.PileCardsExpr(s, "__fgPlayer")}{where}"
+                 + $".OrderBy(_ => __fgPlayer.RunState.Rng.CombatCardSelection.NextInt(int.MaxValue)).Take((int)({amount})).ToList()";
         if (s is not null && string.Equals(s.SelectPile, "Top", StringComparison.OrdinalIgnoreCase))
             return $"{GraphPileExpr(s)}.Cards{where}.Take((int)({amount})).ToList()";
         return $"CardPile.GetCards(__fgPlayer, {GraphPileTypeExpr(s)}){where}"

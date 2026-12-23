@@ -1492,7 +1492,8 @@ public static class EffectCatalog
         new SpawnTargetOption("Exhaust", "消耗牌堆（生成出来就直接消耗掉，不参与抽牌）"),
     };
 
-    public static string SpawnTargetZh(string? v) => v switch
+    public static string SpawnTargetZh(string? v) => string.Join("、", SplitPileIds(v).Select(SpawnTargetZhOne));
+    private static string SpawnTargetZhOne(string v) => v switch
     {
         "Draw" => "抽牌堆",
         "Discard" => "弃牌堆",
@@ -1522,7 +1523,27 @@ public static class EffectCatalog
         new PileChoiceOption("All", "全部牌堆（抽牌堆 + 弃牌堆 + 手牌 + 消耗堆，类似「散射炮」）"),
     };
 
-    public static string SelectPileZh(string? v) => v switch
+    /// <summary>
+    /// V0.3.271：固定 Id 的「多选」字段（选牌来源 / 生成到 / 放到哪一摞 / 稀有度）统一用逗号分隔
+    /// （或旧值里的换行也一并认）。这些 Id 是英文枚举名，逗号永远不会出现在里面；
+    /// 逗号不会破坏 <c>// CET:...</c> 标记行。筛选范围 / 类型那边 Id 可能含任意用户文本，仍用换行。
+    /// </summary>
+    public static string[] SplitPileIds(string? raw) =>
+        (raw ?? "").Split(new[] { ',', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+
+    public static string JoinPileIds(IEnumerable<string?> raw) =>
+        string.Join(",", raw.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x!.Trim()).Distinct(StringComparer.Ordinal));
+
+    public static string SelectPileZh(string? v)
+    {
+        var ids = SplitPileIds(v);
+        if (ids.Length == 0) return SelectPileZhOne("Hand");
+        return string.Join("、", ids.Select(SelectPileZhOne));
+    }
+
+    private static string SelectPileZhOne(string v) => v switch
     {
         "Draw" => "抽牌堆",
         "Discard" => "弃牌堆",
@@ -1672,7 +1693,15 @@ public static class EffectCatalog
         new PileChoiceOption("Top", "牌顶（抽牌堆最上面）"),
     };
 
-    public static string PlacePileZh(string? v) => v switch
+    /// <summary>V0.3.271：「生成到」「放到哪一摞」改成可勾选多选后的候选（每个勾选的牌堆各放一份）。</summary>
+    public static IReadOnlyList<MultiSelectOption> SpawnToMultiChoices { get; } =
+        SpawnTargets.Select(o => new MultiSelectOption(o.Id, o.Display, false)).ToList();
+
+    public static IReadOnlyList<MultiSelectOption> PlaceToMultiChoices { get; } =
+        PlacePiles.Select(o => new MultiSelectOption(o.Id, o.Display, false)).ToList();
+
+    public static string PlacePileZh(string? v) => string.Join("、", SplitPileIds(v).Select(PlacePileZhOne));
+    private static string PlacePileZhOne(string v) => v switch
     {
         "Draw" => "抽牌堆",
         "Discard" => "弃牌堆",
@@ -1960,8 +1989,14 @@ public static class EffectCatalog
         return v.Trim();
     }
 
+    /// <summary>V0.3.271：筛选字段里属于「筛选类型」的固定卡牌类型 Id（其余都是「筛选范围」）。</summary>
+    public static bool IsSpawnTypeFilter(string? v) =>
+        (v ?? "").Trim() is "Attack" or "Skill" or "Power" or "Curse" or "Status" or "Quest";
+
     public static string SpawnFilterZh(string? v)
     {
+        var ids = SplitConditionSelection(v);
+        if (ids.Length > 1) return string.Join("、", ids.Select(SpawnFilterZh));
         if (IsKeywordFilter(v)) return KeywordFilterName(v);
         if (IsCardGroupFilter(v)) return CardGroupFilterName(null, v);
         if (IsCustomTagFilter(v)) return CustomTagFilterName(v);
@@ -1977,6 +2012,8 @@ public static class EffectCatalog
     /// </summary>
     public static string SpawnFilterZhFor(CharacterProfile? p, string? v)
     {
+        var ids = SplitConditionSelection(v);
+        if (ids.Length > 1) return string.Join("、", ids.Select(id => SpawnFilterZhFor(p, id)));
         if (IsKeywordFilter(v) && p is not null)
         {
             string? key = KeywordFilterKey(v);
@@ -2128,12 +2165,25 @@ public static class EffectCatalog
         new RarityOption("Rare", "稀有"),
     };
 
-    public static bool IsSpawnRarity(string? id) =>
-        string.IsNullOrWhiteSpace(id) || SpawnRarityOptions.Any(o => string.Equals(o.Id, id.Trim(), StringComparison.Ordinal));
+    /// <summary>V0.3.271：稀有度改成可勾选多选（空串「不限」互斥；组内 OR）。</summary>
+    public static IReadOnlyList<MultiSelectOption> SpawnRarityMultiChoices { get; } = new[]
+    {
+        new MultiSelectOption("", "不限", true),
+        new MultiSelectOption("Common", "普通", false),
+        new MultiSelectOption("Uncommon", "罕见", false),
+        new MultiSelectOption("Rare", "稀有", false),
+    };
 
-    public static string SpawnRarityZh(string? id) =>
-        SpawnRarityOptions.FirstOrDefault(o => string.Equals(o.Id, (id ?? "").Trim(), StringComparison.Ordinal))?.Display
-        ?? (string.IsNullOrWhiteSpace(id) ? "不限" : id!.Trim());
+    public static bool IsSpawnRarity(string? id) =>
+        SplitPileIds(id).All(x => SpawnRarityOptions.Any(o => string.Equals(o.Id, x, StringComparison.Ordinal)));
+
+    public static string SpawnRarityZh(string? id)
+    {
+        var ids = SplitPileIds(id);
+        if (ids.Length == 0) return "不限";
+        return string.Join("、", ids.Select(x =>
+            SpawnRarityOptions.FirstOrDefault(o => string.Equals(o.Id, x, StringComparison.Ordinal))?.Display ?? x));
+    }
 
     /// <summary>
     /// 「获得药水」（需求 ⑨）是「指定药水」还是「随机药水」。

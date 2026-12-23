@@ -490,7 +490,7 @@ public static class PowerTriggers
                 : $"获得 [blue]{n}[/blue] 瓶{EffectCatalog.FindPotionZh(e.PotionId)}",
             // 丢弃卡牌（状态触发器里用不了，但描述里还是要写对，不然界面会印出 Kind 原文）
             "DiscardCard" => $"{EffectCatalog.CardPickZh(e.CardPick)}丢弃 [blue]{n}[/blue] 张"
-                + (e.SelectPile == "Hand" ? "手牌" : $"（{EffectCatalog.SelectPileZh(e.SelectPile)}）牌"),
+                + (EffectCatalog.SplitPileIds(e.SelectPile) is ["Hand"] ? "手牌" : $"（{EffectCatalog.SelectPileZh(e.SelectPile)}）牌"),
             // 毒性爆发 / 大限已至：本体那两张牌的说明（大限已至用不了，但描述也要对）
             "Outbreak" => $"给予所有敌人 [blue]{n}[/blue] 层中毒，并立即触发中毒",
             "TimesUp" => "造成等于目标身上灾厄层数的伤害",

@@ -8102,8 +8102,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// 而「免费 / 仅本回合」这种差别只差一个方法名，反推很容易认错（而且老存档没有这些设置）。
     /// 标记一行写全，回读就一行读完。
     /// </summary>
-    internal static string SpawnMarker(EffectSpec e, bool withKind = false) =>
-        $"// CET:SpawnPick={e.SpawnPick} CET:SpawnFilter={(string.IsNullOrWhiteSpace(e.SpawnFilter) ? "-" : e.SpawnFilter)}"
+    internal static string SpawnMarker(EffectSpec e, bool withKind = false)
+    {
+        string filterMark = string.IsNullOrWhiteSpace(e.SpawnFilter) ? "-" : e.SpawnFilter;
+        // V0.3.271：筛选范围 / 类型改成多选后可以用换行分隔 —— // 标记行不能跨行，必须 URL 编码。
+        if (filterMark.IndexOfAny(new[] { '\n', '\r', ' ', '\t' }) >= 0)
+            filterMark = System.Uri.EscapeDataString(filterMark);
+        return $"// CET:SpawnPick={e.SpawnPick} CET:SpawnFilter={filterMark}"
         + $" CET:SpawnChoice={(int)Math.Max(1m, e.SpawnChoice)}"
         // V0.3.237：稀有度限定。默认（不限）不写，老存档标记行逐字不变。
         + (!string.IsNullOrWhiteSpace(e.SpawnRarity) ? $" CET:SpawnRarity={e.SpawnRarity.Trim()}" : "")
@@ -8120,7 +8125,20 @@ public static class ExtraResourceEnergyCounterDiagPatch
         + (e.SpawnChosen ? " CET:Chosen=1" : "")
         // V0.2.214：「只对这张卡（指定）」。只在设了的时候追加 —— 默认档标记行逐字不变（红线）。
         // 值原样写卡牌类名（本体卡是全名，带点号），回读时原样还原。
-        + (e.HasScopeCardId ? $" CET:OnlyCard={(e.ScopeCardId ?? "").Trim()}" : "");
+        + (e.HasScopeCardId ? $" CET:OnlyCard={(e.ScopeCardId ?? "").Trim()}" : "")
+        // V0.3.271：多目的地（生成卡牌）才写；单目的地仍从生成代码里的 PileType 反推（老标记逐字不变）。
+        + (e.Kind == "GenerateCard" && EffectCatalog.SplitPileIds(e.SpawnTo).Length > 1 ? $" CET:SpawnTo={e.SpawnTo}" : "")
+        // V0.3.271：多来源 / 全部牌堆的「自己选」走 FromSimpleGrid，源码里没有 FromCombatPile 可反推，
+        // 所以把 SelectPile 记进标记（单来源老输出保持不变）。
+        + (HasMultiplePileSelection(e) ? $" CET:Pile={e.SelectPile}" : "");
+    }
+
+    /// <summary>V0.3.271：来源多选 / 全部牌堆（旧单来源的 FromCombatPile 文本仍能反推，不写标记）。</summary>
+    private static bool HasMultiplePileSelection(EffectSpec e)
+    {
+        var ids = EffectCatalog.SplitPileIds(e.SelectPile);
+        return ids.Length > 1 || ids.Contains("All", StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// 「生成卡牌」。
@@ -8162,8 +8180,23 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // V0.3.170（用户问「生成卡牌的数量不支持 ThisCardExhaust 公式吗」）：
         // 写了「数值公式」时，张数在**打出那一刻**现算：调用方把现成的表达式传进来，这里包一层
         // 「钳到 ≥ 0 并取整」。null = 没写公式（走原来的固定数值 / X / 层数，老文本一个字不变）。
-        string? liveCountExpr = null)
+        string? liveCountExpr = null,
+        // V0.3.271：多个「生成到」目的地时，外层写一次标记、然后按目的地逐个递归生成（只覆盖本次落堆）。
+        string? spawnToOverride = null)
     {
+        var spawnDests = EffectCatalog.SplitPileIds(e.SpawnTo);
+        if (spawnToOverride is null && spawnDests.Length > 1)
+        {
+            if (withMarker) w.Line(SpawnMarker(e));
+            foreach (string dest in spawnDests)
+            {
+                w.Open("");
+                EmitGenerateCard(w, p, e, useX, countExpr, tempUpSource, playerExpr, withMarker: false,
+                    creatureExpr, withComment, playerArg, choiceExpr, countInto, liveCountExpr, spawnToOverride: dest);
+                w.Close();
+            }
+            return;
+        }
         // V0.3.158（用户报「生成卡牌时填 0 没用，生成几张抽几张」）：
         // 「一次生成行为只触发一次」以前只靠补丁记「这一批的第一张」—— 补丁打在**复数**入口
         // `AddGeneratedCardsToCombat` 上，可我们自己这条链为了「明确落堆」是**一张一张**调
@@ -8188,7 +8221,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string nC = liveCountExpr is not null
             ? "（按公式 " + (string.IsNullOrWhiteSpace(e.AmountFormulaText) ? "?" : e.AmountFormulaText) + "）"
             : CountComment(e, n);   // 注释里写人类可读的张数（升级后带上「升级后 N 张」）
-        string pile = e.SpawnToPile;
+        string pile = spawnToOverride ?? e.SpawnToPile;
         string? tempUp = e.SpawnUpgradedThisTurn ? "__tempUp" : null;
         if (withMarker) w.Line(SpawnMarker(e));
         if (!e.IsSpawnRandom)
@@ -8523,14 +8556,30 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 名单里如果含初始卡或多人卡，原来会原样被抽中。所以所有来源统一再加一层运行时筛选：
         //   · IsAllowedInRun：单人过滤 MultiplayerOnly、多人过滤 SingleplayerOnly（含 Blitz 限制）；
         //   · 不在角色初始牌组里：初始卡（哪怕被加进了自定义组 / 关键词组）不参与随机生成或变化。
-        // V0.3.237：随机生成的稀有度限定（不限 / 普通 / 罕见 / 稀有）。空串 = 不限。
-        string rarity = (e.SpawnRarity ?? "").Trim() switch
+        // V0.3.237：随机生成的稀有度限定（不限 / 普通 / 罕见 / 稀有）。V0.3.271：可多选（组内 OR）。
+        string rarity = "";
+        var rarityIds = EffectCatalog.SplitPileIds(e.SpawnRarity);
+        if (rarityIds.Length == 1)
         {
-            "Common" => " && c.Rarity == CardRarity.Common",
-            "Uncommon" => " && c.Rarity == CardRarity.Uncommon",
-            "Rare" => " && c.Rarity == CardRarity.Rare",
-            _ => "",
-        };
+            rarity = rarityIds[0] switch
+            {
+                "Common" => " && c.Rarity == CardRarity.Common",
+                "Uncommon" => " && c.Rarity == CardRarity.Uncommon",
+                "Rare" => " && c.Rarity == CardRarity.Rare",
+                _ => "",
+            };
+        }
+        else if (rarityIds.Length > 1)
+        {
+            var rterms = rarityIds.Select(id => id switch
+            {
+                "Common" => "c.Rarity == CardRarity.Common",
+                "Uncommon" => "c.Rarity == CardRarity.Uncommon",
+                "Rare" => "c.Rarity == CardRarity.Rare",
+                _ => null,
+            }).Where(x => x is not null).ToList();
+            if (rterms.Count > 0) rarity = " && (" + string.Join(" || ", rterms) + ")";
+        }
         string allowed = $"c => c.IsAllowedInRun({owner}.RunState) && !{owner}.Character.StartingDeck.Any(s => s.Id == c.Id){rarity}";
         // V0.3.260（TheDemon (8).json「组合拳无法生成卡牌」）：用户明确点名的自定义组 `Group:xxx`
         // 就是「我就要组里这几张」。他的「打防」组只含自己的初始打击 / 防御，V0.3.236 的统一
@@ -8538,18 +8587,36 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 只对自定义组放行（Keyword: / CustomTag: 组的牌是派生出来的，仍按 V0.3.236 排除初始牌），
         // 单/多人模式限制（IsAllowedInRun）与稀有度筛选继续保留。
         string allowedExplicitGroup = $"c => c.IsAllowedInRun({owner}.RunState){rarity}";
+        var ids = EffectCatalog.SplitConditionSelection(e.SpawnFilter).Where(id => id.Length > 0).ToList();
+        if (ids.Count <= 1)
+            return SpawnPoolExprForId(e, ids.Count == 0 ? "" : ids[0], p, owner, allowed, allowedExplicitGroup);
+        // V0.3.271：多选 = 先并集各筛选单项的候选池，再用组合谓词（类型组内 OR、范围组内 OR、两组 AND）筛。
+        var parts = ids.Select(id => SpawnPoolExprForId(e, id, p, owner, allowed, allowedExplicitGroup)).ToList();
+        string joined = parts[0];
+        foreach (string part in parts.Skip(1))
+            joined = $"({joined}).Concat({part})";
+        string union = $"({joined}).Distinct().ToList()";
+        return SpawnFilterCond(e.SpawnFilter, p, "c") is { } pred
+            ? $"{union}.Where(c => {pred}).ToList()"
+            : union;
+    }
+
+    /// <summary>V0.3.271：从 SpawnPoolExpr 拆出的「单条筛选 Id」卡池（老代码原样；空 = 全角色池）。</summary>
+    private static string SpawnPoolExprForId(EffectSpec e, string filterId, CharacterProfile? p, string owner,
+        string allowed, string allowedExplicitGroup)
+    {
         // 自定义关键词 / 组：直接列出那一组牌的类
-        if (EffectCatalog.IsCardCollectionFilter(e.SpawnFilter))
+        if (EffectCatalog.IsCardCollectionFilter(filterId))
         {
-            var group = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
+            var group = EffectCatalog.CardCollectionCards(p, filterId);
             if (group.Count == 0)
                 return "new List<CardModel>()";
             var kn = Naming.From(p!);
             return "(new List<CardModel> { " + string.Join(", ", group.Select(c => $"ModelDb.Card<{kn.CardClassName(p!, c)}>()")) + " })"
-                + $".Where({(EffectCatalog.IsCardGroupFilter(e.SpawnFilter) ? allowedExplicitGroup : allowed)}).ToList()";
+                + $".Where({(EffectCatalog.IsCardGroupFilter(filterId) ? allowedExplicitGroup : allowed)}).ToList()";
         }
         string charPool = $"{owner}.Character.CardPool.GetUnlockedCards({owner}.UnlockState, {owner}.RunState.CardMultiplayerConstraint)";
-        string filter = e.SpawnFilter switch
+        string filter = filterId switch
         {
             "Attack" => "c => c.Type == CardType.Attack",
             "Skill" => "c => c.Type == CardType.Skill",
@@ -8561,7 +8628,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             "Quest" => "c => c.Type == CardType.Quest",
             _ => "c => true",
         };
-        string extra = e.SpawnFilter switch
+        string extra = filterId switch
         {
             "Curse" => $"{charPool}.Concat(ModelDb.CardPool<CurseCardPool>().GetUnlockedCards({owner}.UnlockState, {owner}.RunState.CardMultiplayerConstraint))",
             "Status" => $"{charPool}.Concat(ModelDb.CardPool<StatusCardPool>().GetUnlockedCards({owner}.UnlockState, {owner}.RunState.CardMultiplayerConstraint))",
@@ -8588,15 +8655,20 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         if (p is null) return false;
         // V0.3.174：组 / 自定义关键词 / 自定义标签都是「生成期展开成名单」，都会绕过本体的战斗卡池过滤
-        if (!EffectCatalog.IsCardCollectionFilter(e.SpawnFilter)) return false;
-        var cards = EffectCatalog.CardCollectionCards(p, e.SpawnFilter);
-        if (cards.Count == 0) return false;
-        // 本体 FilterForCombat 会滤掉的稀有度（见 CardFactory.cs:159）；
-        // V0.3.212：自定义诅咒走 CurseSource，生成类固定 CanBeGeneratedInCombat => false，
-        // 所以「范围 = 只含诅咒的组」也会被本体整池滤空。必须和 Basic/Ancient/Event 一样绕开。
-        return cards.Any(c => c.Rarity is "Basic" or "Ancient" or "Event"
-            || string.Equals(c.CardType, "Curse", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(c.Rarity, "Curse", StringComparison.OrdinalIgnoreCase));
+        foreach (string id in EffectCatalog.SplitConditionSelection(e.SpawnFilter))
+        {
+            if (!EffectCatalog.IsCardCollectionFilter(id)) continue;
+            var cards = EffectCatalog.CardCollectionCards(p, id);
+            if (cards.Count == 0) continue;
+            // 本体 FilterForCombat 会滤掉的稀有度（见 CardFactory.cs:159）；
+            // V0.3.212：自定义诅咒走 CurseSource，生成类固定 CanBeGeneratedInCombat => false，
+            // 所以「范围 = 只含诅咒的组」也会被本体整池滤空。必须和 Basic/Ancient/Event 一样绕开。
+            if (cards.Any(c => c.Rarity is "Basic" or "Ancient" or "Event"
+                || string.Equals(c.CardType, "Curse", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.Rarity, "Curse", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -8625,6 +8697,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         // V0.2.176：提示语表达式也参数化（节点图那条链复用这一份实现，默认值 = 卡牌页老行为）。
         promptExpr ??= "base.SelectionScreenPrompt";
+        var placeDests = EffectCatalog.SplitPileIds(e.PlaceTo);
+        if (placeDests.Length > 1)
+        {
+            EmitPlaceCardToMany(w, p, e, useX, countExpr, selfExpr, playerExpr, cardSource, promptExpr);
+            return;
+        }
         string toPile = e.PlaceTo switch
         {
             "Draw" or "Top" => "PileType.Draw",
@@ -8681,10 +8759,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
             string prefs = SelectPrefsExpr(e, promptExpr, n, requireManualConfirmation: true);
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
                 w.Line($"var __place = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {prefs}, filter: {pred ?? "null"}, source: {cardSource ?? "this"})).ToList();");
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var __place = (await CardSelectCmd.FromCombatPile(choiceContext, {pileExpr}, {playerExpr}, {prefs}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                // V0.3.271：多选来源（或全部牌堆）用一个合并后的候选列表走 FromSimpleGrid，选牌界面看到的是所有来源并集。
+                w.Line($"var __place = (await CardSelectCmd.FromSimpleGrid(choiceContext, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList(), {playerExpr}, {prefs})).ToList();");
             w.Line($"if (__place.Count > 0) await CardPileCmd.Add(__place, {toPile}, {pos});");
             w.Close();
         }
@@ -8702,6 +8783,123 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
     }
 
+    /// <summary>
+    /// V0.3.271：放了多个目的地的「放置卡牌」——每个勾选的牌堆各放一份。
+    /// 原牌移到第一个目的地；其它目的地用 <c>CreateClone()</c> 复制同一张牌再入堆（总份数 = 数值 × 目的地数）。
+    /// 只选了 1 个目的地时走上面的旧路径（输出逐字不变）。
+    /// </summary>
+    private static void EmitPlaceCardToMany(CodeWriter w, CharacterProfile? p, EffectSpec e, bool useX,
+        string? countExpr, string? selfExpr, string playerExpr, string? cardSource, string promptExpr)
+    {
+        string[] dests = EffectCatalog.SplitPileIds(e.PlaceTo);
+        string PileOf(string dest) => dest switch
+        {
+            "Draw" or "Top" => "PileType.Draw",
+            "Discard" => "PileType.Discard",
+            "Exhaust" => "PileType.Exhaust",
+            _ => "PileType.Hand",
+        };
+        string PosOf(string dest) => dest == "Top" ? "CardPilePosition.Top" : "CardPilePosition.Bottom";
+        string PosArgOf(string dest) => dest == "Top" ? ", CardPilePosition.Top" : "";
+        string toZh = EffectCatalog.PlacePileZh(e.PlaceTo);
+        string? placeScopeMarker = CardScopeMarker(e);
+        if (placeScopeMarker is not null) w.Line(placeScopeMarker);
+        CountModeMarker(w, e);
+        w.Line(SelfContainedMarker(e));
+
+        if (!(useX && e.AmountIsXEffective) && e.Amount <= 0m)
+        {
+            if (selfExpr is null || string.Equals(selfExpr.Trim(), "null", StringComparison.Ordinal))
+            {
+                Warn(w, e, "（数值 0 = 这张牌自己：只有卡牌上有「这张牌」—— 遗物 / 药水请把数值填 ≥ 1）");
+                return;
+            }
+            w.Line($"// 把这张牌自己放到{toZh}（每个勾选的牌堆各一份：原牌进第一个，其余复制）");
+            w.Line($"await CardPileCmd.Add({selfExpr}, {PileOf(dests[0])}, {PosOf(dests[0])});");
+            for (int di = 1; di < dests.Length; di++)
+            {
+                string clone = $"__placeSelfCopy{di}";
+                w.Line($"CardModel {clone} = {selfExpr}.CreateClone();");
+                w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat({clone}, {PileOf(dests[di])}, {playerExpr}{PosArgOf(dests[di])});");
+            }
+            return;
+        }
+
+        string n = countExpr ?? (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
+        if (IsZeroCount(n)) { w.Line("// 张数 = 0：这条效果什么都不做（选 0 张会让本体的选择框一直等待 → 卡死）"); return; }
+        string nC = CountComment(e, n);
+        string pileZh = EffectCatalog.SelectPileZh(e.SelectPile);
+
+        void AddMany(string listVar)
+        {
+            w.Open($"if ({listVar}.Count > 0)");
+            w.Line($"await CardPileCmd.Add({listVar}, {PileOf(dests[0])}, {PosOf(dests[0])});");
+            for (int di = 1; di < dests.Length; di++)
+            {
+                w.Open($"foreach (CardModel __placeSrc{di} in {listVar})");
+                w.Line($"CardModel __placeCopy{di} = __placeSrc{di}.CreateClone();");
+                w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__placeCopy{di}, {PileOf(dests[di])}, {playerExpr}{PosArgOf(dests[di])});");
+                w.Close();
+            }
+            w.Close();
+        }
+        void AddOne(string cardVar)
+        {
+            w.Line($"await CardPileCmd.Add({cardVar}, {PileOf(dests[0])}, {PosOf(dests[0])});");
+            for (int di = 1; di < dests.Length; di++)
+            {
+                w.Line($"CardModel __placeOneCopy{di} = {cardVar}.CreateClone();");
+                w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__placeOneCopy{di}, {PileOf(dests[di])}, {playerExpr}{PosArgOf(dests[di])});");
+            }
+        }
+
+        string? pred = CardScopePredicate(e, p);
+        if (e.CountIsAll)
+        {
+            w.Line($"// 全部：把{pileZh}里符合条件的牌**全部**放到{toZh}{ScopeZhSuffix(e)}（不弹选牌界面；每个勾选牌堆各一份）");
+            w.Line($"var __place = {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList();");
+            AddMany("__place");
+        }
+        else if (e.CardPick == "Chosen" && !IsPileTop(e))
+        {
+            w.Line($"// 自己从{pileZh}选 {nC} 张放到{toZh}{ScopeZhSuffix(e)}（每个勾选牌堆各一份）");
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
+            string prefs = SelectPrefsExpr(e, promptExpr, n, requireManualConfirmation: true);
+            if (IsSingleOrdinaryPile(e, "Hand"))
+                w.Line($"var __place = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {prefs}, filter: {pred ?? "null"}, source: {cardSource ?? "this"})).ToList();");
+            else if (IsSingleOrdinaryPile(e))
+                w.Line($"var __place = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e, playerExpr)}, {playerExpr}, {prefs}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                w.Line($"var __place = (await CardSelectCmd.FromSimpleGrid(choiceContext, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList(), {playerExpr}, {prefs})).ToList();");
+            AddMany("__place");
+            w.Close();
+        }
+        else
+        {
+            string scope = CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr));
+            w.Line(IsPileTop(e)
+                ? $"// 从牌顶（抽牌堆最上面那张）拿 {nC} 张放到{toZh}（不用挑；每个勾选牌堆各一份）{ScopeZhSuffix(e)}"
+                : $"// 随机从{pileZh}拿 {nC} 张放到{toZh}（每个勾选牌堆各一份）{ScopeZhSuffix(e)}");
+            w.Open($"for (int __placeIdx = 0; __placeIdx < {n}; __placeIdx++)");
+            w.Line($"CardModel? __placeCard = {PickOne(e, $"{playerExpr}.RunState.Rng.CombatCardSelection.NextItem({scope})", $"{scope}.FirstOrDefault()")};");
+            w.Line("if (__placeCard is null) break;");
+            AddOne("__placeCard");
+            w.Close();
+        }
+    }
+
+    /// <summary>V0.3.271：这条效果勾选的选牌来源 Id（空 / 旧值 = 手牌；兼容逗号 / 换行）。</summary>
+    internal static string[] PileSelectionIds(EffectSpec e)
+    {
+        var ids = EffectCatalog.SplitPileIds(e.SelectPile);
+        return ids.Length == 0 ? new[] { "Hand" } : ids;
+    }
+
+    /// <summary>只勾了一个普通战斗牌堆（手牌 / 抽牌堆 / 弃牌堆 / 消耗牌堆）时，可以继续走旧的 FromCombatPile。</summary>
+    internal static bool IsSingleOrdinaryPile(EffectSpec e, string? requiredId = null) =>
+        PileSelectionIds(e) is [var id] && id is "Hand" or "Draw" or "Discard" or "Exhaust"
+        && (requiredId is null || id == requiredId);
+
     /// <summary>选牌用的那一摞牌（本体写法：PileType.X.GetPile(player)）。四摞都是战斗牌堆。</summary>
     private static string PileExpr(EffectSpec e, string player = "base.Owner") =>
         e.SelectPile switch
@@ -8717,10 +8915,31 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// <c>player.PlayerCombatState.AllCards</c>（抽牌堆 + 弃牌堆 + 手牌 + 消耗堆，类似本体「散射炮」扫四摞），
     /// 否则就是那一摞的 <c>.Cards</c>。单摞那几种生成的文本逐字不变。
     /// </summary>
-    private static string PileCardsExpr(EffectSpec e, string player = "base.Owner") =>
-        string.Equals(e.SelectPile, "All", StringComparison.Ordinal)
-            ? $"{player}.PlayerCombatState.AllCards"
-            : $"{PileExpr(e, player)}.Cards";
+    internal static string PileCardsExpr(EffectSpec e, string player = "base.Owner")
+    {
+        // 旧单值：逐字保持原输出（老生成结果 / 自检红线）。
+        if (string.Equals(e.SelectPile, "All", StringComparison.Ordinal))
+            return $"{player}.PlayerCombatState.AllCards";
+        if (IsSingleOrdinaryPile(e) || PileSelectionIds(e) is ["Top"])
+            return $"{PileExpr(e, player)}.Cards";
+
+        // V0.3.271：多来源 = 各来源牌表合并去重（OR）。Top 只取抽牌堆顶一张。
+        var ids = PileSelectionIds(e);
+        if (ids.Contains("All", StringComparer.Ordinal))
+            return $"{player}.PlayerCombatState.AllCards";
+        var parts = ids.Select(id => id switch
+        {
+            "Draw" => $"PileType.Draw.GetPile({player}).Cards",
+            "Discard" => $"PileType.Discard.GetPile({player}).Cards",
+            "Exhaust" => $"PileType.Exhaust.GetPile({player}).Cards",
+            "Top" => $"PileType.Draw.GetPile({player}).Cards.Take(1)",
+            _ => $"PileType.Hand.GetPile({player}).Cards",
+        }).ToList();
+        string joined = parts[0];
+        foreach (string part in parts.Skip(1))
+            joined = $"({joined}).Concat({part})";
+        return $"({joined}).Distinct()";
+    }
 
     /// <summary>
     /// 「牌顶」（用户要求：选牌 / 取牌方式里多一个「牌顶」）：抽牌堆**最上面那张** —— 直接拿走，
@@ -8728,7 +8947,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// 本体抽牌堆的 <c>Cards</c> 是「顶在前」（本体的「预见 Scry」取的就是前 N 个），所以
     /// <c>PileExpr</c> 在 Top 这一档给的就是抽牌堆，取法只要把「随机抓一张」换成「拿最上面那张」。
     /// </summary>
-    public static bool IsPileTop(EffectSpec e) => string.Equals(e.SelectPile, "Top", StringComparison.Ordinal);
+    public static bool IsPileTop(EffectSpec e) => PileSelectionIds(e) is ["Top"];
 
     /// <summary>按「是不是牌顶那一档」在两种取法之间选一个（随机抓一张 / 拿最上面那张）。</summary>
     private static string PickOne(EffectSpec e, string randomExpr, string topExpr) =>
@@ -8796,7 +9015,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (e.UsesTransformPick) return null;
         // V0.2.214：「只对这张卡（指定）」（ScopeCardId）和「范围界定」（类型 / 组，SpawnFilter）是**与**的关系。
         // 只有一处非空时输出和以前一模一样（老存档逐字不变，红线）。
-        string? byKind = e.HasCardScope ? ScopeCondForFilter(e.SpawnFilter, p) : null;
+        string? byKind = e.HasCardScope ? SpawnFilterCond(e.SpawnFilter, p) : null;
         string? card = OnlyCardCond(e, p);
         if (card is null) return byKind;
         if (byKind is null) return card;
@@ -8935,6 +9154,40 @@ public static class ExtraResourceEnergyCounterDiagPatch
         };
     }
 
+    /// <summary>
+    /// V0.3.271：通用「筛选范围 + 筛选类型」多选的组合谓词。
+    /// 筛选类型（攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务）组内 OR、筛选范围（关键词 / 标签 / 组）组内 OR，
+    /// 两组之间 AND。只选一项时文本与旧 ScopeCondForFilter 相同（老存档保持原样）。
+    /// </summary>
+    internal static string? SpawnFilterCond(string? raw, CharacterProfile? p, string var = "c")
+    {
+        var ids = EffectCatalog.SplitConditionSelection(raw).Where(x => x.Length > 0).ToList();
+        if (ids.Count == 0) return null;
+        var typeTerms = new List<string>();
+        var scopeTerms = new List<string>();
+        foreach (string id in ids)
+        {
+            if (EffectCatalog.IsSpawnTypeFilter(id))
+            {
+                typeTerms.Add(ScopeCondForFilter(id, p, var) ?? "false");
+                continue;
+            }
+            string? cond;
+            if (EffectCatalog.NormalizeVanillaKeyword(id) is { } kw)
+                cond = $"{var}.Keywords.Contains(CardKeyword.{kw})";
+            else
+                cond = KeywordScopeCond(p, id, var, nullSafe: true);
+            scopeTerms.Add(cond ?? "false");
+        }
+        string? types = typeTerms.Count == 0 ? null
+            : typeTerms.Count == 1 ? typeTerms[0] : "(" + string.Join(") || (", typeTerms) + ")";
+        string? scopes = scopeTerms.Count == 0 ? null
+            : scopeTerms.Count == 1 ? scopeTerms[0] : "(" + string.Join(") || (", scopeTerms) + ")";
+        if (types is null) return scopes;
+        if (scopes is null) return types;
+        return $"({types}) && ({scopes})";
+    }
+
     /// <summary>范围界定的谓词（<c>c =&gt; …</c>）；没设范围返回 null（给 CardSelectCmd 的 filter 参数用）。</summary>
     internal static string? CardScopePredicate(EffectSpec e, CharacterProfile? p)
     {
@@ -8958,7 +9211,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// 只有**真的设了范围**才写：这样「范围为空」的老配置生成出来的文本与旧版逐字一致（回归由自检钉死）。
     /// 「生成 / 变化 / 全局加牌」那几种本来就有标记行（<see cref="EffectSpec.UsesSpawnOptions"/>），不重复写。
     /// </summary>
-    private static bool NeedsCardScopeMarker(EffectSpec e) => e.HasCardSourceFilter && !e.UsesSpawnOptions;
+    private static bool NeedsCardScopeMarker(EffectSpec e) =>
+        (e.HasCardSourceFilter && !e.UsesSpawnOptions) || HasMultiplePileSelection(e);
 
     /// <summary>范围界定的标记行（只有 <see cref="NeedsCardScopeMarker"/> 为真时才写）。</summary>
     private static string? CardScopeMarker(EffectSpec e) =>
@@ -9033,7 +9287,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line($"// 自己从{pileZh}选 {CountZh(e, nC)} 张消耗{ScopeZhSuffix(e)}");
             // V0.3.194：从战斗牌堆选牌统一加「空堆跳过 + 强制弹窗」（联机选牌要同步；详见 CopyCard）。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e))}.Any())");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
             {
                 // 「恰好 N 张」那条路**逐字不变**（老存档的回归红线）；只有 UpTo / Any 才多带两个实参
                 string handPrefs = e.CountMode == CountModes.Exact
@@ -9041,8 +9295,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     : $"new CardSelectorPrefs(CardSelectorPrefs.ExhaustSelectionPrompt, minCount: 0, maxCount: {RangeN(e, n)})";
                 w.Line($"var toExhaust = (await CardSelectCmd.FromHand(context: choiceContext, player: base.Owner, prefs: {handPrefs}, filter: {pred ?? "null"}, source: this)).ToList();");
             }
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var toExhaust = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.ExhaustSelectionPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                // V0.3.271：多个选牌来源合并后走 FromSimpleGrid（旧单来源路径逐字不变）。
+                w.Line($"var toExhaust = (await CardSelectCmd.FromSimpleGrid(choiceContext, {CardScopeFiltered(e, p, PileCardsExpr(e))}.ToList(), base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.ExhaustSelectionPrompt", n, requireManualConfirmation: true)})).ToList();");
             bool batchAll2 = p is not null && GenBatchGen.NeedsExhaustBatch(p);
             if (batchAll2) w.Line(GenBatchGen.BatchBeginLine(p!));
             if (countInto is null)
@@ -9131,7 +9388,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line($"// 自己从{pileZh}选 {CountZh(e, nC)} 张丢弃{ScopeZhSuffix(e)}");
             // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e))}.Any())");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
             {
                 // 「恰好 N 张」那条路**逐字不变**；只有 UpTo / Any 才多带两个实参
                 string handPrefs = e.CountMode == CountModes.Exact
@@ -9139,8 +9396,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     : $"new CardSelectorPrefs(CardSelectorPrefs.DiscardSelectionPrompt, minCount: 0, maxCount: {RangeN(e, n)})";
                 w.Line($"var toDiscard = (await CardSelectCmd.FromHandForDiscard(choiceContext, base.Owner, {handPrefs}, {pred ?? "null"}, this)).ToList();");
             }
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var toDiscard = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.DiscardSelectionPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                w.Line($"var toDiscard = (await CardSelectCmd.FromSimpleGrid(choiceContext, {CardScopeFiltered(e, p, PileCardsExpr(e))}.ToList(), base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.DiscardSelectionPrompt", n, requireManualConfirmation: true)})).ToList();");
             CountMany(w, "await CardCmd.Discard(choiceContext, toDiscard);", "toDiscard", countInto);
             w.Close();
         }
@@ -9227,10 +9486,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string filterArg = $"c => {replayCond}";
             // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Where({filterArg}).Any())");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
                 w.Line($"var __replayFrom = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want, requireManualConfirmation: true)}, filter: {filterArg}, source: {sourceExpr})).ToList();");
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var __replayFrom = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want, requireManualConfirmation: true)}, {filterArg})).ToList();");
+            else
+                w.Line($"var __replayFrom = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Where({filterArg}).ToList(), {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", want, requireManualConfirmation: true)})).ToList();");
             w.Open("foreach (CardModel __replayCard in __replayFrom)");
             w.Line($"__replayCard.BaseReplayCount += {timesExpr};   // 本体：重放 N 次 = 打出去时连着打 N+1 次");
             w.Close();
@@ -9401,10 +9662,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // V0.3.194：空堆不发起选牌（否则队友等不到选牌消息）；只剩 1 张也强制弹窗。
             w.Line("var __tePicks = new List<CardModel>();   // 空堆时保持空列表（联机两端一起跳过）");
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
                 w.Line($"__tePicks = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"__tePicks = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                w.Line($"__tePicks = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList(), {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)})).ToList();");
             w.Close();
         }
         else
@@ -9539,11 +9802,36 @@ public static class ExtraResourceEnergyCounterDiagPatch
     internal static void EmitCopySelfPublic(CodeWriter w, CharacterProfile? p, EffectSpec e, string selfExpr,
         string playerExpr, string creatureExpr, string? tempUpVar = null)
     {
-        var (destPile, destPos, destZh) = CopyDest(e);
         int copies = Math.Max(1, Math.Min(20, e.Copies));
         string copiesExpr = CountFormulaExpr(_formulaOwner, e, "Copies", out _) is { } cf
             ? $"(int)System.Math.Clamp({cf}, 0m, 20m)"
             : copies.ToString();
+        string[] destIds = EffectCatalog.SplitPileIds(e.PlaceTo);
+        if (destIds.Length == 0) destIds = new[] { "Hand" };
+        if (destIds.Length > 1)
+        {
+            // V0.3.271：多个目的地，各按份数复制一份（总份数 = 份数 × 目的地数）。
+            w.Line($"// 数值 0 = 这张牌自己：每个勾选的目的地各复制 {copiesExpr} 份");
+            for (int di = 0; di < destIds.Length; di++)
+            {
+                string dest = destIds[di];
+                string multiPile = dest switch
+                {
+                    "Draw" or "Top" => "PileType.Draw",
+                    "Discard" => "PileType.Discard",
+                    "Exhaust" => "PileType.Exhaust",
+                    _ => "PileType.Hand",
+                };
+                string multiPos = dest == "Top" ? ", CardPilePosition.Top" : "";
+                w.Open($"for (int __copyIdx{di} = 0; __copyIdx{di} < {copiesExpr}; __copyIdx{di}++)");
+                w.Line($"CardModel __selfClone{di} = {selfExpr}.CreateClone();");
+                EmitSpawnModifiers(w, e, $"__selfClone{di}", tempUpVar, p, playerExpr, creatureExpr);
+                w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat(__selfClone{di}, {multiPile}, {playerExpr}{multiPos});");
+                w.Close();
+            }
+            return;
+        }
+        var (destPile, destPos, destZh) = CopyDest(e);
         w.Line($"// 数值 0 = 这张牌自己：把它本身复制 {copiesExpr} 份，放进{destZh}");
         w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
         w.Line($"CardModel __selfClone = {selfExpr}.CreateClone();");
@@ -9553,8 +9841,14 @@ public static class ExtraResourceEnergyCounterDiagPatch
     }
 
     private static void EmitCopyCard(CodeWriter w, CharacterProfile? p, EffectSpec e, bool useX = false, string? countExpr = null,
-        string playerExpr = "base.Owner", string creatureExpr = "base.Owner.Creature", string sourceExpr = "this")
+        string playerExpr = "base.Owner", string creatureExpr = "base.Owner.Creature", string sourceExpr = "this",
+        string choiceExpr = "choiceContext", string? tempUpVarOverride = null)
     {
+        if (EffectCatalog.SplitPileIds(e.PlaceTo).Length > 1)
+        {
+            EmitCopyCardToMany(w, p, e, useX, countExpr, playerExpr, creatureExpr, sourceExpr, choiceExpr, tempUpVarOverride);
+            return;
+        }
         string n = countExpr ?? (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
         // V0.2.286（用户报「猩红创痕：变化效果数值给 0 会卡死」）：张数是**字面 0** 时整条跳过。
         // 本体 CardSelectorPrefs(提示, 0) 的选择界面会一直等一个不可能成立的确认 → 表现为卡死。
@@ -9572,11 +9866,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 都靠它回读。默认档（没范围界定、没有附加处理）**一个字符都不写** —— 生成代码与旧版逐字一致。
         // 为什么放在 SelfContainedMarker 之前：回读时它先把 pendingSpawn 存下来，
         // 下一行的 CET:Effect=CopyCard 造出那条效果时才会把这几个设置配上（见 ProjectRecovery 的 Done）。
-        if (e.HasCardSourceFilter || e.HasSpawnModifier) w.Line(SpawnMarker(e, withKind: true));
+        if (e.HasCardSourceFilter || e.HasSpawnModifier || HasMultiplePileSelection(e)) w.Line(SpawnMarker(e, withKind: true));
         CountModeMarker(w, e);
         w.Line(SelfContainedMarker(e));
         // 「仅本回合升级」要先把那个「回合结束降回来」的状态挂上（和生成卡牌同一套，只挂一次）
-        string? tempUp = e.SpawnUpgradedThisTurn ? "__tempUp" : null;
+        string? tempUp = e.SpawnUpgradedThisTurn ? (tempUpVarOverride ?? "__tempUp") : null;
         if (tempUp is not null) EmitTempUpgradePowerApply(w, tempUp, sourceExpr, creatureExpr);
         // V0.2.226（用户要求「复制效果能够复制自己」）：数值 0 = 这张牌自己 —— 把它本身复制 N 份。
         // 只有「有这张牌」的上下文做得到（卡牌 / 卡牌的锻造图）；遗物 / 药水 / 状态那边 sourceExpr 是 null。
@@ -9616,10 +9910,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
             //   · 空堆（按范围筛完也是空）→ 直接跳过，不发起选择（否则队友等不到选牌消息）；
             //   · 只剩 1 张 → RequireManualConfirmation 强制弹窗，选牌结果才会同步给队友。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
-            if (e.SelectPile == "Hand")
-                w.Line($"var __copyFrom = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
+            if (IsSingleOrdinaryPile(e, "Hand"))
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
+            else if (IsSingleOrdinaryPile(e))
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
             else
-                w.Line($"var __copyFrom = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList(), {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)})).ToList();");
             w.Open("foreach (CardModel __src in __copyFrom)");
             w.Open($"for (int __copyIdx = 0; __copyIdx < {copiesExpr}; __copyIdx++)");
             w.Line("CardModel __clone = __src.CreateClone();");
@@ -9646,6 +9942,103 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Close();
         }
     }
+
+    /// <summary>
+    /// V0.3.271：复制卡牌选了多个「放到哪一摞」——每个勾选的目的地各按「复制的份数」复制一份
+    /// （总份数 = 份数 × 目的地数）。原单目的地函数逐字保留，这里只处理多目的地。
+    /// </summary>
+    private static void EmitCopyCardToMany(CodeWriter w, CharacterProfile? p, EffectSpec e, bool useX,
+        string? countExpr, string playerExpr, string creatureExpr, string sourceExpr, string choiceExpr,
+        string? tempUpVarOverride)
+    {
+        string n = countExpr ?? (useX && e.AmountIsXEffective ? XVar : Math.Max(1, (int)e.Amount).ToString());
+        if (IsZeroCount(n)) { w.Line("// 张数 = 0：这条效果什么都不做（选 0 张会让本体的选择框一直等待 → 卡死）"); return; }
+        string nC = CountComment(e, n);
+        int copies = Math.Max(1, Math.Min(20, e.Copies));
+        string copiesExpr = CountFormulaExpr(_formulaOwner, e, "Copies", out _) is { } cf
+            ? $"(int)System.Math.Clamp({cf}, 0m, 20m)" : copies.ToString();
+        string pileZh = EffectCatalog.SelectPileZh(e.SelectPile);
+        string[] dests = EffectCatalog.SplitPileIds(e.PlaceTo);
+        string DestPile(int di) => dests[di] switch
+        {
+            "Draw" or "Top" => "PileType.Draw",
+            "Discard" => "PileType.Discard",
+            "Exhaust" => "PileType.Exhaust",
+            _ => "PileType.Hand",
+        };
+        string DestPosArg(int di) => dests[di] == "Top" ? ", CardPilePosition.Top" : "";
+        string destZh = EffectCatalog.PlacePileZh(e.PlaceTo);
+        if (e.HasCardSourceFilter || e.HasSpawnModifier || HasMultiplePileSelection(e)) w.Line(SpawnMarker(e, withKind: true));
+        CountModeMarker(w, e);
+        w.Line(SelfContainedMarker(e));
+        string? tempUp = e.SpawnUpgradedThisTurn ? (tempUpVarOverride ?? "__tempUp") : null;
+        if (tempUp is not null) EmitTempUpgradePowerApply(w, tempUp, sourceExpr, creatureExpr);
+
+        void EmitCopies(string srcVar, int di)
+        {
+            string idx = $"__copyIdx{di}";
+            string clone = $"__clone{di}";
+            w.Open($"for (int {idx} = 0; {idx} < {copiesExpr}; {idx}++)");
+            w.Line($"CardModel {clone} = {srcVar}.CreateClone();");
+            EmitSpawnModifiers(w, e, clone, tempUp, p, playerExpr, creatureExpr);
+            w.Line($"await ForgeGeneratedCardPileCount.AddGeneratedCardToCombat({clone}, {DestPile(di)}, {playerExpr}{DestPosArg(di)});");
+            w.Close();
+        }
+
+        if (AmountZeroIsSelf(e))
+        {
+            if (string.Equals(sourceExpr, "null", StringComparison.Ordinal))
+            {
+                Warn(w, e, "（数值 0 = 这张牌自己，只有卡牌上有「这张牌」—— 请改成 ≥ 1 张）");
+                return;
+            }
+            w.Line($"// 数值 0 = 这张牌自己：每个勾选的目的地各复制 {copiesExpr} 份，放进{destZh}");
+            for (int di = 0; di < dests.Length; di++) EmitCopies(sourceExpr, di);
+            return;
+        }
+
+        string? pred = CardScopePredicate(e, p);
+        if (e.CountIsAll)
+        {
+            w.Line($"// 全部：把{pileZh}里符合条件的牌**每一张**都复制 {copiesExpr} 份，复制出来的放进{destZh}{ScopeZhSuffix(e)}（每个目的地各一份）");
+            w.Open($"foreach (CardModel __src in {CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}")}.ToList())");
+            for (int di = 0; di < dests.Length; di++) EmitCopies("__src", di);
+            w.Close();
+            return;
+        }
+        if (e.CardPick == "Chosen" && !IsPileTop(e))
+        {
+            w.Line($"// 自己从{pileZh}选 {nC} 张复制，每张 {copiesExpr} 份，复制出来的放进{destZh}（每个目的地各一份）{ScopeZhSuffix(e)}");
+            w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
+            if (IsSingleOrdinaryPile(e, "Hand"))
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
+            else if (IsSingleOrdinaryPile(e))
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                w.Line($"var __copyFrom = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList(), {playerExpr}, {SelectPrefsExpr(e, "base.SelectionScreenPrompt", n, requireManualConfirmation: true)})).ToList();");
+            w.Open("foreach (CardModel __src in __copyFrom)");
+            for (int di = 0; di < dests.Length; di++) EmitCopies("__src", di);
+            w.Close();
+            w.Close();
+        }
+        else
+        {
+            string copyScope = CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}");
+            w.Line(IsPileTop(e)
+                ? $"// 从牌顶（抽牌堆最上面那张）拿 {nC} 张复制，每张 {copiesExpr} 份，复制出来的放进{destZh}（不用挑）{ScopeZhSuffix(e)}"
+                : $"// 随机从{pileZh}拿 {nC} 张复制，每张 {copiesExpr} 份，复制出来的放进{destZh}{ScopeZhSuffix(e)}");
+            w.Open($"for (int __copyPickIdx = 0; __copyPickIdx < {n}; __copyPickIdx++)");
+            w.Line($"CardModel? __src = {PickOne(e, $"{playerExpr}.RunState.Rng.CombatCardSelection.NextItem({copyScope})", $"{copyScope}.FirstOrDefault()")};");
+            w.Line("if (__src is null) break;");
+            for (int di = 0; di < dests.Length; di++) EmitCopies("__src", di);
+            w.Close();
+        }
+    }
+
+    /// <summary>V0.3.271：锻造图多目的地 CopyCard 走同一份多目的地实现（选择上下文可由锻造传进来）。</summary>
+    internal static void EmitCopyCardPublic(CodeWriter w, CharacterProfile? p, EffectSpec e, string countExpr,
+        string playerExpr, string creatureExpr, string sourceExpr, string choiceExpr, string? tempUpVar = null) =>
+        EmitCopyCard(w, p, e, useX: false, countExpr: countExpr, playerExpr, creatureExpr, sourceExpr, choiceExpr, tempUpVar);
 
     /// <summary>
     /// 升级卡牌（用户要求的新效果）：从手牌 / 抽牌堆 / 弃牌堆里挑 N 张升级。
@@ -9712,7 +10105,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             w.Line($"// 自己从{pileZh}选 {CountZh(e, nC)} 张升级（只列能升级的牌）{ScopeZhSuffix(e)}");
             // V0.3.194：空堆 / 只剩 1 张时的联机选牌同步模板。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e))}.Where(c => {upgradableCond}).Any())");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
             {
                 // 「恰好 N 张」那条路**逐字不变**；只有 UpTo / Any 才多带两个实参
                 string handPrefs = e.CountMode == CountModes.Exact
@@ -9720,8 +10113,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     : $"new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, minCount: 0, maxCount: {RangeN(e, n)})";
                 w.Line($"var toUpgrade = (await CardSelectCmd.FromHand(choiceContext, base.Owner, {handPrefs}, c => {upgradableCond}, this)).ToList();");
             }
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var toUpgrade = (await CardSelectCmd.FromCombatPile(choiceContext, {PileExpr(e)}, base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.UpgradeSelectionPrompt", n, requireManualConfirmation: true)}, c => {upgradableCond})).ToList();");
+            else
+                w.Line($"var toUpgrade = (await CardSelectCmd.FromSimpleGrid(choiceContext, {CardScopeFiltered(e, p, PileCardsExpr(e))}.Where(c => {upgradableCond}).ToList(), base.Owner, {SelectPrefsExpr(e, "CardSelectorPrefs.UpgradeSelectionPrompt", n, requireManualConfirmation: true)})).ToList();");
             w.Line("foreach (CardModel c in toUpgrade) CardCmd.Upgrade(c);");
             w.Close();
         }
@@ -10099,8 +10494,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 回读用：这两栏是生成期折成显式条件的，从源码反推不回来（和 CET:PlaceTo 同一个理由）。
         // 值原样写（范围 Id 可能是 `Keyword:XXX` / `Group:xxxx`，指定卡是本体卡的**全名**含点号），
         // 所以不能过 Lit.Identifier（会把冒号 / 点号吃掉、回读出来的配置就废了）。
+        string changePickMark = e.HasScopeCardId ? "" : (e.TransformPick ?? "").Trim();
+        // V0.3.271：变化哪些牌改成「筛选范围 + 筛选类型」多选 → 换行串必须 URL 编码，不能把标记行拆成多行。
+        if (changePickMark.Contains('\n')) changePickMark = System.Uri.EscapeDataString(changePickMark);
         if (e.HasTransformSourceFilter)
-            w.Line($"// CET:ChangePick={(e.HasScopeCardId ? "" : (e.TransformPick ?? "").Trim())}"
+            w.Line($"// CET:ChangePick={changePickMark}"
                 + $" CET:ChangeCard={(e.HasScopeCardId ? (e.ScopeCardId ?? "").Trim() : "")}");
         bool randomSpawn = e.IsSpawnRandom;
         if (randomSpawn) w.Line($"var __transformPool = {SpawnPoolExpr(e, p, playerExpr)};   // 变化范围：{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}");
@@ -10144,10 +10542,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
                     ? $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Any()"
                     : $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Where({srcFilterArg}).Any()";
                 w.Open($"if ({trGuard1})");
-                if (e.SelectPile == "Hand")
+                if (IsSingleOrdinaryPile(e, "Hand"))
                     w.Line($"var toTransform = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}, filter: {srcFilterArg ?? "null"}, source: {sourceExpr})).ToList();");
-                else
+                else if (IsSingleOrdinaryPile(e))
                     w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
+                else
+                    w.Line($"var toTransform = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.ToList(), {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)})).ToList();");
                 w.Open("foreach (CardModel c in toTransform)");
                 BatchBegin();
                 EmitTransformBody(w, e, "c", null, false, tempUp, p, playerExpr, creatureExpr, combatStateExpr, "__trPick", countInto);
@@ -10191,10 +10591,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 ? $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Any()"
                 : $"{SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.Where({srcFilterArg}).Any()";
             w.Open($"if ({trGuard2})");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
                 w.Line($"var toTransform = (await CardSelectCmd.FromHand(context: {choiceExpr}, player: {playerExpr}, prefs: {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}, filter: {srcFilterArg ?? "null"}, source: {sourceExpr})).ToList();");
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var toTransform = (await CardSelectCmd.FromCombatPile({choiceExpr}, {PileExpr(e, playerExpr)}, {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)}{(srcFilterArg is null ? "" : ", " + srcFilterArg)})).ToList();");
+            else
+                w.Line($"var toTransform = (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {SrcPile(CardScopeFiltered(e, p, $"{PileCardsExpr(e, playerExpr)}"))}.ToList(), {playerExpr}, {SelectPrefsExpr(e, "CardSelectorPrefs.TransformSelectionPrompt", n, requireManualConfirmation: true)})).ToList();");
             w.Line("foreach (CardModel c in toTransform)");
             w.Open("");
             BatchBegin();
@@ -10242,7 +10644,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         string pick = (e.TransformPick ?? "").Trim();
         if (pick.Length == 0) return null;
-        string? cond = ScopeCondForFilter(pick, p);
+        // V0.3.271：变化哪些牌也拆成「筛选范围 + 筛选类型」多选（组内 OR、组间 AND）。
+        string? cond = SpawnFilterCond(pick, p, "c");
         return cond is null ? null : $"c => {cond}";
     }
 
@@ -13507,7 +13910,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 // 生成类：类名里带「种类 + 那张卡 + 随机范围 + 张数变量」，去重键要跟着带上，
                 // 否则两张「生成不同卡」的牌会合成一个类（后写的覆盖前写的）。
                 string key = "S:" + e.Kind + "|" + (e.SpawnCardId ?? "") + "|" + (e.SpawnFilter ?? "") + "|"
-                    + (e.IsSpawnRandom ? "r" : "f") + "|" + e.SpawnChoice + "|" + e.SpawnToPile + "|" + (e.HasSpawnModifier ? "m" : "")
+                    + (e.IsSpawnRandom ? "r" : "f") + "|" + e.SpawnChoice + "|" + e.SpawnTo + "|" + (e.HasSpawnModifier ? "m" : "")
                     + (e.AmountIsXEffective ? "|X" : "");
                 if (seen.Add(key)) yield return e;
             }
@@ -13700,27 +14103,18 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string playerExpr = "base.Owner", string sourceExpr = "this", string choiceExpr = "choiceContext")
     {
         var n = Naming.From(p);
-        string scope = (e.SpawnFilter ?? "").Trim();
-        // 内置那几档 → 运行时字符串；组 / 自定义关键词组 → 生成期展开成 Id 名单
-        string scopeKind = scope switch
-        {
-            "Attack" => "Attack",
-            "Skill" => "Skill",
-            "Power" => "Power",
-            "Curse" => "Curse",
-            "Status" => "Status",
-            "Quest" => "Quest",
-            _ => "",
-        };
+        // V0.3.271：筛选类型（组内 OR）+ 筛选范围（组内 OR），两组 AND；范围可以含关键词 / 标签 / 组。
+        var sfIds = EffectCatalog.SplitConditionSelection(e.SpawnFilter).Where(id => id.Length > 0).ToList();
+        var typeKinds = new List<string>();
+        var ids = new List<string>();
+        var keywords = new List<string>();
         // V0.3.171（用户报「勾了只针对某张卡，结果所有牌都减费」）：
         // 「只对这张卡（指定）」以前**完全没读** —— 生成的是「范围界定」那一档（组 / 类别），
         // 于是组里的每张牌都减费。现在只对这张卡优先：Id 名单只放这一张（含它的初始副本），
         // 并按「指定卡」那一档生成的卡类名解析（本体卡写全名）。
         string onlyCard = (e.ScopeCardId ?? "").Trim();
-        var ids = new List<string>();
         if (onlyCard.Length > 0)
         {
-            scopeKind = "";
             string bare = onlyCard;
             int dot = bare.LastIndexOf('.');
             if (dot >= 0) bare = bare[(dot + 1)..];
@@ -13745,21 +14139,30 @@ public static class ExtraResourceEnergyCounterDiagPatch
             foreach (string cls in names.Distinct(StringComparer.Ordinal))
                 ids.Add($"ModelDb.Card<{CardTypeExpr(p, cls)}>().Id");
         }
-        else if (scopeKind.Length == 0 && scope.Length > 0)
+        else
         {
-            var cards = EffectCatalog.CardCollectionCards(p, scope);
-            foreach (var c in cards)
-                ids.Add($"ModelDb.Card<{n.CardClassName(p, c)}>().Id");
+            foreach (string fid in sfIds)
+            {
+                if (EffectCatalog.IsSpawnTypeFilter(fid)) { typeKinds.Add(fid); continue; }
+                if (EffectCatalog.NormalizeVanillaKeyword(fid) is { } kw) { keywords.Add(kw); continue; }
+                foreach (var c in EffectCatalog.CardCollectionCards(p, fid))
+                    ids.Add($"ModelDb.Card<{n.CardClassName(p, c)}>().Id");
+            }
         }
+        ids = ids.Distinct(StringComparer.Ordinal).ToList();
+        keywords = keywords.Distinct(StringComparer.Ordinal).ToList();
+        string scopeKind = string.Join(",", typeKinds.Distinct(StringComparer.Ordinal));
         string idsInner = string.Join(", ", ids);
         string idsLit = ids.Count == 0 ? "System.Array.Empty<ModelId>()" : "new ModelId[] { " + idsInner + " }";
+        string keywordsLit = keywords.Count == 0 ? "System.Array.Empty<string>()"
+            : "new string[] { " + string.Join(", ", keywords.Select(Lit.Str)) + " }";
         // ⚠ 用**效果上填的固定数值**，不要用 amt（那是 DynamicVars 取值的表达式 —— 这个效果种类没有
         // 对应的计算变量，取出来是 KeyNotFound / 永远是 0）。
         string reduceExpr = e.Amount.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "m";
         w.Line(SelfContainedMarker(e));
         if (onlyCard.Length > 0)
             w.Line($"// 只对这张卡：{onlyCard}（勾了「只对这张卡」时「范围界定」不生效）");
-        w.Line($"await PowerCmd.Apply({choiceExpr}, {n.CostDownPowerClass}.Create({reduceExpr}, {Lit.Str(scopeKind)}, {idsLit}, {(e.CostDownThisTurn ? "true" : "false")}), "
+        w.Line($"await PowerCmd.Apply({choiceExpr}, {n.CostDownPowerClass}.Create({reduceExpr}, {Lit.Str(scopeKind)}, {idsLit}, {keywordsLit}, {(e.CostDownThisTurn ? "true" : "false")}), "
             + $"{playerExpr}.Creature, 1m, {playerExpr}.Creature, {sourceExpr});   // 减少卡牌费用（{(e.CostDownThisTurn ? "只持续本回合" : "本场战斗有效")}）");
     }
 
@@ -13802,42 +14205,53 @@ public static class ExtraResourceEnergyCounterDiagPatch
          .Line("/// <summary>减几费；0 = 直接变成 0 费（腐化那种）。</summary>")
          .Line("public decimal Reduce;")
          .Line()
-         .Line("/// <summary>内置范围档：Attack / Skill / Power / Curse / Status / Quest（空 = 改按下面的 Id 名单）。</summary>")
-         .Line("public string ScopeKind = \"\";")
-         .Line()
-         .Line("/// <summary>组 / 自定义关键词那一组：生成期展开好的那几张牌（运行时按 ModelId 比）。</summary>")
-         .Line("public ModelId[] Ids = System.Array.Empty<ModelId>();")
-         .Line()
+          .Line("/// <summary>V0.3.271：筛选类型（逗号分隔的 Attack / Skill / Power / Curse / Status / Quest；空 = 不限类型）。</summary>")
+          .Line("public string ScopeKind = \"\";")
+          .Line()
+          .Line("/// <summary>筛选范围里的组 / 自定义关键词：生成期展开好的 ModelId 名单（组内 OR）。</summary>")
+          .Line("public ModelId[] Ids = System.Array.Empty<ModelId>();")
+          .Line()
+          .Line("/// <summary>V0.3.271：筛选范围里的本体关键词名（例如 Retain / Exhaust；组内 OR）。</summary>")
+          .Line("public string[] Keywords = System.Array.Empty<string>();")
+          .Line()
          .Line("/// <summary>true = 只持续本回合（回合结束自毁）；false = 本场战斗一直有效。</summary>")
          .Line("public bool ThisTurn;")
          .Line()
          .Line($"public {n.CostDownPowerClass}() {{ }}")
          .Line()
          .Line("/// <summary>造一份带载荷的可变副本（不能直接 new：AbstractModel 的构造函数会往 ModelDb 注册，第二次就抛）。</summary>")
-         .Open($"public static {n.CostDownPowerClass} Create(decimal reduce, string scopeKind, ModelId[] ids, bool thisTurn)")
+          .Open($"public static {n.CostDownPowerClass} Create(decimal reduce, string scopeKind, ModelId[] ids, string[] keywords, bool thisTurn)")
          .Line($"{n.CostDownPowerClass} power = ({n.CostDownPowerClass})ModelDb.Power<{n.CostDownPowerClass}>().ToMutable();")
          .Line("power.Reduce = reduce;")
          .Line("power.ScopeKind = scopeKind ?? \"\";")
-         .Line("power.Ids = ids ?? System.Array.Empty<ModelId>();")
+          .Line("power.Ids = ids ?? System.Array.Empty<ModelId>();")
+          .Line("power.Keywords = keywords ?? System.Array.Empty<string>();")
          .Line("power.ThisTurn = thisTurn;")
          .Line("return power;")
          .Close()
          .Line()
-         .Open("private bool Matches(CardModel card)")
-         .Line("// 范围 = 不限（SpawnFilter 空）时，ScopeKind 和 Ids 都是空的 —— 这里必须当成**所有牌**；")
-         .Line("// 以前直接落到最后的 return false，表现就是「选不限反而一张都不减」。")
-         .Line("if (ScopeKind.Length == 0 && Ids.Length == 0) return true;")
-         .Line("switch (ScopeKind)")
-         .Line("{")
-         .Line("    case \"Attack\": return card.Type == CardType.Attack;")
-         .Line("    case \"Skill\": return card.Type == CardType.Skill;")
-         .Line("    case \"Power\": return card.Type == CardType.Power;")
-         .Line("    case \"Curse\": return card.Rarity == CardRarity.Curse;")
-         .Line("    case \"Status\": return card.Type == CardType.Status || card.Rarity == CardRarity.Status;")
-         .Line("    case \"Quest\": return card.Type == CardType.Quest;")
-         .Line("}")
-         .Line("foreach (ModelId id in Ids) if (card.Id == id) return true;")
-         .Line("return false;")
+          .Open("private bool Matches(CardModel card)")
+          .Line("// V0.3.271：筛选类型（组内 OR）与筛选范围（组内 OR）之间是 AND；三组全空 = 不限（所有牌）。")
+          .Line("if (ScopeKind.Length == 0 && Ids.Length == 0 && Keywords.Length == 0) return true;")
+          .Line("if (ScopeKind.Length > 0)")
+          .Line("{")
+          .Line("    bool typeOk = false;")
+          .Line("    foreach (string kind in ScopeKind.Split(','))")
+          .Line("    {")
+          .Line("        if (kind == \"Attack\" && card.Type == CardType.Attack) typeOk = true;")
+          .Line("        else if (kind == \"Skill\" && card.Type == CardType.Skill) typeOk = true;")
+          .Line("        else if (kind == \"Power\" && card.Type == CardType.Power) typeOk = true;")
+          .Line("        else if (kind == \"Curse\" && card.Rarity == CardRarity.Curse) typeOk = true;")
+          .Line("        else if (kind == \"Status\" && (card.Type == CardType.Status || card.Rarity == CardRarity.Status)) typeOk = true;")
+          .Line("        else if (kind == \"Quest\" && card.Type == CardType.Quest) typeOk = true;")
+          .Line("    }")
+          .Line("    if (!typeOk) return false;")
+          .Line("}")
+          .Line("if (Ids.Length == 0 && Keywords.Length == 0) return true;")
+          .Line("foreach (ModelId id in Ids) if (card.Id == id) return true;")
+          .Line("foreach (string keyword in Keywords)")
+          .Line("    if (System.Enum.TryParse<CardKeyword>(keyword, out CardKeyword keywordValue) && card.Keywords.Contains(keywordValue)) return true;")
+          .Line("return false;")
          .Close()
          .Line()
          .Line("public override bool TryModifyEnergyCostInCombatLate(CardModel card, decimal originalCost, out decimal modifiedCost)")
@@ -17153,10 +17567,12 @@ public static class ExtraResourceEnergyCounterDiagPatch
         {
             // V0.3.194：空堆跳过 + 强制弹窗（联机选牌同步；和 CopyCard / TakeFrom 一套模板）。
             w.Open($"if ({CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.Any())");
-            if (e.SelectPile == "Hand")
+            if (IsSingleOrdinaryPile(e, "Hand"))
                 w.Line($"var __kwCards = (await CardSelectCmd.FromHand(context: choiceContext, player: {playerExpr}, prefs: {SelectPrefsExpr(e, promptExpr, n)}, filter: {pred ?? "null"}, source: {sourceExpr})).ToList();");
-            else
+            else if (IsSingleOrdinaryPile(e))
                 w.Line($"var __kwCards = (await CardSelectCmd.FromCombatPile(choiceContext, {pileExpr}, {playerExpr}, {SelectPrefsExpr(e, promptExpr, n, requireManualConfirmation: true)}{(pred is null ? "" : ", " + pred)})).ToList();");
+            else
+                w.Line($"var __kwCards = (await CardSelectCmd.FromSimpleGrid(choiceContext, {CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr))}.ToList(), {playerExpr}, {SelectPrefsExpr(e, promptExpr, n)})).ToList();");
             w.Line("foreach (CardModel __kwCard in __kwCards)");
             w.Open("");
             EmitGiveKeywordTo(w, e, "__kwCard", creatureExpr, sourceExpr, customKw, kwEnum, customKey, notifyTiming: notifyTiming);
@@ -17168,7 +17584,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
             string kwScope = CardScopeFiltered(e, p, PileCardsExpr(e, playerExpr));
             w.Line(IsPileTop(e)
                 ? $"// 从牌顶（抽牌堆最上面那张）挑 {n} 张（不用自己选）{ScopeZhSuffix(e)}"
-                : $"// 随机从{PileZh(e.SelectPile)}挑 {n} 张{ScopeZhSuffix(e)}");
+                : $"// 随机从{EffectCatalog.SelectPileZh(e.SelectPile)}挑 {n} 张{ScopeZhSuffix(e)}");
             w.Open($"for (int __kwIdx = 0; __kwIdx < {n}; __kwIdx++)");
             w.Line($"CardModel? __kwCard = {PickOne(e, $"{playerExpr}.RunState.Rng.CombatCardSelection.NextItem({kwScope})", $"{kwScope}.FirstOrDefault()")};");
             w.Line("if (__kwCard is null) break;");

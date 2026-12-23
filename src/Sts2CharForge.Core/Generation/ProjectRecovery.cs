@@ -1065,6 +1065,8 @@ public static class ProjectRecovery
         // （CET:Kind=）—— 那条效果的代码万一没被认出来，也不会把范围配到**另一个种类**的效果身上。
         // 老工程（没这一项）保持原样：见了谁都配。
         string? pendingSpawnKind = null;
+        string? pendingSpawnTo = null;   // V0.3.271：多目的地标记 CET:SpawnTo=...（没有 = 老标记，仍从源码反推）
+        string? pendingSpawnPile = null; // V0.3.271：多来源 / 全部牌堆走 FromSimpleGrid 时的 CET:Pile=...
 
         // 「从哪里选牌」：消耗 / 变化 / 丢弃的选牌语句里带着它（FromHand* = 手牌，PileType.X = 那一摞）。
         // 记在暂存里，等真正的动作语句（CardCmd.Exhaust / Transform / Discard）出现时再配给那条效果 ——
@@ -1182,6 +1184,8 @@ public static class ProjectRecovery
             {
                 e.SpawnPick = pendingSpawn.SpawnPick;
                 e.SpawnFilter = pendingSpawn.SpawnFilter;
+                if (pendingSpawnTo is not null) e.SpawnTo = pendingSpawnTo;
+                if (pendingSpawnPile is not null) e.SelectPile = pendingSpawnPile;
                 e.SpawnRarity = pendingSpawn.SpawnRarity;
                 e.SpawnChoice = pendingSpawn.SpawnChoice;
                 e.SpawnUpgraded = pendingSpawn.SpawnUpgraded;
@@ -1197,6 +1201,8 @@ public static class ProjectRecovery
                 if (!string.IsNullOrWhiteSpace(pendingSpawn.ScopeCardId)) e.ScopeCardId = pendingSpawn.ScopeCardId;
                 pendingSpawn = null;
                 pendingSpawnKind = null;
+                pendingSpawnTo = null;
+                pendingSpawnPile = null;
             }
             if (pendingPetAllGroup is not null)
             {
@@ -1495,7 +1501,7 @@ public static class ProjectRecovery
                         Kind = scRaw,
                         Amount = Dec(line, @"CET:Amount=(-?[\d.]+)", 0),
                         CardPick = Match(line, @"CET:Pick=(\w+)") ?? "Chosen",
-                        SelectPile = Match(line, @"CET:Pile=(\w+)") ?? "Hand",
+                        SelectPile = Match(line, @"CET:Pile=([\w,]+)") ?? "Hand",
                         AmountIsStack = line.Contains("CET:Stack=1", StringComparison.Ordinal),
                         AmountIsX = line.Contains("CET:X=1", StringComparison.Ordinal),
                         // 「下回合生效」的生成类效果：标记行上多带了 CET:NextTurn=1（生成类专用）
@@ -1503,7 +1509,7 @@ public static class ProjectRecovery
                         Copies = Math.Max(1, (int)Dec(line, @"CET:Copies=(-?[\d.]+)", 1)),
                         ReplayTimes = Math.Max(1, (int)Dec(line, @"CET:Replay=(-?[\d.]+)", 1)),
                         // 「放置卡牌」放到哪一摞（手牌 / 抽牌堆 / 弃牌堆 / 消耗牌堆 / 牌顶）
-                        PlaceTo = Match(line, @"CET:PlaceTo=(\w+)") ?? "Hand",
+                        PlaceTo = Match(line, @"CET:PlaceTo=([\w,]+)") ?? "Hand",
                     };
                     if (sc.Kind == "Outbreak") sc.TargetSide = "AllEnemies";
                     // V0.3.167：「抽到就减费」的运行时公式（标记行上 URL 编码过，见 SelfContainedMarker）
@@ -1601,11 +1607,13 @@ public static class ProjectRecovery
                     string? choice = Match(line, @"CET:SpawnChoice=(\d+)");
                     // 「范围界定」（需求 ③）用的也是这份标记，只是额外带一个 CET:Kind=（见 pendingSpawnKind）
                     pendingSpawnKind = Match(line, @"CET:Kind=(\w+)");
+                    pendingSpawnTo = Match(line, @"CET:SpawnTo=([\w,]+)");
+                    pendingSpawnPile = Match(line, @"CET:Pile=([\w,]+)");
                     pendingSpawn = new EffectSpec
                     {
                         SpawnPick = spawnPick,
-                        SpawnFilter = flt is null or "-" ? "" : flt,
-                        SpawnRarity = Match(line, @"CET:SpawnRarity=(\w+)") ?? "",
+                        SpawnFilter = flt is null or "-" ? "" : Uri.UnescapeDataString(flt),
+                        SpawnRarity = Match(line, @"CET:SpawnRarity=([\w,]+)") ?? "",
                         SpawnChoice = choice is not null && int.TryParse(choice, out int ch) && ch > 1 ? ch : 1m,
                         SpawnUpgraded = line.Contains("CET:SpawnUp=1", StringComparison.Ordinal),
                         SpawnFree = line.Contains("CET:SpawnFree=1", StringComparison.Ordinal),
@@ -1626,7 +1634,7 @@ public static class ProjectRecovery
                 string? changeCard = Match(line, @"CET:ChangeCard=(\S*)");
                 if ((changePick is not null || changeCard is not null) && pendingSpawn is not null)
                 {
-                    pendingSpawn.TransformPick = changePick is null or "-" ? "" : changePick;
+                    pendingSpawn.TransformPick = changePick is null or "-" ? "" : Uri.UnescapeDataString(changePick);
                     pendingSpawn.ScopeCardId = changeCard ?? "";
                 }
                 continue;

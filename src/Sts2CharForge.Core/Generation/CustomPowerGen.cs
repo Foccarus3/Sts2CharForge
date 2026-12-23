@@ -3101,6 +3101,8 @@ public static class CustomPowerGen
                 // 只挑能升级的牌（和卡牌那条一致）；范围界定（攻击 / 技能 / 自定义关键词那一组）有就一起 && 上
                 string? ownerScope = CSharpCodeGen.CardScopeCond(e, p);
                 string upgradable = (ownerScope is null || ownerScope.Length == 0) ? "c.IsUpgradable" : $"c.IsUpgradable && ({ownerScope})";
+                // V0.3.271：选牌来源可多选（并集）；upgradable 已含范围条件，这里只用来源并集。
+                string upgradePool = CSharpCodeGen.PileCardsExpr(e, "base.Owner.Player");
                 // V0.2.253：挂在**没有玩家**的生物身上时（状态被贴到敌人 / 召唤物身上），
                 // `base.Owner.Player` 是 null —— 以前直接把 null 传给 `PileType.Hand.GetPile(...)`，
                 // 运行时空引用、效果静默失败（日志里只有一条看不懂的异常）。这里先拦一句。
@@ -3113,22 +3115,24 @@ public static class CustomPowerGen
                 if (DebugLogGen.Enabled(p))
                 {
                     string ownerName = _powerOwner?.Name ?? "";
-                    w.Line($"Godot.GD.Print(\"[模组调试] 状态\" + {Lit.Str(ownerName)} + \" → 升级卡牌（{pileZh}）：可升级的牌 \" + {pile}.GetPile(base.Owner.Player).Cards.Count(c => {upgradable}).ToString() + \" 张（状态牌 / 诅咒牌要勾『可被无限升级』才能升）\");   // CET:DebugLog");
+                    w.Line($"Godot.GD.Print(\"[模组调试] 状态\" + {Lit.Str(ownerName)} + \" → 升级卡牌（{pileZh}）：可升级的牌 \" + {upgradePool}.Count(c => {upgradable}).ToString() + \" 张（状态牌 / 诅咒牌要勾『可被无限升级』才能升）\");   // CET:DebugLog");
                 }
                 if (e.CountIsAll)
                 {
                     w.Line($"// 全部：把{pileZh}里所有能升级的牌**全部**升级（不弹选牌界面）");
-                    w.Line($"foreach (CardModel c in {pile}.GetPile(base.Owner.Player).Cards.Where(c => {upgradable}).ToList()) CardCmd.Upgrade(c);");
+                    w.Line($"foreach (CardModel c in {upgradePool}.Where(c => {upgradable}).ToList()) CardCmd.Upgrade(c);");
                     break;
                 }
                 if (e.CardPick == "Chosen")
                 {
                     // ⚠️ 提示语只能用**静态**属性：CardSelectorPrefs.Prompt 是实例属性（写了会 CS0120）
                     w.Line($"// 自己从{pileZh}选 {(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张升级（只列能升级的牌）");
-                    if (pile == "PileType.Hand")
+                    if (CSharpCodeGen.IsSingleOrdinaryPile(e, "Hand"))
                         w.Line($"var __fgUp = (await CardSelectCmd.FromHand(choiceContext, base.Owner.Player, new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, (int)({amt})), c => {upgradable}, this)).ToList();");
-                    else
+                    else if (CSharpCodeGen.IsSingleOrdinaryPile(e))
                         w.Line($"var __fgUp = (await CardSelectCmd.FromCombatPile(choiceContext, {pile}.GetPile(base.Owner.Player), base.Owner.Player, new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, (int)({amt})), c => {upgradable})).ToList();");
+                    else
+                        w.Line($"var __fgUp = (await CardSelectCmd.FromSimpleGrid(choiceContext, {upgradePool}.Where(c => {upgradable}).ToList(), base.Owner.Player, new CardSelectorPrefs(CardSelectorPrefs.UpgradeSelectionPrompt, (int)({amt})))).ToList();");
                     w.Open("foreach (CardModel __fgUpCard in __fgUp)");
                     w.Line("CardCmd.Upgrade(__fgUpCard);");
                     w.Close();
@@ -3137,7 +3141,7 @@ public static class CustomPowerGen
                 {
                     w.Line($"// 随机升级{pileZh}里的 {(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张（只挑能升级的）");
                     w.Open($"for (int __fgUpIdx = 0; __fgUpIdx < (int)({amt}); __fgUpIdx++)");
-                    w.Line($"CardModel? __fgUpPick = (base.Owner.Player?.RunState ?? base.CombatState?.RunState)?.Rng.CombatCardSelection.NextItem({pile}.GetPile(base.Owner.Player).Cards.Where(c => {upgradable}));");
+                    w.Line($"CardModel? __fgUpPick = (base.Owner.Player?.RunState ?? base.CombatState?.RunState)?.Rng.CombatCardSelection.NextItem({upgradePool}.Where(c => {upgradable}));");
                     w.Line("if (__fgUpPick is null) break;");
                     w.Line("CardCmd.Upgrade(__fgUpPick);");
                     w.Close();
@@ -3177,19 +3181,25 @@ public static class CustomPowerGen
                 string srcVar = exhaust ? "__fgEx" : "__fgDis";
                 // 范围界定（攻击 / 技能 / 自定义关键词那一组）有就用它当筛选条件，没有就传 null（本体写法）
                 string? pickPred = CSharpCodeGen.CardScopePredicate(e, p) ?? "null";
+                // V0.3.271：来源多选（并集）和组合筛选都走同一份公共表达式。
+                string pickPool = CSharpCodeGen.CardScopeFiltered(e, p, CSharpCodeGen.PileCardsExpr(e, "base.Owner.Player"));
                 if (e.CardPick == "Chosen")
                 {
                     w.Line($"// 自己从{pileZh}选 {(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张{verb}");
-                    if (pile == "PileType.Hand")
+                    if (CSharpCodeGen.IsSingleOrdinaryPile(e, "Hand"))
                     {
                         // ⚠️ 丢手牌用本体那个专用入口（奇巧牌会描金）；消耗手牌走通用 FromHand。
                         // ⚠️ 提示语只能用**静态**属性：CardSelectorPrefs.Prompt 是实例属性（写了会 CS0120）
                         string call = exhaust ? "FromHand" : "FromHandForDiscard";
                         w.Line($"var {srcVar} = (await CardSelectCmd.{call}(choiceContext, base.Owner.Player, new CardSelectorPrefs({prompt}, (int)({amt})), {pickPred}, this)).ToList();");
                     }
-                    else
+                    else if (CSharpCodeGen.IsSingleOrdinaryPile(e))
                     {
                         w.Line($"var {srcVar} = (await CardSelectCmd.FromCombatPile(choiceContext, {pile}.GetPile(base.Owner.Player), base.Owner.Player, new CardSelectorPrefs({prompt}, (int)({amt})){(pickPred == "null" ? "" : ", " + pickPred)})).ToList();");
+                    }
+                    else
+                    {
+                        w.Line($"var {srcVar} = (await CardSelectCmd.FromSimpleGrid(choiceContext, {pickPool}.ToList(), base.Owner.Player, new CardSelectorPrefs({prompt}, (int)({amt})))).ToList();");
                     }
                     if (exhaust)
                     {
@@ -3204,7 +3214,7 @@ public static class CustomPowerGen
                 }
                 else
                 {
-                    string pool = CSharpCodeGen.CardScopeFiltered(e, p, $"{pile}.GetPile(base.Owner.Player).Cards");
+                    string pool = pickPool;
                     w.Line($"// 随机从{pileZh}{verb} {(e.AmountIsStack ? "本状态层数" : Lit.Int(e.Amount))} 张");
                     w.Open($"for (int __fgPickIdx = 0; __fgPickIdx < (int)({amt}); __fgPickIdx++)");
                     w.Line($"CardModel? __fgPick = (base.Owner.Player?.RunState ?? base.CombatState?.RunState)?.Rng.CombatCardSelection.NextItem({pool});");

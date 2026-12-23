@@ -1076,6 +1076,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	public IReadOnlyList<MultiSelectOption> PlaySourceMultiChoices => EffectCatalog.PlaySourceMultiChoices;
 	public IReadOnlyList<MultiSelectOption> PlayFilterScopeChoices => EffectCatalog.PlayFilterScopeChoicesFor(_profile);
 	public IReadOnlyList<MultiSelectOption> PlayFilterTypeChoices => EffectCatalog.PlayFilterTypeChoices;
+	// V0.3.271：同为多选，其它效果 / 锻造共用这几份候选。
+	public IReadOnlyList<MultiSelectOption> MultiSpawnToChoices => EffectCatalog.SpawnToMultiChoices;
+	public IReadOnlyList<MultiSelectOption> MultiPlaceToChoices => EffectCatalog.PlaceToMultiChoices;
+	public IReadOnlyList<MultiSelectOption> MultiSpawnRarityChoices => EffectCatalog.SpawnRarityMultiChoices;
 
 	/// <summary>
 	/// 「刮削」那一栏「其中符合条件的牌」（条件）的候选：非 0 费 / 不限 + 上面那份范围限定
@@ -15222,16 +15226,21 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				CollectTextBoxes(CardDetail, pcBoxes);
 				var pcCombos = new List<ComboBox>();
 				CollectComboBoxes(CardDetail, pcCombos);
+				var pcChecks = new List<CheckListComboBox>();
+				CollectCheckListCombos(CardDetail, pcChecks);
 				// 只盯这条效果真正要用的那几个输入（编辑器里有些控件是「按开关才启用」的）"
 				// 例：勾了「概率生效」才启用那个百分比框 —— 不能一刀切地要求全部可用）。"
 				string[] pcWantBoxes = { "Amount" };
-				// V0.3.270：效果种类改成 SearchComboBox；其它下拉仍收集在 pcCombos 里。
-				string[] pcWantCombos = { "PlaceTo", "SelectPile", "CardPick", "SpawnFilter" };
+				// V0.3.271：效果种类 SearchComboBox；选牌方式仍是单选 ComboBox；来源/筛选范围/筛选类型/目的地都是 CheckList 多选。
+				string[] pcWantCombos = { "CardPick" };
+				string[] pcWantChecks = { "PlaceTo", "SelectPile", "SpawnFilterScopes", "SpawnFilterTypes" };
 				SearchComboBox? pcKindSearch = FindFirstSearchComboBoxBound(CardDetail, "Kind");
 				Check("选「放置卡牌」时这条效果要用的输入都在、都能点（没有整块被禁用）",
 					pcWantBoxes.All(p => pcBoxes.Any(x => x.IsVisible && x.IsEnabled && x.IsHitTestVisible
 							&& (x.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path?.Path ?? "") == p))
 					&& pcWantCombos.All(p => FindComboBoundTo(CardDetail, p) is { } c
+							&& c.IsVisible && c.IsEnabled && c.IsHitTestVisible)
+					&& pcWantChecks.All(p => FindFirstCheckListComboBound(CardDetail, p) is { } c
 							&& c.IsVisible && c.IsEnabled && c.IsHitTestVisible)
 					&& pcKindSearch is not null && pcKindSearch.IsVisible && pcKindSearch.IsEnabled && pcKindSearch.IsHitTestVisible,
 					$"TextBox={pcBoxes.Count} ComboBox={pcCombos.Count}");
@@ -15239,7 +15248,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					VisibleTextsIn(CardDetail).Any(t => t == "放到哪一摞") && VisibleTextsIn(CardDetail).Any(t => t == "数值"),
 					string.Join(" / ", VisibleTextsIn(CardDetail).Where(t => t.Contains("哪一摞") || t == "数值").Take(3)));
 				// 关键回归：这两行的纵坐标必须不同（同一样 = 重叠 = 底下点不了）
-				double? amountY = null, placeY = null, pickY = null, scopeY = null, pileY = null;
+				double? amountY = null, placeY = null, pickY = null, scopeY = null, typeY = null, pileY = null;
 				foreach (var tb in pcBoxes.Where(x => x.IsVisible))
 				{
 					string path = tb.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path?.Path ?? "";
@@ -15252,17 +15261,24 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					string path = cb.GetBindingExpression(Selector.SelectedValueProperty)?.ParentBinding.Path?.Path
 						?? cb.GetBindingExpression(Selector.SelectedItemProperty)?.ParentBinding.Path?.Path ?? "";
 					double y = cb.TransformToAncestor(this).Transform(new Point(0, 0)).Y;
-					if (path == "PlaceTo") placeY = y;
 					if (path == "CardPick") pickY = y;
-					if (path == "SpawnFilter") scopeY = y;
+				}
+				foreach (var ck in pcChecks.Where(x => x.IsVisible))
+				{
+					string path = BindingOperations.GetBinding(ck, CheckListComboBox.SelectedValueProperty)?.Path?.Path ?? "";
+					double y = ck.TransformToAncestor(this).Transform(new Point(0, 0)).Y;
+					if (path == "PlaceTo") placeY = y;
 					if (path == "SelectPile") pileY = y;
+					if (path == "SpawnFilterScopes") scopeY = y;
+					if (path == "SpawnFilterTypes") typeY = y;
 				}
 				Check("「数值」和「放到哪一摞」不在同一行（以前 Row 越界被夹到最后一行 → 叠在一起挡住输入）",
 					amountY is not null && placeY is not null && Math.Abs(amountY.Value - placeY.Value) > 8,
 					$"数值Y={amountY:0.#} 放到Y={placeY:0.#}");
-				Check("V0.3.270：放置卡牌编辑区的纵序是「选牌方式 → 范围限定 → 从哪里选牌」",
-					pickY is not null && scopeY is not null && pileY is not null && pickY.Value < scopeY.Value && scopeY.Value < pileY.Value,
-					$"选牌Y={pickY:0.#} 范围Y={scopeY:0.#} 从哪Y={pileY:0.#}");
+				Check("V0.3.271：放置卡牌编辑区的纵序是「选牌方式 → 筛选范围 → 筛选类型 → 选牌来源(从哪里选牌)」",
+					pickY is not null && scopeY is not null && typeY is not null && pileY is not null
+					&& pickY.Value < scopeY.Value && scopeY.Value < typeY.Value && typeY.Value < pileY.Value,
+					$"选牌Y={pickY:0.#} 范围Y={scopeY:0.#} 类型Y={typeY:0.#} 来源Y={pileY:0.#}");
 				Profile.Cards.Remove(uiPcCard);
 				CardList.SelectedItem = null;
 				UpdateLayout();
@@ -15349,6 +15365,95 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					pcForgeSrc.Split('\n').FirstOrDefault(l => l.Contains("NextItem("))?.Trim() ?? "(没找到 NextItem)");
 			}
 		}
+		// ===== V0.3.271：来源 / 筛选 / 目的地 / 稀有度的多选（含锻造共用字段）=====
+		{
+			var msProbe = ProfileFactory.Sample();
+			var msFx = new EffectSpec { Kind = "ExhaustCard", Amount = 2m, SelectPile = "Hand,Draw", CardPick = "Chosen", TargetSide = "Enemy" };
+			msFx.SpawnFilterTypes = "Attack\nSkill";
+			msFx.SpawnFilterScopes = "Exhaust";
+			Check("V0.3.271：筛选类型 + 筛选范围各自多选、共用 SpawnFilter 且互不覆盖；选牌来源逗号多选有中文名",
+				msFx.SpawnFilterTypes == "Attack\nSkill" && msFx.SpawnFilterScopes == "Exhaust"
+				&& msFx.SpawnFilter == "Attack\nSkill\nExhaust"
+				&& EffectCatalog.SelectPileZh(msFx.SelectPile) == "手牌、抽牌堆",
+				msFx.SpawnFilter.Replace("\n", " / ") + " ｜ " + msFx.SelectPileZh);
+			var msCard = new CardSpec { Name = "自检多选消耗", ClassName = "UiCheckMultiExhaust", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			msCard.Effects.Add(msFx);
+			msProbe.Cards.Add(msCard);
+			string msSrc = CSharpCodeGen.CardSource(msProbe, msCard, msProbe.Cards.IndexOf(msCard));
+			Check("V0.3.271：选牌来源多选 → 手牌+抽牌堆并集去重；自己选改走 FromSimpleGrid 的合并候选",
+				msSrc.Contains("((PileType.Hand.GetPile(base.Owner).Cards).Concat(PileType.Draw.GetPile(base.Owner).Cards)).Distinct()")
+				&& msSrc.Contains("FromSimpleGrid(choiceContext,"),
+				msSrc.Split('\n').FirstOrDefault(l => l.Contains("FromSimpleGrid"))?.Trim() ?? "(没 FromSimpleGrid)");
+			Check("V0.3.271：筛选类型组内 OR、筛选范围组内 OR、两组 AND 到同一候选",
+				msSrc.Contains("((c.Type == CardType.Attack) || (c.Type == CardType.Skill)) && (c.Keywords.Contains(CardKeyword.Exhaust))"),
+				msSrc.Split('\n').FirstOrDefault(l => l.Contains("CardKeyword.Exhaust"))?.Trim() ?? "(没组合条件)");
+			Check("V0.3.271：多选筛选写进 CET 标记时换行被 URL 编码（不会拆坏 // 标记行）",
+				msSrc.Contains("CET:SpawnFilter=Attack%0ASkill%0AExhaust"), "已编码");
+
+			var msGen = new EffectSpec { Kind = "GenerateCard", Amount = 2m, SpawnPick = "Random", SpawnFilterTypes = "Attack", SpawnFilterScopes = "Exhaust", SpawnRarity = "Common,Rare", SpawnTo = "Hand,Discard" };
+			var msGenCard = new CardSpec { Name = "自检多选生成", ClassName = "UiCheckMultiGenerate", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			msGenCard.Effects.Add(msGen);
+			msProbe.Cards.Add(msGenCard);
+			string msGenSrc = CSharpCodeGen.CardSource(msProbe, msGenCard, msProbe.Cards.IndexOf(msGenCard));
+			Check("V0.3.271：生成到多选 → 手牌/弃牌堆各生成一份（同名两目的地）；多稀有度组内 OR",
+				msGenSrc.Contains("CET:SpawnTo=Hand,Discard")
+				&& msGenSrc.Contains("c.Rarity == CardRarity.Common || c.Rarity == CardRarity.Rare")
+				&& msGenSrc.Contains("AddGeneratedCardToCombat(__gen, PileType.Hand, base.Owner)")
+				&& msGenSrc.Contains("AddGeneratedCardToCombat(__gen, PileType.Discard, base.Owner)"),
+				$"len={msGenSrc.Length} / RarityZh={msGen.SpawnRarityZh}");
+
+			var msPlace = new EffectSpec { Kind = "PlaceCard", Amount = 1m, SelectPile = "Hand,Draw", CardPick = "Chosen", SpawnFilterTypes = "Attack", PlaceTo = "Hand,Discard" };
+			var msPlaceCard = new CardSpec { Name = "自检多选放置", ClassName = "UiCheckMultiPlace", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			msPlaceCard.Effects.Add(msPlace);
+			msProbe.Cards.Add(msPlaceCard);
+			string msPlaceSrc = CSharpCodeGen.CardSource(msProbe, msPlaceCard, msProbe.Cards.IndexOf(msPlaceCard));
+			Check("V0.3.271：放置到多选 → 原牌进第一个牌堆，额外目的地用 CreateClone 各放一份",
+				msPlaceSrc.Contains("__placeCopy1")
+				&& msPlaceSrc.Contains("CreateClone()")
+				&& msPlaceSrc.Contains("AddGeneratedCardToCombat(__placeCopy1, PileType.Discard, base.Owner)"),
+				msPlaceSrc.Split('\n').FirstOrDefault(l => l.Contains("__placeCopy1"))?.Trim() ?? "(没复制)");
+
+			var msTr = new EffectSpec { Kind = "TransformCard", Amount = 1m, SelectPile = "Hand", CardPick = "Chosen", TransformPickTypes = "Attack", TransformPickScopes = "Exhaust" };
+			Check("V0.3.271：变化哪些牌也拆为类型 + 范围多选，改动一边不覆盖另一边",
+				msTr.TransformPickTypes == "Attack" && msTr.TransformPickScopes == "Exhaust"
+				&& msTr.TransformPick == "Attack\nExhaust",
+				(msTr.TransformPick ?? "").Replace("\n", " / "));
+			var msRarity = new EffectSpec { Kind = "GenerateCard", SpawnPick = "Random", SpawnRarity = "Common,Rare" };
+			Check("V0.3.271：稀有度多选中文与验证（普通、稀有）",
+				msRarity.SpawnRarityZh == "普通、稀有" && EffectCatalog.IsSpawnRarity(msRarity.SpawnRarity)
+				&& !EffectCatalog.IsSpawnRarity("Common,NotARarity"),
+				msRarity.SpawnRarityZh);
+			var fmsNode = new ForgeNodeSpec { Kind = "Effect" };
+			fmsNode.SetField("Effect", "ExhaustCard");
+			fmsNode.SetField("SelectPile", "Hand,Draw");
+			fmsNode.SetField("SpawnFilter", "Attack\nExhaust");
+			var fmsSpec = ForgeEffectBridge.Ensure(fmsNode);
+			Check("V0.3.271：锻造节点字段读回多来源 / 多筛选；锻造侧改筛选类型写回节点字段时保留筛选范围",
+				fmsSpec.SelectPile == "Hand,Draw" && fmsSpec.SpawnFilter == "Attack\nExhaust"
+				&& fmsSpec.SpawnFilterTypes == "Attack" && fmsSpec.SpawnFilterScopes == "Exhaust",
+				fmsSpec.SelectPile + " / " + fmsSpec.SpawnFilter.Replace("\n", "+"));
+			var fmsEditNode = new ForgeNodeSpec { Kind = "Effect" };
+			var fmsEditSpec = ForgeEffectBridge.Author(fmsEditNode);
+			fmsEditSpec.Kind = "ExhaustCard";
+			fmsEditSpec.SpawnFilter = "Attack\nExhaust";
+			fmsEditSpec.SpawnFilterTypes = "Skill";
+			Check("V0.3.271：锻造侧改多选筛选写回节点字段（SpawnFilter = Skill + Exhaust）",
+				fmsEditNode.Get("SpawnFilter") == "Skill\nExhaust",
+				fmsEditNode.Get("SpawnFilter").Replace("\n", "+"));
+			var fmsNode2 = new ForgeNodeSpec { Kind = "Effect" };
+			fmsNode2.SetField("Effect", "PlaceCard");
+			fmsNode2.SetField("SelectPile", "Hand,Draw");
+			fmsNode2.SetField("PlaceTo", "Hand,Discard");
+			var fmsSpec2 = ForgeEffectBridge.Ensure(fmsNode2);
+			Check("V0.3.271：锻造节点字段读回多选来源 / 多目的地（逗号分隔）",
+				fmsSpec2.SelectPile == "Hand,Draw" && fmsSpec2.PlaceTo == "Hand,Discard",
+				fmsSpec2.SelectPile + " → " + fmsSpec2.PlaceTo);
+			var msErrors = ProfileValidator.Validate(msProbe).Where(i => i.IsError
+				&& (i.Message.Contains("自检多选") || i.Message.Contains("自检多选消耗"))).ToList();
+			Check("V0.3.271：多来源 / 多筛选 / 多目的地的自检卡通过当前校验器（不再按单值拦）",
+				msErrors.Count == 0, msErrors.Count == 0 ? "无错误" : msErrors[0].Message);
+		}
+
 		// ===== 「要和其他时机同时成立」（用户要求，V0.2.117） ====
 		{
 			CharacterProfile andProfile = ProfileFactory.Sample();
@@ -30404,7 +30509,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& cdPower.Contains("System.Math.Max(0m, originalCost - Reduce)")
 					&& cdPower.Contains("Reduce <= 0m ? 0m"), "钩子在");
 				Check("V0.3.59：范围选「不限」→ Matches 空范围返回 true（减所有牌，不再是一张不减）",
-					cdPower.Contains("if (ScopeKind.Length == 0 && Ids.Length == 0) return true;"), "不限 = 所有牌");
+					cdPower.Contains("if (ScopeKind.Length == 0 && Ids.Length == 0 && Keywords.Length == 0) return true;"), "不限 = 所有牌");
 
 				// 没选范围 → 校验器提示（运行时「范围 / 名单都空 = 所有牌」）
 				cdFx.SpawnFilter = "";
@@ -34184,13 +34289,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& cardTexts.Any((string t) => t.Contains("仅本回合升级")),
 				string.Join(" ｜ ", cardTexts.Where((string t) => t.Contains("生成 / 变化出来的卡")).Distinct()));
 			Check("「指定卡」时先不显示「范围限定」，而是给一句「切『按范围随机』就会出现」的指路提示（用户报过找不到）",
-				!VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("范围限定（随机出什么）"))
-				&& VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("想看「范围限定")), "指定卡时给提示");
+				!VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("筛选范围（出什么）") || t.Contains("筛选类型（出什么）"))
+				&& VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("想看「筛选范围")), "指定卡时给提示");
 			spawnUiCard.Effects[0].SpawnPick = "Random";
 			UpdateLayout();
-			Check("切成「按范围随机」后「范围限定（随机出什么）」就出现了，而且候选齐全",
-				VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("范围限定（随机出什么）"))
-				&& SpawnFilters.Count == 7, string.Join("/", SpawnFilters.Select((SpawnFilterOption f) => f.Zh)));
+			Check("V0.3.271：切成「按范围随机」后「筛选范围（出什么）」「筛选类型（出什么）」两行都出现，候选齐全",
+				VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("筛选范围（出什么）"))
+				&& VisibleTextsIn(cardTabRoot).Any((string t) => t.Contains("筛选类型（出什么）"))
+				&& PlayFilterScopeChoices.Count >= 2
+				&& PlayFilterTypeChoices.Count == 7,
+				$"范围 {PlayFilterScopeChoices.Count} / 类型 {PlayFilterTypeChoices.Count}");
 			Profile.Cards.Remove(spawnUiCard);
 			// V0.2.140：列表里有空槽行了 —— 用对象本身选（空列表时 FirstOrDefault() = null = 取消选中），
 			// 别用 SelectedIndex = 0（真卡删光时行 0 是空槽，会进「选中了空槽」那个假状态）
@@ -45842,21 +45950,24 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			CardEffectList.SelectedIndex = 0;
 			UpdateLayout();
 			Check("不是选牌类效果时界面上没有「范围界定」那一行",
-				!VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("范围界定（哪些牌能选）")), "没出现");
+				!VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选范围（选哪些）") || t.Contains("筛选类型（选哪些）")), "没出现");
 			csUiCard.Effects[0].Kind = "ExhaustCard";
 			csUiCard.Effects[0].Amount = 1m;
 			UpdateLayout();
 			Check("换成「消耗卡牌」后「范围界定（哪些牌能选）」那一行就出现了",
-				VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("范围界定（哪些牌能选）")), "在");
+				VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选范围（选哪些）"))
+				&& VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选类型（选哪些）")), "两行都在");
 			csUiCard.Effects[0].CardPick = "Chosen";
 			UpdateLayout();
 			Check("「自己选」那一档也一样有（范围界定不是只在随机档才出现 —— 历史上就报过找不到入口）",
-				VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("范围界定（哪些牌能选）")), "在");
+				VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选范围（选哪些）"))
+				&& VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选类型（选哪些）")), "在");
 			csUiCard.Effects[0].Kind = "TurnEndPlay";
 			csUiCard.Effects[0].Amount = 0m;
 			UpdateLayout();
 			Check("数值 0 = 这张牌自己那一档**也照旧显示**「范围界定」（用户报过「怎么不能填范围了」：按数值藏行会让人没法填）",
-				VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("范围界定（哪些牌能选）")), "显示了");
+				VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选范围（选哪些）"))
+				&& VisibleTextsIn(csUiRoot).Any((string t) => t.Contains("筛选类型（选哪些）")), "显示了");
 			Profile.Cards.Remove(csUiCard);
 			CardList.SelectedItem = Profile.Cards.FirstOrDefault();     // V0.2.140：用对象选（列表里有空槽行）
 			UpdateLayout();
@@ -47046,15 +47157,18 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					var cChosen = mkCard("UiChosenAll", "All", "Chosen");
 					string sAll = CSharpCodeGen.CardSource(apProf, cAll, apProf.Cards.IndexOf(cAll));
 					string sHand = CSharpCodeGen.CardSource(apProf, cHand, apProf.Cards.IndexOf(cHand));
+					string sChosen = CSharpCodeGen.CardSource(apProf, cChosen, apProf.Cards.IndexOf(cChosen));
 					Check("V0.2.365：选「全部牌堆」+ 选牌方式「全部」→ 扫四摞（PlayerCombatState.AllCards），不是只扫手牌",
 						sAll.Contains("PlayerCombatState.AllCards") && !sAll.Contains("PileType.Hand.GetPile"),
 						sAll.Split('\n').FirstOrDefault(l => l.Contains("AllCards"))?.Trim() ?? "(没有)");
 					Check("V0.2.365：单摞（手牌）生成文本没变（还是 PileType.Hand.GetPile(...).Cards）",
 						sHand.Contains("PileType.Hand.GetPile(base.Owner).Cards"),
 						sHand.Split('\n').FirstOrDefault(l => l.Contains("PileType.Hand.GetPile"))?.Trim() ?? "(没有)");
-					Check("V0.2.365：「全部牌堆」+「自己选」会被校验器拦（本体没有跨四摞的选牌界面）",
-						ProfileValidator.Validate(apProf).Any(i => i.Level == "错误" && i.Message.Contains("全部牌堆") && i.Message.Contains("四摞")),
-						string.Join(" ｜ ", ProfileValidator.Validate(apProf).Where(i => i.Message.Contains("全部牌堆")).Select(i => i.Message).Take(2)));
+					Check("V0.3.271：「全部牌堆」+「自己选」不再报错，改走 FromSimpleGrid 的合并候选（所有来源可自己选）",
+						!ProfileValidator.Validate(apProf).Any(i => i.IsError && i.Message.Contains("全部牌堆"))
+						&& sChosen.Contains("FromSimpleGrid")
+						&& sChosen.Contains("PlayerCombatState.AllCards"),
+						sChosen.Split('\n').FirstOrDefault(l => l.Contains("FromSimpleGrid"))?.Trim() ?? "(没走 FromSimpleGrid)");
 				}				// ----- V0.2.366：插件效果没写 var 时不能引用没声明的 DynamicVars["Value"] -----
 				{
 					var pv = ProfileFactory.Sample();
@@ -52797,6 +52911,25 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			}
 			CollectSearchCombos(child, into);
 		}
+	}
+
+	/// <summary>V0.3.271 自检用：收集 CheckListComboBox（多选下拉）。</summary>
+	private static void CollectCheckListCombos(DependencyObject root, List<CheckListComboBox> into)
+	{
+		int childrenCount = VisualTreeHelper.GetChildrenCount(root);
+		for (int i = 0; i < childrenCount; i++)
+		{
+			DependencyObject child = VisualTreeHelper.GetChild(root, i);
+			if (child is CheckListComboBox item) into.Add(item);
+			CollectCheckListCombos(child, into);
+		}
+	}
+
+	internal static CheckListComboBox? FindFirstCheckListComboBound(DependencyObject root, string path)
+	{
+		var all = new List<CheckListComboBox>();
+		CollectCheckListCombos(root, all);
+		return all.FirstOrDefault(c => BindingOperations.GetBinding(c, CheckListComboBox.SelectedValueProperty)?.Path?.Path == path);
 	}
 
 	private static void CollectTextBoxes(DependencyObject root, List<TextBox> into)

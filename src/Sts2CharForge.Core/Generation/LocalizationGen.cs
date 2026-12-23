@@ -1771,12 +1771,12 @@ public static class LocalizationGen
         string GenText()
         {
             string body = e.IsSpawnRandom && e.SpawnChosen
-                ? $"从「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中自己挑一张生成，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
+                ? $"从「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中自己挑一张生成，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnTo)}。"
                 : e.IsSpawnRandom && e.SpawnChoice > 1m
-                ? $"从 {Math.Max(2, (int)e.SpawnChoice)} 张「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中选一张生成，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
+                ? $"从 {Math.Max(2, (int)e.SpawnChoice)} 张「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」中选一张生成，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnTo)}。"
                 : e.IsSpawnRandom
-                ? $"生成 {amountPhrase}「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。"
-                : $"生成 {amountPhrase}{CardNameOf(p, e.SpawnCardId)}，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnToPile)}。";
+                ? $"生成 {amountPhrase}「{EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnTo)}。"
+                : $"生成 {amountPhrase}{CardNameOf(p, e.SpawnCardId)}，{allyPut}{EffectCatalog.SpawnTargetZh(e.SpawnTo)}。";
             return allyPrefix + body;
         }
 

@@ -160,7 +160,7 @@ public static class ForgeEffectBridge
             SpawnCardId = NullIfEmpty(node.Get("SpawnCardId")),
             PotionId = NullIfEmpty(node.Get("PotionId")),
             PotionPick = Canonical(node.Get("PotionPick"), "Fixed", "Fixed", "Random"),
-            SpawnTo = Canonical(node.Get("SpawnTo"), "Hand", "Hand", "Draw", "Discard", "Exhaust"),
+            SpawnTo = string.IsNullOrWhiteSpace(node.Get("SpawnTo")) ? "Hand" : EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(node.Get("SpawnTo"))),
             // ⚠ V0.2.181：这几个「生成卡牌 / 变化卡牌」的档位以前**压根没读**（用户实测报的
             // 「锻造卡的生成卡牌多选1不正常生效」：节点上明明选了「按范围随机」+「多选1 = 3」，
             // 桥这边建出来的 spec 却是 SpawnPick=""（⇒ IsSpawnRandom=false）、SpawnChoice=1，
@@ -187,8 +187,8 @@ public static class ForgeEffectBridge
                 : string.Equals(node.Get("Pick", "").Trim(), "Random", StringComparison.OrdinalIgnoreCase) ? "Random" : "Chosen",
             // V0.2.212：图上【效果】模块新加的「从哪里选牌 / 放到哪一摞」两栏。
             // 没有这两个键的老图 → 都落回 "Hand"，和 EffectSpec 自己的默认值一模一样（生成文本一个字都不变）。
-            SelectPile = Canonical(node.Get("SelectPile"), "Hand", "Hand", "Draw", "Discard", "Exhaust", "Top"),
-            PlaceTo = Canonical(node.Get("PlaceTo"), "Hand", "Hand", "Draw", "Discard", "Exhaust", "Top"),
+            SelectPile = string.IsNullOrWhiteSpace(node.Get("SelectPile")) ? "Hand" : EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(node.Get("SelectPile"))),
+            PlaceTo = string.IsNullOrWhiteSpace(node.Get("PlaceTo")) ? "Hand" : EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(node.Get("PlaceTo"))),
             TempPowerReverse = node.Get("Reverse").Trim().Length == 0 ? TempPowerReverses.TurnEnd : node.Get("Reverse").Trim(),
             NextTurn = node.GetFlag("NextTurn"),
             // V0.2.250：图上【效果】新加的「只持续本回合」（减少卡牌费用用）。

@@ -1126,7 +1126,50 @@ public sealed class EffectSpec : SpecBase
     public string SpawnFilter
     {
         get => _spawnFilter;
-        set { if (Set(ref _spawnFilter, value ?? "")) { Raise(nameof(SpawnFilterZh)); Raise(nameof(HasCardScope)); Raise(nameof(Display)); } }
+        set
+        {
+            string v = string.Join("\n", EffectCatalog.SplitConditionSelection(value));
+            if (!Set(ref _spawnFilter, v)) return;
+            Raise(nameof(SpawnFilterZh));
+            Raise(nameof(SpawnFilterScopes));
+            Raise(nameof(SpawnFilterTypes));
+            Raise(nameof(HasCardScope));
+            Raise(nameof(Display));
+        }
+    }
+
+    /// <summary>
+    /// V0.3.271：「筛选范围」多选（本体关键词 / 自定义关键词 / 标签 / 组），存进同一个
+    /// <see cref="SpawnFilter"/>（和筛选类型共用，旧单值原样兼容）。换行分隔；空 = 不限。
+    /// </summary>
+    [JsonIgnore]
+    public string SpawnFilterScopes
+    {
+        get => string.Join("\n", EffectCatalog.SplitConditionSelection(SpawnFilter)
+            .Where(id => !EffectCatalog.IsSpawnTypeFilter(id)));
+        set
+        {
+            var types = EffectCatalog.SplitConditionSelection(SpawnFilter).Where(EffectCatalog.IsSpawnTypeFilter);
+            var scopes = EffectCatalog.SplitConditionSelection(value).Where(id => !EffectCatalog.IsSpawnTypeFilter(id));
+            SpawnFilter = string.Join("\n", types.Concat(scopes));
+        }
+    }
+
+    /// <summary>
+    /// V0.3.271：「筛选类型」多选（攻击 / 技能 / 能力 / 诅咒 / 状态 / 任务），走同一个
+    /// <see cref="SpawnFilter"/> 字段；与筛选范围是 AND。空 = 不限。
+    /// </summary>
+    [JsonIgnore]
+    public string SpawnFilterTypes
+    {
+        get => string.Join("\n", EffectCatalog.SplitConditionSelection(SpawnFilter)
+            .Where(EffectCatalog.IsSpawnTypeFilter));
+        set
+        {
+            var types = EffectCatalog.SplitConditionSelection(value).Where(EffectCatalog.IsSpawnTypeFilter);
+            var scopes = EffectCatalog.SplitConditionSelection(SpawnFilter).Where(id => !EffectCatalog.IsSpawnTypeFilter(id));
+            SpawnFilter = string.Join("\n", types.Concat(scopes));
+        }
     }
 
     /// <summary>
@@ -1138,7 +1181,7 @@ public sealed class EffectSpec : SpecBase
         get => _spawnRarity;
         set
         {
-            string v = (value ?? "").Trim();
+            string v = EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(value));
             if (Set(ref _spawnRarity, v))
             {
                 Raise(nameof(SpawnRarityZh));
@@ -1326,9 +1369,12 @@ public sealed class EffectSpec : SpecBase
         get => _transformPick;
         set
         {
-            if (Set(ref _transformPick, string.IsNullOrWhiteSpace(value) ? null : value.Trim()))
+            string v = string.Join("\n", EffectCatalog.SplitConditionSelection(value));
+            if (Set(ref _transformPick, v.Length == 0 ? null : v))
             {
                 Raise(nameof(TransformPickZh));
+                Raise(nameof(TransformPickScopes));
+                Raise(nameof(TransformPickTypes));
                 Raise(nameof(HasTransformPick));
                 Raise(nameof(HasTransformSourceFilter));
                 Raise(nameof(Display));
@@ -1358,6 +1404,34 @@ public sealed class EffectSpec : SpecBase
     /// <summary>「变化哪些牌」的中文（界面 / 描述里用）。</summary>
     [JsonIgnore]
     public string TransformPickZh => EffectCatalog.SpawnFilterZh(_transformPick);
+
+    /// <summary>V0.3.271：「变化哪些牌（筛选范围）」多选——和筛选类型共用 TransformPick（换行分隔）。</summary>
+    [JsonIgnore]
+    public string TransformPickScopes
+    {
+        get => string.Join("\n", EffectCatalog.SplitConditionSelection(_transformPick)
+            .Where(id => !EffectCatalog.IsSpawnTypeFilter(id)));
+        set
+        {
+            var types = EffectCatalog.SplitConditionSelection(_transformPick).Where(EffectCatalog.IsSpawnTypeFilter);
+            var scopes = EffectCatalog.SplitConditionSelection(value).Where(id => !EffectCatalog.IsSpawnTypeFilter(id));
+            TransformPick = string.Join("\n", types.Concat(scopes));
+        }
+    }
+
+    /// <summary>V0.3.271：「变化哪些牌（筛选类型）」多选——和筛选范围是 AND。</summary>
+    [JsonIgnore]
+    public string TransformPickTypes
+    {
+        get => string.Join("\n", EffectCatalog.SplitConditionSelection(_transformPick)
+            .Where(EffectCatalog.IsSpawnTypeFilter));
+        set
+        {
+            var types = EffectCatalog.SplitConditionSelection(value).Where(EffectCatalog.IsSpawnTypeFilter);
+            var scopes = EffectCatalog.SplitConditionSelection(_transformPick).Where(id => !EffectCatalog.IsSpawnTypeFilter(id));
+            TransformPick = string.Join("\n", types.Concat(scopes));
+        }
+    }
 
     /// <summary>「变化哪些牌 / 只变化这张卡」那两行要不要显示（只有「变化卡牌」用得到）。</summary>
     [JsonIgnore]
@@ -2210,7 +2284,15 @@ public sealed class EffectSpec : SpecBase
     public bool ShowPotionPicker => UsesPotionOptions && !IsPotionRandom;
 
     /// <summary>GenerateCard 用：生成的卡放到哪：Hand / Draw / Discard</summary>
-    public string SpawnTo { get => _spawnTo; set => Set(ref _spawnTo, value); }
+    public string SpawnTo
+    {
+        get => _spawnTo;
+        set
+        {
+            string v = EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(value));
+            Set(ref _spawnTo, v.Length == 0 ? "Hand" : v);
+        }
+    }
 
     /// <summary>ExhaustCard / TransformCard 用：选牌方式：Random（随机）/ Chosen（自己选）</summary>
     public string CardPick
@@ -2291,7 +2373,13 @@ public sealed class EffectSpec : SpecBase
     public string SelectPile
     {
         get => _selectPile;
-        set { if (Set(ref _selectPile, value)) { Raise(nameof(SelectPileZh)); Raise(nameof(Display)); } }
+        set
+        {
+            // V0.3.271：所有选牌来源都允许逗号分隔多选；空 = 「所有牌堆」（CheckList 的互斥兜底）。
+            string v = EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(value));
+            if (v.Length == 0) v = "All";
+            if (Set(ref _selectPile, v)) { Raise(nameof(SelectPileZh)); Raise(nameof(Display)); }
+        }
     }
 
     private string _playCardTypes = "";
@@ -2358,13 +2446,7 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>「从哪里选牌」的中文（列表 / 描述里用）。</summary>
     [JsonIgnore]
-    public string SelectPileZh => SelectPile switch
-    {
-        "Draw" => "抽牌堆",
-        "Discard" => "弃牌堆",
-        "Exhaust" => "消耗牌堆",
-        _ => "手牌",
-    };
+    public string SelectPileZh => EffectCatalog.SelectPileZh(SelectPile);
 
     /// <summary>这条效果要不要显示「从哪里选牌」（消耗 / 变化 / 丢弃 / 升级 / 给予关键词 / 复制 / 重放 / 回合结束用得到）。
     /// 「数值 0 = 这张牌自己」那一档同样**不藏**（用户报过「怎么不能填范围了」）：填了不生效由校验器提示。</summary>
@@ -2393,7 +2475,8 @@ public sealed class EffectSpec : SpecBase
         get => _placeTo;
         set
         {
-            string v = string.IsNullOrWhiteSpace(value) ? "Hand" : value;
+            string v = EffectCatalog.JoinPileIds(EffectCatalog.SplitPileIds(value));
+            if (v.Length == 0) v = "Hand";
             if (Set(ref _placeTo, v)) { Raise(nameof(PlaceToZh)); Raise(nameof(PlaceToChoices)); Raise(nameof(Display)); }
         }
     }
