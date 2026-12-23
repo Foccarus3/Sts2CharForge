@@ -44438,15 +44438,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			rpProbe.Cards.Add(rpRandCard);
 			string rpSrc = CSharpCodeGen.CardSource(rpProbe, rpCard, 0);
 			string rpRandSrc = CSharpCodeGen.CardSource(rpProbe, rpRandCard, 0);
-			Check("重放（自己选）：先算候选池（排除打不出去 / 已有重放的），池空就整条跳过；选出来的每张 BaseReplayCount += N，最后一次性预览",
-				rpSrc.Contains("__replayPool = PileType.Hand.GetPile(base.Owner).Cards.Where(c => !c.Keywords.Contains(CardKeyword.Unplayable) && c.GetEnchantedReplayCount() < 1).ToList();")
+			Check("V0.3.269：重放（自己选）只排除打不出去的牌；已有重放的牌也能再次选到并继续叠加（BaseReplayCount += N）",
+				rpSrc.Contains("__replayPool = PileType.Hand.GetPile(base.Owner).Cards.Where(c => !c.Keywords.Contains(CardKeyword.Unplayable)).ToList();")
+				&& !rpSrc.Contains("GetEnchantedReplayCount")
 				&& rpSrc.Contains("if (__replayPool.Count > 0) {")
 				&& rpSrc.Contains("int __replayWant = Math.Min(1, __replayPool.Count);")
 				&& rpSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, __replayWant)")
 				&& rpSrc.Contains("__replayCard.BaseReplayCount += 2;")
 				&& rpSrc.Contains("CardCmd.Preview(__replayFrom);"), "对");
 			Check("重放（随机）：从那一摞（这里是消耗牌堆）的候选池里随机拿（最多 N 张）再加",
-				rpRandSrc.Contains("__replayPool = PileType.Exhaust.GetPile(base.Owner).Cards.Where(c => !c.Keywords.Contains(CardKeyword.Unplayable) && c.GetEnchantedReplayCount() < 1).ToList();")
+				rpRandSrc.Contains("__replayPool = PileType.Exhaust.GetPile(base.Owner).Cards.Where(c => !c.Keywords.Contains(CardKeyword.Unplayable)).ToList();")
 				&& rpRandSrc.Contains("TakeRandom(__replayPool, __replayWant, base.Owner.RunState.Rng.CombatCardSelection)")
 				&& rpRandSrc.Contains("__replayCard.BaseReplayCount += 1;"), "对");
 			Check("重放的卡面描述写清「额外打出 N 次」",
@@ -45471,8 +45472,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& csRandomSrc.Contains("NextItem(PileType.Hand.GetPile(base.Owner).Cards.Where(c => (c.IsUpgradable) && (c.Type == CardType.Attack)))")
 				&& csRandomSrc.Contains("TakeRandom(PileType.Hand.GetPile(base.Owner).Cards.Where(c => c.Type == CardType.Attack), 1,"),
 				"候选池被过滤了");
-			Check("重放卡牌：范围界定和它本来就有的「能重放」条件 && 到一起（不是覆盖掉）",
-				csRandomSrc.Contains(".Where(c => (!c.Keywords.Contains(CardKeyword.Unplayable) && c.GetEnchantedReplayCount() < 1) && (c.Type == CardType.Attack))"),
+			Check("V0.3.269：重放卡牌的范围界定和「排除 Unplayable」条件 && 到一起（已有重放的牌不再被排除）",
+				csRandomSrc.Contains(".Where(c => (!c.Keywords.Contains(CardKeyword.Unplayable)) && (c.Type == CardType.Attack))")
+				&& !csRandomSrc.Contains("GetEnchantedReplayCount"),
 				"两个条件都在");
 
 			CardSpec csChosen = new CardSpec { Name = "自检范围自己选", ClassName = "UiCheckScopeChosen", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
@@ -45521,7 +45523,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				new("从抽牌堆拿牌", csOldSrc.Contains("new CardSelectorPrefs(base.SelectionScreenPrompt, 2) { RequireManualConfirmation = true })).ToList();")),
 				new("复制（随机）", csOldSrc.Contains("CardModel? __src = base.Owner.RunState.Rng.CombatCardSelection.NextItem(PileType.Hand.GetPile(base.Owner).Cards);")),
 				new("回合结束自动打出（随机）", csOldSrc.Contains("TakeRandom(PileType.Hand.GetPile(base.Owner).Cards, 1,")),
-				new("重放（自己选）", csOldSrc.Contains(".Where(c => !c.Keywords.Contains(CardKeyword.Unplayable) && c.GetEnchantedReplayCount() < 1)")),
+				new("重放（自己选）", csOldSrc.Contains(".Where(c => !c.Keywords.Contains(CardKeyword.Unplayable))") && !csOldSrc.Contains("GetEnchantedReplayCount")),
 				new("给关键词（随机）", csOldSrc.Contains("CardModel? __kwCard = base.Owner.RunState.Rng.CombatCardSelection.NextItem(PileType.Hand.GetPile(base.Owner).Cards);")),
 			};
 			// 「生成 / 变化」那套的标记行长什么样（回归用：不许因为需求 ③ 多出 CET:Kind）

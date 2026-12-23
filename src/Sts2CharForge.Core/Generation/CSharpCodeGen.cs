@@ -9189,16 +9189,16 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (scope is not null) w.Line(scope);
         CountModeMarker(w, e);
         w.Line(SelfContainedMarker(e) + (timesIsFormula ? "" : $" CET:Replay={timesForMarker}"));
-        // 选牌前先算「候选池」，并且**先筛掉不能重放的牌**（照本体「隐藏宝石 HiddenGem」的过滤条件）：
-        //   · 打不出去的牌（Unplayable / 状态 / 诅咒）给它重放没有意义；
-        //   · 已经有重放的牌不再叠加（本体也是 `c.GetEnchantedReplayCount() < 1`）——
-        //     不然「重放 N 次」会一次次累乘，玩起来像卡死。
+        // 选牌前先算「候选池」，只筛掉打不出去的牌（Unplayable / 状态 / 诅咒，给它重放没有意义）。
+        // V0.3.269（用户报「已经有重放的牌无法再次施加重放」）：
+        // 不再照搬本体 HiddenGem 的 `c.GetEnchantedReplayCount() < 1` 过滤 —— 本效果是往
+        // CardModel.BaseReplayCount 上做 `+= N`，本来就是可叠加的；要允许对已有重放的牌继续叠加。
         // 为什么要先算池子：池子空了就整条跳过（本体 HiddenGem 就是 `if (list.Count == 0) return;`），
         // 不要拿着一张空界面的选牌请求去等玩家（那才是「打出后卡死」）。
         string pool = "__replayPool";
         string? scopeCond = CardScopeCond(e, p);
-        string replayCond = CombineCond("!c.Keywords.Contains(CardKeyword.Unplayable) && c.GetEnchantedReplayCount() < 1", scopeCond);
-        w.Line($"// 候选：{pileZh}里还能重放的牌（打不出去的、已经有重放的都排除）{ScopeZhSuffix(e)}");
+        string replayCond = CombineCond("!c.Keywords.Contains(CardKeyword.Unplayable)", scopeCond);
+        w.Line($"// 候选：{pileZh}里可以重放的牌（只排除打不出去的；已有的重放层数不排除）{ScopeZhSuffix(e)}");
         w.Line($"List<CardModel> {pool} = {PileCardsExpr(e, playerExpr)}"
             + $".Where(c => {replayCond})"
             + ".ToList();");
@@ -9206,7 +9206,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         if (e.CountIsAll)
         {
             // 「全部」：候选池里（已经筛掉不能重放的）**全部**都给重放，不弹选牌界面。
-            w.Line($"// 全部：{pileZh}里还能重放的牌**全部**给上（不弹选牌界面）{ScopeZhSuffix(e)}");
+            w.Line($"// 全部：{pileZh}里可以重放的牌**全部**给上（不弹选牌界面，已有重放的也继续叠加）{ScopeZhSuffix(e)}");
             w.Line($"var __replayPicked = {pool};");
             w.Open("foreach (CardModel __replayCard in __replayPicked)");
             w.Line($"__replayCard.BaseReplayCount += {timesExpr};");
