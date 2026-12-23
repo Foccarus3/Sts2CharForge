@@ -3320,12 +3320,17 @@ public static class ProfileValidator
             // 「数值 0 = 这张牌自己」那一档（给予关键词 / 回合结束自动打出 / 丢弃卡牌）**不挑牌**：
             // 界面现在不藏那几行了（藏了就没法填，用户实测报过「怎么不能填范围了」），
             // 所以「填了但这一档用不上」必须在这里说清楚，不能静默忽略。
-            if (CSharpCodeGen.AmountZeroIsSelf(e) || (e.Kind is "GiveKeyword" or "TurnEndPlay" && e.Amount <= 0m && !e.AmountIsXEffective))
+            if (CSharpCodeGen.AmountZeroIsSelf(e)
+                || (e.Kind is "GiveKeyword" or "TurnEndPlay" && e.Amount <= 0m && !e.AmountIsXEffective)
+                || (e.Kind == "PlaceCard" && e.Amount <= 0m && !e.AmountIsXEffective))
             {
                 if (e.HasCardScope || !string.IsNullOrWhiteSpace(e.SpawnFilter))
+                {
+                    string selfScopeWord = e.Kind == "PlaceCard" ? "范围限定" : "范围界定";
                     issues.Add(new("提示", $"{owner} 第 {index} 条「{kind.Display}」的作用档位是「数值 0 = 这张牌自己」 —— "
-                        + "这一档**不挑牌**，所以「范围界定」填了也不会生效（生成时整条按「这张牌自己」处理）。"
-                        + "要让范围界定生效，请把数值改成 1 以上。"));
+                        + $"这一档**不挑牌**，所以「{selfScopeWord}」填了也不会生效（生成时整条按「这张牌自己」处理）。"
+                        + $"要让{selfScopeWord}生效，请把数值改成 1 以上。"));
+                }
                 else if (e.Kind == "DiscardCard" && e.SelectPile != "Hand")
                     issues.Add(new("提示", $"{owner} 第 {index} 条「丢弃卡牌」的作用档位是「数值 0 = 丢弃这张牌自己」 —— "
                         + "这一档不挑牌，「从哪里丢弃」填的是「{EffectCatalog.SelectPileZh(e.SelectPile)}」不会生效。"));
@@ -3887,16 +3892,18 @@ public static class ProfileValidator
                     "CopyCard" => $"只会复制{EffectCatalog.SelectPileZh(e.SelectPile)}里「{scopeName}」的牌",
                     "ReplayCard" => $"只会让{EffectCatalog.SelectPileZh(e.SelectPile)}里「{scopeName}」的牌重放",
                     "TurnEndPlay" => $"只会自动打出{EffectCatalog.SelectPileZh(e.SelectPile)}里「{scopeName}」的牌",
+                    "PlaceCard" => $"只会从{EffectCatalog.SelectPileZh(e.SelectPile)}里挑「{scopeName}」的牌，放进{EffectCatalog.PlacePileZh(e.PlaceTo)}",
                     "Scry" => $"只会把符合「{scopeName}」的牌列进可以丢掉的那一批（看牌堆顶 N 张之后再按范围筛）",
                     _ => $"只会从对应那摞牌里挑「{scopeName}」的牌",
                 };
-                issues.Add(new("提示", $"{owner} 的「{kind.Display}」设了范围界定 = 「{scopeName}」，取牌方式 = {pickWord}："
+                string cardScopeWord = e.Kind == "PlaceCard" ? "范围限定" : "范围界定";
+                issues.Add(new("提示", $"{owner} 的「{kind.Display}」设了{cardScopeWord} = 「{scopeName}」，取牌方式 = {pickWord}："
                     + how + " —— 范围里一张都没有时这一条效果什么都不做（不会弹空选牌界面）。"));
             }
             // 填了范围界定、但这条效果种类**不支持**它（界面里那一行也不显示）→ 说一句，别让人以为配了会有用
             // （「生成 / 变化 / 全局加牌」那几种的范围限定不是这个功能，所以不在此列；
             //   「转化为先古遗物」也不是 —— 它的「源遗物」筛选复用了 SpawnFilter 这个字段）
-            else if (!string.IsNullOrWhiteSpace(e.SpawnFilter) && !e.UsesSpawnOptions && e.Kind != "AncientRelicSwap")
+            else if (!string.IsNullOrWhiteSpace(e.SpawnFilter) && !e.UsesSpawnOptions && !e.UseCardScopeFilter && e.Kind != "AncientRelicSwap")
             {
                 issues.Add(new("提示", $"{owner} 的「{kind.Display}」填了「范围界定 = {EffectCatalog.SpawnFilterZhFor(p, e.SpawnFilter)}」，"
                     + "但「范围界定」只有**选牌类**效果用得到（消耗 / 丢弃 / 升级 / 给关键词 / 复制 / 重放 / "

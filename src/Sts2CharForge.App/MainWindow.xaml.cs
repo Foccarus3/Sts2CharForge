@@ -10781,6 +10781,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		return all.FirstOrDefault(c => BindingOperations.GetBinding(c, Selector.SelectedValueProperty)?.Path?.Path == path);
 	}
 
+	/// <summary>V0.3.270 自检用：子树里第一个「绑到指定路径」的 SearchComboBox（效果种类搜索框现在走这个控件）。</summary>
+	internal static SearchComboBox? FindFirstSearchComboBoxBound(DependencyObject root, string path)
+	{
+		var all = new List<SearchComboBox>();
+		CollectSearchCombos(root, all);
+		return all.FirstOrDefault(c => BindingOperations.GetBinding(c, SearchComboBox.SelectedValueProperty)?.Path?.Path == path);
+	}
+
 	/// <summary>自检用：子树里第一个「绑到指定路径」的输入框（用来确认展开区里改值真的写回模型）。</summary>
 	internal static TextBox? FindFirstTextBoxBound(DependencyObject root, string path)
 	{
@@ -15100,6 +15108,15 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& pcSelf.PlaceToChoices.Any((PileChoiceOption o) => o.Id == "Top")
 				&& pcSelf.PlaceToZh == "牌顶" && pcMany.PlaceToZh == "手牌", pcSelf.PlaceToZh);
 			Check("放置卡牌也要显示「从哪里选牌」（数值 ≥ 1 时从哪一摞拿）", pcMany.UsesSelectPile, "显示");
+			var pcScoped = new EffectSpec { Kind = "PlaceCard", Amount = 2m, SpawnFilter = "Attack", IsCardChain = true };
+			var pcScopedSelf = new EffectSpec { Kind = "PlaceCard", Amount = 0m, SpawnFilter = "Attack", IsCardChain = true };
+			Check("V0.3.270：放置卡牌新增范围限定（ShowPlaceCardScopeFilter），和通用范围界定互斥；沿用同一个 SpawnFilter，数值 ≥ 1 时生效",
+				pcScoped.ShowPlaceCardScopeFilter && !pcScoped.ShowCardScopeFilter && pcScoped.HasCardScope
+				&& !new EffectSpec { Kind = "Damage" }.ShowPlaceCardScopeFilter
+				&& new EffectSpec { Kind = "ExhaustCard" }.ShowCardScopeFilter
+				&& pcScoped.CardScopeListText.Contains("范围限定：攻击")
+				&& pcScopedSelf.CardScopeSelfOnly && !pcScopedSelf.HasCardScope,
+				$"PlaceCard={pcScoped.ShowPlaceCardScopeFilter} 通用={pcScoped.ShowCardScopeFilter} HasCardScope={pcScoped.HasCardScope} 数值0自用={pcScopedSelf.CardScopeSelfOnly}");
 			// 生成：数值 0 = 这张牌自己"
 			CharacterProfile pcProfile = ProfileFactory.Sample();
 			CardSpec pcCard = new CardSpec { Name = "放置卡", ClassName = "UiCheckPlaceCard", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
@@ -15124,6 +15141,25 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& LocalizationGen.CardsJson(pcProfile).Contains("放到手牌"), "卡面写了");
 			Check("标记行带上 CET:PlaceTo（不然回读分不出「抽牌堆」和「牌顶」）",
 				pcSrc.Contains("CET:PlaceTo=Top"), "有标记");
+			// V0.3.270：范围限定（SpawnFilter）要真的进生成结果，不只是界面摆个下拉。
+			var pcRangeCard = new CardSpec { Name = "放置范围卡", ClassName = "UiCheckPlaceCardRange", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			pcRangeCard.Effects.Add(new EffectSpec { Kind = "PlaceCard", Amount = 2m, PlaceTo = "Hand", SelectPile = "Draw", CardPick = "Chosen", TargetSide = "Self", SpawnFilter = "Attack" });
+			pcRangeCard.Effects.Add(new EffectSpec { Kind = "PlaceCard", Amount = 2m, PlaceTo = "Hand", SelectPile = "Draw", CardPick = "Random", TargetSide = "Self", SpawnFilter = "Attack" });
+			pcProfile.Cards.Add(pcRangeCard);
+			string pcRangeSrc = CSharpCodeGen.CardSource(pcProfile, pcRangeCard, pcProfile.Cards.Count - 1);
+			Check("V0.3.270：放置卡牌的范围限定进生成端——自己选传 filter、随机从 .Where(范围) 里 NextItem（范围=攻击）",
+				pcRangeSrc.Contains("// 自己从抽牌堆选 2 张放到手牌（范围限定：攻击）")
+				&& pcRangeSrc.Contains("PileType.Draw.GetPile(base.Owner).Cards.Where(c => c.Type == CardType.Attack).Any()")
+				&& pcRangeSrc.Contains("c => c.Type == CardType.Attack)).ToList()")
+				&& pcRangeSrc.Contains("NextItem(PileType.Draw.GetPile(base.Owner).Cards.Where(c => c.Type == CardType.Attack))"),
+				pcRangeSrc.Split('\n').FirstOrDefault(l => l.Contains("Where(c => c.Type == CardType.Attack)"))?.Trim() ?? "(没找到范围过滤)");
+			var pcSelfProbe = ProfileFactory.Sample();
+			var pcSelfCard = new CardSpec { Name = "自检放置0范围", ClassName = "UiCheckPlaceCardSelfScope", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+			pcSelfCard.Effects.Add(pcScopedSelf);
+			pcSelfProbe.Cards.Add(pcSelfCard);
+			Check("V0.3.270：数值 0 = 放这张牌自己时范围限定不生效，校验器会明确提示（不是静默忽略）",
+				ProfileValidator.Validate(pcSelfProbe).Any(i => i.Message.Contains("自检放置0范围") && i.Message.Contains("范围限定") && i.Message.Contains("这张牌自己")),
+				"有提示");
 			Check("校验器：遗物上「放置卡牌」填 0 → 警告说清「0 = 这张牌自己」只有卡牌上成立、这条不会做事",
 				ProfileValidator.Validate(PlaceRelic(0m)).Any((ValidationIssue i) => i.Level == "警告" && i.Message.Contains("放置卡牌") && i.Message.Contains("这张牌自己")),
 				"警告了");
@@ -15150,6 +15186,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& pcBack.Effects[2].PlaceTo == "Exhaust" && pcBack.Effects[2].SelectPile == "Top",
 						pcBack is null ? "(缺 " : string.Join(" / ", pcBack.Effects.Select((EffectSpec x) => $"{x.Amount}:{x.SelectPile}->{x.PlaceTo}")));
 					Check("回读（放置卡牌）：没认出来的语句为 0", !pcRec.HasUnparsed, pcRec.Unparsed.FirstOrDefault() ?? "全部认出来了");
+					CardSpec? pcRangeBack = pcRec.Profile.Cards.FirstOrDefault(x => x.ClassName == "UiCheckPlaceCardRange");
+					Check("V0.3.270：回读后「放置卡牌」的 SpawnFilter = Attack 仍在（生成→恢复不丢范围限定）",
+						pcRangeBack is not null && pcRangeBack.Effects.Count == 2
+						&& pcRangeBack.Effects.All(x => x.Kind == "PlaceCard" && x.SpawnFilter == "Attack"),
+						pcRangeBack is null ? "(没回读到)" : string.Join(" / ", pcRangeBack.Effects.Select(x => x.SpawnFilter)));
 				}
 			}
 			finally
@@ -15184,18 +15225,21 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				// 只盯这条效果真正要用的那几个输入（编辑器里有些控件是「按开关才启用」的）"
 				// 例：勾了「概率生效」才启用那个百分比框 —— 不能一刀切地要求全部可用）。"
 				string[] pcWantBoxes = { "Amount" };
-				string[] pcWantCombos = { "Kind", "PlaceTo", "SelectPile", "CardPick" };
+				// V0.3.270：效果种类改成 SearchComboBox；其它下拉仍收集在 pcCombos 里。
+				string[] pcWantCombos = { "PlaceTo", "SelectPile", "CardPick", "SpawnFilter" };
+				SearchComboBox? pcKindSearch = FindFirstSearchComboBoxBound(CardDetail, "Kind");
 				Check("选「放置卡牌」时这条效果要用的输入都在、都能点（没有整块被禁用）",
 					pcWantBoxes.All(p => pcBoxes.Any(x => x.IsVisible && x.IsEnabled && x.IsHitTestVisible
 							&& (x.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path?.Path ?? "") == p))
 					&& pcWantCombos.All(p => FindComboBoundTo(CardDetail, p) is { } c
-							&& c.IsVisible && c.IsEnabled && c.IsHitTestVisible),
+							&& c.IsVisible && c.IsEnabled && c.IsHitTestVisible)
+					&& pcKindSearch is not null && pcKindSearch.IsVisible && pcKindSearch.IsEnabled && pcKindSearch.IsHitTestVisible,
 					$"TextBox={pcBoxes.Count} ComboBox={pcCombos.Count}");
 				Check("「放到哪一摞」和「数值」两行都看得到",
 					VisibleTextsIn(CardDetail).Any(t => t == "放到哪一摞") && VisibleTextsIn(CardDetail).Any(t => t == "数值"),
 					string.Join(" / ", VisibleTextsIn(CardDetail).Where(t => t.Contains("哪一摞") || t == "数值").Take(3)));
 				// 关键回归：这两行的纵坐标必须不同（同一样 = 重叠 = 底下点不了）
-				double? amountY = null, placeY = null;
+				double? amountY = null, placeY = null, pickY = null, scopeY = null, pileY = null;
 				foreach (var tb in pcBoxes.Where(x => x.IsVisible))
 				{
 					string path = tb.GetBindingExpression(TextBox.TextProperty)?.ParentBinding.Path?.Path ?? "";
@@ -15204,13 +15248,21 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				}
 				foreach (var cb in pcCombos.Where(x => x.IsVisible))
 				{
-					string path = cb.GetBindingExpression(Selector.SelectedValueProperty)?.ParentBinding.Path?.Path ?? "";
+					// CardPick 绑的是 SelectedItem（不是 SelectedValue）；两处都读，纵序检查才找得到「选牌方式」。
+					string path = cb.GetBindingExpression(Selector.SelectedValueProperty)?.ParentBinding.Path?.Path
+						?? cb.GetBindingExpression(Selector.SelectedItemProperty)?.ParentBinding.Path?.Path ?? "";
 					double y = cb.TransformToAncestor(this).Transform(new Point(0, 0)).Y;
 					if (path == "PlaceTo") placeY = y;
+					if (path == "CardPick") pickY = y;
+					if (path == "SpawnFilter") scopeY = y;
+					if (path == "SelectPile") pileY = y;
 				}
 				Check("「数值」和「放到哪一摞」不在同一行（以前 Row 越界被夹到最后一行 → 叠在一起挡住输入）",
 					amountY is not null && placeY is not null && Math.Abs(amountY.Value - placeY.Value) > 8,
 					$"数值Y={amountY:0.#} 放到Y={placeY:0.#}");
+				Check("V0.3.270：放置卡牌编辑区的纵序是「选牌方式 → 范围限定 → 从哪里选牌」",
+					pickY is not null && scopeY is not null && pileY is not null && pickY.Value < scopeY.Value && scopeY.Value < pileY.Value,
+					$"选牌Y={pickY:0.#} 范围Y={scopeY:0.#} 从哪Y={pileY:0.#}");
 				Profile.Cards.Remove(uiPcCard);
 				CardList.SelectedItem = null;
 				UpdateLayout();
@@ -15262,6 +15314,39 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.2.212：不是「放置卡牌 / 取牌类」效果时不往节点里写这两栏（积木摘要不留噪声）",
 					pcNode3.Get("PlaceTo") == "" && pcNode3.Get("SelectPile") == "",
 					$"PlaceTo=「{pcNode3.Get("PlaceTo")}」 SelectPile=「{pcNode3.Get("SelectPile")}」");
+				// V0.3.270（用户提醒「记得同步锻造」）：卡牌页新增的范围限定，在锻造【效果】模块里
+				// 也要看得到、存得进节点字段、并且同一份 EmitPlaceCard 生成端真的按它筛牌。
+				Check("V0.3.270：锻造图【效果】模块上也显示放置卡牌的范围限定（SpawnFilter），其它种类不显示",
+					ForgeCanvas.EffectFieldVisibleForCheck(pcGate, "PlaceCard", "SpawnFilter")
+					&& !ForgeCanvas.EffectFieldVisibleForCheck(pcGate, "Damage", "SpawnFilter"),
+					"锻造显隐对");
+				var pcScopeNode2 = new ForgeNodeSpec { Kind = "Effect" };
+				var pcScopeSpec2 = ForgeEffectBridge.Author(pcScopeNode2);
+				pcScopeSpec2.Kind = "PlaceCard";
+				pcScopeSpec2.SpawnFilter = "Attack";
+				Check("V0.3.270：锻造图上选范围限定会写回节点字段（EffectSpec → Fields）",
+					pcScopeNode2.Get("SpawnFilter") == "Attack"
+					&& pcScopeSpec2.ShowPlaceCardScopeFilter && pcScopeSpec2.HasCardScope,
+					$"节点 SpawnFilter=「{pcScopeNode2.Get("SpawnFilter")}」");
+				var pcForgeNode = new ForgeNodeSpec { Kind = "Effect" };
+				pcForgeNode.SetField("Effect", "PlaceCard");
+				pcForgeNode.SetField("Amount", "2");
+				pcForgeNode.SetField("Pick", "Random");
+				pcForgeNode.SetField("SelectPile", "Draw");
+				pcForgeNode.SetField("PlaceTo", "Hand");
+				pcForgeNode.SetField("SpawnFilter", "Attack");
+				var pcForgeSpec = ForgeEffectBridge.Ensure(pcForgeNode, authored: true);
+				Check("V0.3.270：锻造老字段 SpawnFilter=Attack 读进放置卡牌的 EffectSpec（节点迁移不丢范围）",
+					pcForgeSpec.SpawnFilter == "Attack" && pcForgeSpec.ShowPlaceCardScopeFilter && pcForgeSpec.HasCardScope,
+					$"filter=「{pcForgeSpec.SpawnFilter}」 HasCardScope={pcForgeSpec.HasCardScope}");
+				var pcForgeCard = MakeGraphModProbeCard("自检锻造放置范围", "UiCheckForgePlaceScopeProbe", "Shiv", replaceEffect: pcForgeNode);
+				var pcForgeProfile = ProfileFactory.Sample();
+				pcForgeProfile.Cards.Add(pcForgeCard);
+				string pcForgeSrc = CSharpCodeGen.CardSource(pcForgeProfile, pcForgeCard, pcForgeProfile.Cards.Count - 1);
+				Check("V0.3.270：锻造图生成端也按范围限定筛牌（随机放置卡牌的 NextItem 用的是 .Where(攻击)）",
+					pcForgeSrc.Contains("NextItem(PileType.Draw.GetPile(__fgPlayer).Cards.Where(c => c.Type == CardType.Attack))")
+					&& pcForgeSrc.Contains("await CardPileCmd.Add(__placeCard, PileType.Hand, CardPilePosition.Bottom);"),
+					pcForgeSrc.Split('\n').FirstOrDefault(l => l.Contains("NextItem("))?.Trim() ?? "(没找到 NextItem)");
 			}
 		}
 		// ===== 「要和其他时机同时成立」（用户要求，V0.2.117） ====
@@ -17203,7 +17288,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						Check("V0.2.144 遗物页：那一行的行宽 ≤ 列表宽 + 2px（V0.2.124 那个 8260px 的坑不许被踩回来）",
 							(row0?.ActualWidth ?? 0) <= RelicEffectList.ActualWidth + 2.0,
 							$"{(row0?.ActualWidth ?? 0):F0} <= {RelicEffectList.ActualWidth:F0}");
-						var kindBox = RelicEffectEditorBox is null ? null : FindFirstComboBoxBound(RelicEffectEditorBox, "Kind");
+			var kindBox = RelicEffectEditorBox is null ? null : FindFirstSearchComboBoxBound(RelicEffectEditorBox, "Kind");
 						Check("V0.2.144 遗物页：编辑区里是完整那套编辑器（「效果种类」下拉绑 EffectSpec.Kind）", kindBox is not null,
 							kindBox is null ? "(没找到效果种类下拉)" : "在");
 						if (fx0 is not null)
@@ -25964,7 +26049,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				UpdateLayout();
 				List<ComboBox> cardCombos = new List<ComboBox>();
 				CollectCombos(cardRoot, cardCombos);
-				List<ComboBox> cardKindCombos = cardCombos.Where((ComboBox c) => c.SelectedValuePath == "Kind").ToList();
+				// V0.3.270：效果种类改成可搜索的 SearchComboBox（不是 ComboBox），这里也跟着从它里面找。
+				List<SearchComboBox> cardSearchCombos = new List<SearchComboBox>();
+				CollectSearchCombos(cardRoot, cardSearchCombos);
+				List<SearchComboBox> cardKindCombos = cardSearchCombos.Where((SearchComboBox c) => c.SelectedValuePath == "Kind").ToList();
 				List<EffectKindOption> petKinds = EffectCatalog.PetEffectKinds.ToList();
 				Check("EffectCatalog 里那 12 个宠物效果一个都不少（删除的只是页面，不是效果）",
 					petKinds.Count == 12 && petKinds.All(k => EffectCatalog.IsPetKind(k.Kind))
@@ -26152,9 +26240,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					cardKindCombos.Count > 0 && cardKindItems.Count == Kinds.Count && missingPetKinds.Count == 0,
 					cardKindCombos.Count == 0 ? "没找到「效果种类」下拉"
 						: $"下拉 {cardKindItems.Count} 项 / Kinds {Kinds.Count} 项 / 缺：" + (missingPetKinds.Count == 0 ? "无" : string.Join(" / ", missingPetKinds)));
-				Check("「卡牌」页的效果种类下拉是**全量** Kinds（宠物效果不再被专属效果栏收窄/过滤）",
-					cardKindCombos.Any((ComboBox c) => c.Items.Count == Kinds.Count && c.Items.Count > petKinds.Count),
-					cardKindCombos.Count == 0 ? "没找到「效果种类」下拉" : string.Join(" / ", cardKindCombos.Select((ComboBox c) => c.Items.Count + " 项")));
+				Check("「卡牌」页的效果种类搜索框是**全量** Kinds（宠物效果不再被专属效果栏收窄/过滤）",
+					cardKindCombos.Any((SearchComboBox c) => (c.ItemsSource?.Cast<object>().Count() ?? 0) == Kinds.Count && (c.ItemsSource?.Cast<object>().Count() ?? 0) > petKinds.Count),
+					cardKindCombos.Count == 0 ? "没找到「效果种类」搜索框" : string.Join(" / ", cardKindCombos.Select((SearchComboBox c) => (c.ItemsSource?.Cast<object>().Count() ?? 0) + " 项")));
 				// 在卡牌页给一张牌选上宠物效果 →「召唤物（哪一只）」下拉必须出现，
 				// 而且候选里就有上面那只召唤物、选中值确实读到效果上（PetSummon 用的是宠物类名这个稳定标识）。
 				{
@@ -34150,12 +34238,30 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		List<ComboBox> list35 = new List<ComboBox>();
 		CollectCombos(this, list35);
 		Check("界面上能找到下拉控件（这里不含增益/目标卡那两个搜索栏）", list35.Count >= 4, $"{list35.Count} 个 ComboBox");
-		Check("效果种类下拉已填充", list35.Any((ComboBox c) => c.Items.Count == Kinds.Count), $"应为 {Kinds.Count} 项");
-		// 「卡牌」页的效果种类下拉必须是**全量** Kinds（宠物效果也在这份全量列表里，
+		List<SearchComboBox> kindSearch35 = new List<SearchComboBox>();
+		CollectSearchCombos(this, kindSearch35);
+		kindSearch35 = kindSearch35.Where((SearchComboBox c) => c.SelectedValuePath == "Kind").ToList();
+		Check("效果种类搜索框已填充（V0.3.270 起效果种类改成 SearchComboBox）",
+			kindSearch35.Any((SearchComboBox c) => (c.ItemsSource?.Cast<object>().Count() ?? 0) == Kinds.Count),
+			$"应为 {Kinds.Count} 项；找到 {kindSearch35.Count} 个 Kind 搜索框");
+		// 「卡牌」页的效果种类搜索框必须是**全量** Kinds（宠物效果也在这份全量列表里，
 		// 以前那个「召唤物卡牌」页的专属效果栏会把它收窄成宠物类 —— 那一页和收窄机制都已删除）。
-		Check("「卡牌」页的效果种类下拉是全量 Kinds（宠物效果和普通效果都在里面）",
-			list35.Any((ComboBox c) => c.SelectedValuePath == "Kind" && c.Items.Count == Kinds.Count && c.Items.Count > EffectCatalog.PetEffectKinds.Count),
-			string.Join(" / ", list35.Where((ComboBox c) => c.SelectedValuePath == "Kind").Select((ComboBox c) => c.Items.Count + " 项")));
+		Check("「卡牌」页的效果种类搜索框是全量 Kinds（宠物效果和普通效果都在里面）",
+			kindSearch35.Any((SearchComboBox c) => (c.ItemsSource?.Cast<object>().Count() ?? 0) == Kinds.Count && (c.ItemsSource?.Cast<object>().Count() ?? 0) > EffectCatalog.PetEffectKinds.Count),
+			string.Join(" / ", kindSearch35.Select((SearchComboBox c) => (c.ItemsSource?.Cast<object>().Count() ?? 0) + " 项")));
+		var kindSearchFull = kindSearch35.FirstOrDefault((SearchComboBox c) => (c.ItemsSource?.Cast<object>().Count() ?? 0) == Kinds.Count);
+		kindSearchFull?.ApplySearch("重放");
+		Check("V0.3.270：效果种类搜索框可直接按中文关键字过滤（输入「重放」→ 只剩名字含它的选项）",
+			kindSearchFull is not null
+			&& kindSearchFull.FilteredCount > 0 && kindSearchFull.FilteredCount < Kinds.Count
+			&& kindSearchFull.SuggestionTexts.All((string t) => t.Contains("重放")),
+			kindSearchFull is null ? "没找到全量效果种类搜索框" : $"「重放」命中 {kindSearchFull.FilteredCount}/{Kinds.Count}：{string.Join(" / ", kindSearchFull.SuggestionTexts.Take(2))}");
+		if (kindSearchFull is not null)
+		{
+			kindSearchFull.ApplySearch("");
+			Check("V0.3.270：清空搜索关键字后效果种类恢复全量候选",
+				kindSearchFull.FilteredCount == Kinds.Count, $"{kindSearchFull.FilteredCount}/{Kinds.Count}");
+		}
 		List<TextBox> boxes = new List<TextBox>();
 		CollectTextBoxes(this, boxes);
 		Check("效果编辑器有「对群数/命中次数」输入框", HasBox("RepeatCount"));
@@ -38103,7 +38209,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					((k, plain) => EffectFieldPolicy.UsesCountMode(k), s => s.ShowCountModeRow, "CountMode", "取几张"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnPickRow, "SpawnPick", "取卡方式"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k) || EffectFieldPolicy.UsesCardScopeFilter(k),
-						s => s.ShowSpawnFilter || s.ShowCardScopeFilter, "SpawnFilter", "范围限定 / 范围界定"),
+						s => s.ShowSpawnFilter || s.ShowCardScopeFilter || s.ShowPlaceCardScopeFilter, "SpawnFilter", "范围限定 / 范围界定"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnRarity, "SpawnRarity", "稀有度"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnChosen, "SpawnChosen", "从范围里自己挑"),
 					((k, plain) => EffectFieldPolicy.UsesSpawnPick(k), s => s.ShowSpawnChoice, "SpawnChoice", "多选1"),
@@ -38154,7 +38260,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				// TextBlock + ComboBox（没有外层 Grid），随机允许重复是 CheckBox，只收 Panel 会漏。
 				var fxPanelPaths = CollectBoundPaths(SelectTabRoot("卡牌"));
 				foreach (string path in new[] { "ShowTargetSideRow", "ShowPowerRow", "ShowTargetCardRow", "ShowSpawnToRow",
-					"ShowCardPickRow", "ShowUpgradeAmountRow", "ShowCountModeRow", "ShowSpawnPickRow", "ShowSpawnRarity", "ShowAllowDuplicatesRow" })
+					"ShowCardPickRow", "ShowUpgradeAmountRow", "ShowCountModeRow", "ShowSpawnPickRow", "ShowSpawnRarity", "ShowAllowDuplicatesRow", "ShowPlaceCardScopeFilter" })
 					Check($"V0.2.150：（界面）卡牌页有一行的显隐绑在 {path} 上", fxPanelPaths.Contains(path), "在");
 
 				// ===== V0.2.220：抽牌 / 拿牌时「为抽到的牌加永久 / 临时关键词」（用户要求）=====
@@ -49190,17 +49296,17 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						{
 							hostWin.Show();
 							hostWin.UpdateLayout();
-							void CollectKindCombos(DependencyObject root, List<ComboBox> into)
+							void CollectKindCombos(DependencyObject root, List<SearchComboBox> into)
 							{
 								for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
 								{
 									var child = VisualTreeHelper.GetChild(root, i);
-									if (child is ComboBox cb && cb.SelectedValuePath == "Kind") into.Add(cb);
+									if (child is SearchComboBox cb && cb.SelectedValuePath == "Kind") into.Add(cb);
 									CollectKindCombos(child, into);
 								}
 							}
-							var powerCombos = new List<ComboBox>();
-							var normalCombos = new List<ComboBox>();
+							var powerCombos = new List<SearchComboBox>();
+							var normalCombos = new List<SearchComboBox>();
 							CollectKindCombos(hostPower, powerCombos);
 							CollectKindCombos(hostNormal, normalCombos);
 							Check("V0.3.26：状态页实例化后，EffectCommon 的全量「效果种类」下拉是 Collapsed（只留外层 PowerKinds 那个）",

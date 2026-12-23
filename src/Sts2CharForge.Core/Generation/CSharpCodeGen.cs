@@ -8638,6 +8638,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // 回读时逐行猜会认错（`CardPileCmd.Add` 到处都是）—— 标记行把数值 / 放到哪一摞 / 从哪拿 / 选牌方式全带上。
         // ⚠ 「取几张」的非默认档标记（CET:CountMode）必须写在它**前面**：回读是「先攒着、等这条效果的
         //   标记出现时配上去」，写在后面就配不到这条效果上了（踩过：PlaceCard 的「全部」回读后档位丢了）。
+        // V0.3.270：新增的范围限定也要进回读（和消耗 / 重放等选择类效果一样，走 CardScopeMarker 的
+        // CET:SpawnFilter 标记）；它必须排在 SelfContainedMarker（CET:Effect=PlaceCard）之前。
+        string? placeScopeMarker = CardScopeMarker(e);
+        if (placeScopeMarker is not null) w.Line(placeScopeMarker);
         CountModeMarker(w, e);
         w.Line(SelfContainedMarker(e));
 
@@ -8962,7 +8966,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
 
     /// <summary>「范围界定」在注释 / 描述用的中文后缀（没设范围就空）。</summary>
     private static string ScopeZhSuffix(EffectSpec e) => e.HasCardScope
-        ? $"（范围界定：{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}{(e.HasScopeCardId ? $"，只对 {e.ScopeCardId}" : "")}）"
+        ? $"（{(e.Kind == "PlaceCard" ? "范围限定" : "范围界定")}：{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}{(e.HasScopeCardId ? $"，只对 {e.ScopeCardId}" : "")}）"
         : e.HasScopeCardId ? $"（只对 {e.ScopeCardId}）" : "";
 
     /// <summary>

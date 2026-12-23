@@ -557,6 +557,7 @@ public sealed class EffectSpec : SpecBase
                 // 这一行的显隐绑的就是这两个 —— 和上面那几行同一条规矩，只 Raise 一次。
                 Raise(nameof(UseCardScopeFilter));
                 Raise(nameof(ShowCardScopeFilter));
+                Raise(nameof(ShowPlaceCardScopeFilter));
                 Raise(nameof(HasCardScope));
                 // V0.2.213：「变化哪些牌（范围 / 指定卡）」那两行的显隐（只有「变化卡牌」用得到）——
                 // 换效果种类时也要当场出现 / 收起，漏了就是老坑「换成这个种类了那一行却不出来」。
@@ -1266,7 +1267,7 @@ public sealed class EffectSpec : SpecBase
     /// 这时候根本不会去牌堆里挑牌，范围界定自然也不该出现。
     /// </summary>
     [JsonIgnore]
-    public bool CardScopeSelfOnly => Kind is "GiveKeyword" or "TurnEndPlay" or "DiscardCard" && Amount <= 0m && !AmountIsXEffective;
+    public bool CardScopeSelfOnly => Kind is "GiveKeyword" or "TurnEndPlay" or "DiscardCard" or "PlaceCard" && Amount <= 0m && !AmountIsXEffective;
 
     /// <summary>
     /// 「范围界定」那一行要不要显示。
@@ -1278,7 +1279,15 @@ public sealed class EffectSpec : SpecBase
     /// 而「这一档填了也不会生效」由校验器给一条提示说清楚。
     /// </summary>
     [JsonIgnore]
-    public bool ShowCardScopeFilter => UseCardScopeFilter;
+    public bool ShowCardScopeFilter => UseCardScopeFilter && Kind != "PlaceCard";
+
+    /// <summary>
+    /// V0.3.270（用户要求）：「放置卡牌」的范围筛选单独显示在「选牌方式」下面、
+    /// 「从哪里选牌」上面（不是通用那行「范围界定」）。绑定同一个 SpawnFilter 字段，
+    /// 所以生成端和校验器不用另存一份范围。
+    /// </summary>
+    [JsonIgnore]
+    public bool ShowPlaceCardScopeFilter => UseCardScopeFilter && Kind == "PlaceCard";
 
     /// <summary>这一条效果真的设了范围界定（空 = 不限）。生成代码 / 描述都按它判断。</summary>
     [JsonIgnore]
@@ -1290,7 +1299,9 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>效果列表里那句「 ｜ 范围界定：攻击」（没设范围就空）。</summary>
     [JsonIgnore]
-    public string CardScopeListText => HasCardScope ? $" ｜ 范围界定：{CardScopeZh}" : "";
+    public string CardScopeListText => HasCardScope
+        ? (Kind == "PlaceCard" ? $" ｜ 范围限定：{CardScopeZh}" : $" ｜ 范围界定：{CardScopeZh}")
+        : "";
 
     // ===== 变化卡牌：只变化「哪几张牌」（V0.2.213，用户报的「没法选择目标卡或者组内的牌进行变化」）=====
     //
@@ -1397,7 +1408,10 @@ public sealed class EffectSpec : SpecBase
 
     /// <summary>「只对这张卡」那一行要不要显示（所有「从牌堆里挑牌」的效果 + 变化卡牌）。</summary>
     [JsonIgnore]
-    public bool UsesScopeCardId => UseCardScopeFilter || UsesTransformPick;
+    // V0.3.270：「放置卡牌」这一轮只加「范围限定」下拉（用户指定放在选牌方式下面）。
+    // 它的生成器本来走 CardScopeCond，但暂不把通用的「只对这张卡（指定）」也一起放出来，
+    // 免得这一行突然出现在旧位置的编辑区里。
+    public bool UsesScopeCardId => (UseCardScopeFilter && Kind != "PlaceCard") || UsesTransformPick;
 
     /// <summary>
     /// 界面上「只对这张卡（指定）」那一行要不要显示：能过滤**来源牌**的种类都显示，

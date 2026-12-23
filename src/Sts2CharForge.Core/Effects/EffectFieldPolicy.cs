@@ -124,12 +124,12 @@ public static class EffectFieldPolicy
     public static bool UsesGlobal(string? kind) => kind == "MaxEnergy";
 
     /// <summary>
-    /// 「范围界定（哪些牌能选）」那一栏 —— 选牌类效果限定「只对哪一类牌 / 哪一组牌动手」。
+    /// 「范围界定 / 范围限定（哪些牌能选）」那一栏 —— 选牌类效果限定「只对哪一类牌 / 哪一组牌动手」。
     /// 和「范围限定（随机出什么）」共用同一个 <c>SpawnFilter</c> 字段，只是两个入口。
     /// </summary>
     public static bool UsesCardScopeFilter(string? kind) => kind is
         "ExhaustCard" or "DiscardCard" or "UpgradeCard" or "GiveKeyword"
-        or "CopyCard" or "ReplayCard" or "TurnEndPlay"
+        or "CopyCard" or "ReplayCard" or "TurnEndPlay" or "PlaceCard"
         or "TakeFromDraw" or "TakeFromDiscard" or "TakeFromExhaust" or "Scry"
         // V0.2.249：「减少指定卡牌类别的费用」—— 这一栏的「范围」就是「哪一类牌」
         or "CostDown";
