@@ -4945,6 +4945,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         w.Line("    // 「数值公式」的悬停数字：遗物 / 药水的描述里 {Heal:diff()} 读的是变量的 PreviewValue，");
         w.Line("    // 而它们不像卡牌那样有「显示前回调」—— 所以轮到我们自己在取悬停说明时现算一遍。");
         w.Open("    private void __RefreshFormulaPreview()");
+        w.Line("// V0.3.272：图鉴 / 卡池里的规范实例 IsMutable=false，RelicModel / PotionModel.Owner 会 AssertMutable 抛异常。");
+        w.Line("// 规范实例没有实际玩家上下文，不参与悬停数值刷新（否则打开图鉴遗物详情后再关闭会报 CanonicalModelException）。");
+        w.Line("if (!IsMutable) return;");
         foreach (string line in lines) w.Line(line);
         w.Close();
         return w.ToString();

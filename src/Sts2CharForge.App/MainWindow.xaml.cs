@@ -39604,12 +39604,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				fpPotion.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self", AmountFormula = "M/4" });
 				fp.Potions.Add(fpPotion);
 				string fpPotionSrc = CSharpCodeGen.PotionSource(fp, fpPotion, fp.Potions.Count - 1);
-				Check("V0.2.164：药水的「数值公式」同样内联 + 悬停现算 + 回读标记",
-					fpPotionSrc.Contains("GainBlock(base.Owner.Creature, ForgeFormulaRuntime.Div((base.Owner.Creature?.MaxHp ?? 0), (4m))")
-					&& fpPotionSrc.Contains("__RefreshFormulaPreview")
-					&& fpPotionSrc.Contains("public override IEnumerable<MegaCrit.Sts2.Core.HoverTips.IHoverTip> ExtraHoverTips")
-					&& fpPotionSrc.Contains("// CET:AmountFormula=M/4"),
-					fpPotionSrc.Contains("ForgeFormulaRuntime.Div(") ? "药水也行了" : "(没生成)");
+			Check("V0.2.164：药水的「数值公式」同样内联 + 悬停现算 + 回读标记",
+				fpPotionSrc.Contains("GainBlock(base.Owner.Creature, ForgeFormulaRuntime.Div((base.Owner.Creature?.MaxHp ?? 0), (4m))")
+				&& fpPotionSrc.Contains("__RefreshFormulaPreview")
+				&& fpPotionSrc.Contains("public override IEnumerable<MegaCrit.Sts2.Core.HoverTips.IHoverTip> ExtraHoverTips")
+				&& fpPotionSrc.Contains("// CET:AmountFormula=M/4"),
+				fpPotionSrc.Contains("ForgeFormulaRuntime.Div(") ? "药水也行了" : "(没生成)");
+			int fpRelicMethod = fpRelicSrc.IndexOf("private void __RefreshFormulaPreview()", StringComparison.Ordinal);
+			int fpRelicGuard = fpRelicSrc.IndexOf("if (!IsMutable) return;", StringComparison.Ordinal);
+			int fpRelicFormula = fpRelicSrc.IndexOf("base.DynamicVars[\"Heal\"].BaseValue =", StringComparison.Ordinal);
+			Check("V0.3.272：遗物 / 药水的公式悬停刷新在规范实例（图鉴）上早退，不读 base.Owner 触发 CanonicalModelException",
+				fpRelicMethod >= 0 && fpRelicGuard > fpRelicMethod && fpRelicGuard < fpRelicFormula
+				&& fpPotionSrc.Contains("private void __RefreshFormulaPreview()")
+				&& fpPotionSrc.Contains("if (!IsMutable) return;"),
+				$"method={fpRelicMethod} guard={fpRelicGuard} formula={fpRelicFormula}");
 				var fpPower = new CustomPowerSpec { Name = "自检公式状态", ClassName = "UiCheckFormulaPower", Enabled = true };
 				var fpTrig = new PowerTriggerSpec { Kind = "PlayerTurnStart" };
 				fpTrig.Effects.Add(new EffectSpec { Kind = "HpLoss", Amount = 3m, TargetSide = "Self", AmountFormula = "M/10" });
