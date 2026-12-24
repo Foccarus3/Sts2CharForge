@@ -49672,6 +49672,44 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					string animRuntimeSrc = File.ReadAllText(Path.Combine(animCs, "FrameAnimRuntime.cs"));
 					Check("V0.3.129：死亡定格后收到 Idle / Relaxed 不把倒地帧顶掉（只有 Revive 能解除）",
 						animRuntimeSrc.Contains("_held && trigger is \"Idle\" or \"Relaxed\""), "有定格保护");
+					Check("V0.3.274：FrameAnimPlayer 暴露 HasDeathAnimation（只认真的是 die 帧，不算回退到 idle）",
+						animRuntimeSrc.Contains("public bool HasDeathAnimation => _def.Animations.ContainsKey(\"die\");"),
+						"有 HasDeathAnimation");
+					{
+						// V0.3.274：静态倒地立绘补丁 × 帧动画死亡补丁的冲突回归：
+						// 有死亡帧时 Prefix 把 Visuals.Visible 设 false，会把挂在 Visuals 下的 AnimatedSprite2D 一起藏掉，
+						// 日志看着 die 在播，玩家看到的却一直是 DeadVisuals。静态补丁必须在有 die 帧时避让。
+						string animDeathPng = Path.Combine(animGifDir, "static_death_fixture.png");
+						PngUtil.WriteRgba(animDeathPng, 4, 4, new byte[4 * 4 * 4]);
+						var animDeath = ProfileFactory.Sample();
+						animDeath.Animation.Enabled = true;
+						animDeath.Animation.Idle = animIdle;
+						animDeath.Animation.Die = animAttack;
+						animDeath.Art.CharacterStaticDeath = animDeathPng;
+						string animDeathRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_animdeath_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+						animDeath.Paths.OutputDir = animDeathRoot;
+						animDeath.Paths.VanillaProject = Profile.Paths.VanillaProject;
+						animDeath.Paths.GameDataDir = Profile.Paths.GameDataDir;
+						try
+						{
+							Check("（准备）同时有 die 帧和静态倒地立绘的存档能生成工程", ModGenerator.Generate(animDeath).Success, animDeathRoot);
+							string animDeathRootProject = ModGenerator.ProjectRootOf(animDeath);
+							string animDeathPatch = Path.Combine(animDeathRootProject, "cs", "StaticDeathPortrait.cs");
+							string animDeathSrc = File.Exists(animDeathPatch) ? File.ReadAllText(animDeathPatch) : "";
+							int animDeathHide = animDeathSrc.IndexOf("normal.Visible = false", StringComparison.Ordinal);
+							Check("V0.3.274：有 die 帧动画时，静态倒地立绘补丁（死亡 + 结算画面）都跳过，不隐藏正在播的 Visuals 子节点动画",
+								animDeathSrc.Length > 0
+								&& animDeathSrc.Contains("GetNodeOrNull<Godot.Node>(\"__FrameAnimPlayer\")")
+								&& animDeathSrc.Contains("GetProperty(\"HasDeathAnimation\")")
+								&& animDeathSrc.Split("GetProperty(\"HasDeathAnimation\")").Length - 1 >= 2
+								&& animDeathHide > animDeathSrc.IndexOf("HasDeathAnimation", StringComparison.Ordinal),
+								animDeathSrc.Length > 0 ? "两处补丁都避让" : "(没生成 StaticDeathPortrait.cs)");
+						}
+						finally
+						{
+							try { if (Directory.Exists(animDeathRoot)) Directory.Delete(animDeathRoot, true); } catch { }
+						}
+					}
 					AnimFramesGen.AnimPlan animIdlePlan = animPlan.Anims.First((AnimFramesGen.AnimPlan o) => o.Anim == "idle_loop");
 					string animTres = File.ReadAllText(Path.Combine(animFrameDir, animSlug + "_idle_loop_frames.tres"));
 					Check("SpriteFrames 是「speed 恒为 1.0 + 每帧 duration 写秒数」（Godot 的 speed 是倍率不是 fps）",

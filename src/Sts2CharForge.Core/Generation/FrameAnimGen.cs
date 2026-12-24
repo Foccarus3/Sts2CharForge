@@ -236,6 +236,12 @@ public sealed partial class FrameAnimPlayer : Node
     /// <summary>当前动画一轮多少秒（本体 GetCurrentAnimationLength 会用到）。</summary>
     public double CurrentLoopSeconds { get; private set; }
 
+    /// <summary>
+    /// V0.3.274：这个角色是否真有 die 帧动画（不是回退到 idle）。
+    /// 静态死亡立绘补丁据此避让：有 die 时让 FrameAnimDeathPatch 播完定格，不能把 Visuals 整块隐藏。
+    /// </summary>
+    public bool HasDeathAnimation => _def.Animations.ContainsKey("die");
+
     /// <summary>给指定角色的视觉节点装上帧动画；已经装过就直接返回。</summary>
     public static FrameAnimPlayer? Attach(Node visualsRoot, FrameAnimRegistry.CharDef def)
     {

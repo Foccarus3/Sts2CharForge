@@ -836,6 +836,13 @@ public static class {{n.CharClass}}StaticDeathPortrait
         try
         {
             if (__instance.HasSpineAnimation) return;
+            // V0.3.274：逐帧动画有真正的 die 帧时，死亡由 FrameAnimDeathPatch 负责播完定格。
+            // 这里如果把 Visuals 隐藏、显示 DeadVisuals，会把挂在 Visuals 子节点下的 AnimatedSprite2D 一起隐藏
+            //（日志里 die 在播、用户看到的却一直是静态倒地图）。没有 die 帧时仍走原来的静态倒地图。
+            Godot.Node? frameAnim = __instance.Visuals.GetNodeOrNull<Godot.Node>("__FrameAnimPlayer");
+            if (frameAnim is not null
+                && frameAnim.GetType().GetProperty("HasDeathAnimation")?.GetValue(frameAnim) is true)
+                return;
             Godot.Sprite2D? dead = __instance.Visuals.GetNodeOrNull<Godot.Sprite2D>("DeadVisuals");
             if (dead is null) return;
             Godot.Sprite2D? normal = __instance.Visuals.GetNodeOrNull<Godot.Sprite2D>("Visuals");
@@ -860,6 +867,10 @@ public static class {{n.CharClass}}GameOverStaticDeathPortrait
             foreach (Godot.Node node in container.GetChildren())
             {
                 if (node is not NCreatureVisuals visuals) continue;
+                Godot.Node? frameAnim = visuals.GetNodeOrNull<Godot.Node>("__FrameAnimPlayer");
+                if (frameAnim is not null
+                    && frameAnim.GetType().GetProperty("HasDeathAnimation")?.GetValue(frameAnim) is true)
+                    continue;
                 Godot.Sprite2D? dead = visuals.GetNodeOrNull<Godot.Sprite2D>("DeadVisuals");
                 if (dead is null) continue;
                 Godot.Sprite2D? normal = visuals.GetNodeOrNull<Godot.Sprite2D>("Visuals");
