@@ -123,6 +123,11 @@ public sealed class CharacterProfile
     /// 老存档 / <c>--samplegen</c> 基线必须逐字不变。非法值由校验器报**错误**（不会悄悄退回黑色）。</para>
     /// </summary>
     public string MapDrawingColor { get; set; } = "";
+    /// <summary>
+    /// 卡牌拖尾颜色（V0.3.273）：6 位 RRGGBB；留空 = 沿用生成器里复制自铁甲战士的默认拖尾（红色）。
+    /// 生成时会把 <c>scenes/vfx/card_trail_{slug}.tscn</c> 的配色按这个颜色重着色。
+    /// </summary>
+    public string TrailColor { get; set; } = "";
     /// <summary>Neutral / Feminine / Masculine</summary>
     public string Gender { get; set; } = "Masculine";
     /// <summary>死亡描述文本（本地化 eventDeathPrevention）</summary>

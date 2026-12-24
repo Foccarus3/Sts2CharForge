@@ -125,6 +125,10 @@ public static class ArtGenerator
                 // 场景没法用图片代替，仍然来自本体（里面还引用本体的骨骼/VFX）
                 if (!File.Exists(src)) { missing++; log?.Invoke($"  [警告] 本体缺少占位场景：{srcTemplate}"); continue; }
                 string text = File.ReadAllText(src);
+                // V0.3.273：卡牌拖尾颜色。场景里的 modulate / particle color_ramp 是铁甲战士的红橙色；
+                // 用户填了颜色就把这些彩色值按 HSV 换到目标色相（保留原来的层次 / alpha）。留空 = 原样复制。
+                if (srcTemplate == "scenes/vfx/card_trail_ironclad.tscn")
+                    text = RecolorCardTrailScene(text, p.TrailColor);
                 foreach (var (from, to) in rewrite) text = text.Replace(from, to);
                 // 去掉顶层 uid，避免与本体资源 uid 冲突（文本原样进 pck）
                 text = System.Text.RegularExpressions.Regex.Replace(text, " uid=\"uid://[^\"]+\"", "");
@@ -2146,5 +2150,111 @@ region = Rect2(0, 0, {w}, {h})
             return (w > 0 ? w : fallbackW, h > 0 ? h : fallbackH);
         }
         catch { return (fallbackW, fallbackH); }
+    }
+
+    /// <summary>
+    /// V0.3.273：按玩家在角色页填的 6 位 RRGGBB 给 <c>card_trail_{slug}.tscn</c> 重着色。
+    /// 只改场景里真正带色的 <c>modulate = Color(...)</c> 和 <c>colors = PackedColorArray(...)</c>：
+    /// 保留原场景每个色阶的明度 / 饱和度比例与 alpha，把色相转到目标颜色。
+    /// 原场景里的白色 / 灰色渐变（饱和度 0）不染，否则外层光晕 / 透明端点会被染脏。
+    /// 非法 / 空白颜色直接原样返回（校验器会在生成前报错）。
+    /// </summary>
+    public static string RecolorCardTrailScene(string scene, string? hexColor)
+    {
+        string hex = CardColorSpec.NormalizeHex(hexColor);
+        if (hex.Length != 6) return scene;
+        double targetR = Convert.ToInt32(hex[..2], 16) / 255.0;
+        double targetG = Convert.ToInt32(hex[2..4], 16) / 255.0;
+        double targetB = Convert.ToInt32(hex[4..6], 16) / 255.0;
+        var target = RgbToHsv(targetR, targetG, targetB);
+        const System.Globalization.NumberStyles numStyle = System.Globalization.NumberStyles.Float;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        string F(double v) => v.ToString("0.######", inv);
+        bool TryRead(string[] parts, int offset, out double r, out double g, out double b, out double a)
+        {
+            r = g = b = a = 0;
+            return parts.Length > offset + 3
+                && double.TryParse(parts[offset].Trim(), numStyle, inv, out r)
+                && double.TryParse(parts[offset + 1].Trim(), numStyle, inv, out g)
+                && double.TryParse(parts[offset + 2].Trim(), numStyle, inv, out b)
+                && double.TryParse(parts[offset + 3].Trim(), numStyle, inv, out a);
+        }
+        string Shift(double r, double g, double b)
+        {
+            var src = RgbToHsv(r, g, b);
+            if (src.S <= 0.000001) return $"{F(r)}, {F(g)}, {F(b)}";
+            var dst = HsvToRgb(target.H, src.S * target.S, src.V * target.V);
+            return $"{F(dst.R)}, {F(dst.G)}, {F(dst.B)}";
+        }
+
+        string[] lines = scene.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string trimmed = lines[i].TrimStart(' ', '\t');
+            bool colorTuple = trimmed.StartsWith("modulate = Color(", StringComparison.Ordinal);
+            bool colorArray = trimmed.StartsWith("colors = PackedColorArray(", StringComparison.Ordinal);
+            if (!colorTuple && !colorArray) continue;
+            string marker = colorTuple ? "Color(" : "PackedColorArray(";
+            int start = lines[i].IndexOf(marker, StringComparison.Ordinal);
+            if (start < 0) continue;
+            start += marker.Length;
+            int end = lines[i].IndexOf(')', start);
+            if (end < 0) continue;
+            string[] parts = lines[i][start..end].Split(',');
+            if (colorTuple)
+            {
+                if (!TryRead(parts, 0, out double r, out double g, out double b, out double a)) continue;
+                lines[i] = lines[i][..start] + Shift(r, g, b) + ", " + F(a) + lines[i][end..];
+            }
+            else
+            {
+                var outParts = new List<string>();
+                for (int p = 0; p + 3 < parts.Length; p += 4)
+                {
+                    if (!TryRead(parts, p, out double r, out double g, out double b, out double a))
+                    {
+                        outParts.AddRange(parts.Skip(p).Select(x => x.Trim()));
+                        break;
+                    }
+                    outParts.Add(Shift(r, g, b));
+                    outParts.Add(F(a));
+                }
+                lines[i] = lines[i][..start] + string.Join(", ", outParts) + lines[i][end..];
+            }
+        }
+        return string.Join("\n", lines);
+    }
+
+    private static (double H, double S, double V) RgbToHsv(double r, double g, double b)
+    {
+        double max = Math.Max(r, Math.Max(g, b));
+        double min = Math.Min(r, Math.Min(g, b));
+        double d = max - min;
+        double h = 0;
+        if (d > 0.0000001)
+        {
+            if (max == r) h = 60 * (((g - b) / d) % 6);
+            else if (max == g) h = 60 * (((b - r) / d) + 2);
+            else h = 60 * (((r - g) / d) + 4);
+            if (h < 0) h += 360;
+        }
+        return (h, max <= 0 ? 0 : d / max, max);
+    }
+
+    private static (double R, double G, double B) HsvToRgb(double h, double s, double v)
+    {
+        h = ((h % 360) + 360) % 360;
+        double c = v * s;
+        double x = c * (1 - Math.Abs((h / 60) % 2 - 1));
+        double m = v - c;
+        double r, g, b;
+        if (h < 60) (r, g, b) = (c, x, 0);
+        else if (h < 120) (r, g, b) = (x, c, 0);
+        else if (h < 180) (r, g, b) = (0, c, x);
+        else if (h < 240) (r, g, b) = (0, x, c);
+        else if (h < 300) (r, g, b) = (x, 0, c);
+        else (r, g, b) = (c, 0, x);
+        return (Math.Clamp(r + m, 0, 1), Math.Clamp(g + m, 0, 1), Math.Clamp(b + m, 0, 1));
     }
 }

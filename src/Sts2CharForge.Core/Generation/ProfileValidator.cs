@@ -1007,11 +1007,16 @@ public static class ProfileValidator
         if (!string.IsNullOrWhiteSpace(p.MapDrawingColor) && !CardColorSpec.IsHex(p.MapDrawingColor))
             issues.Add(new("错误", $"「地图画线颜色」不是合法的十六进制颜色：{p.MapDrawingColor}"
                 + "（应为 RRGGBB 或 RRGGBBAA，留空 = 本体默认黑色）。"));
-        else if (CardColorSpec.NormalizeHex(p.MapDrawingColor) is { Length: 8 } mapHex8
-                 && mapHex8[6..] is "00")
-            issues.Add(new("警告", "「地图画线颜色」的透明度是 00（全透明）—— 地图上画出来的线会看不见。"
-                + "想用不透明的颜色就写 6 位（RRGGBB）。"));
-        CheckTreasureGestures(p, issues);
+            else if (CardColorSpec.NormalizeHex(p.MapDrawingColor) is { Length: 8 } mapHex8
+                && mapHex8[6..] is "00")
+                issues.Add(new("警告", "「地图画线颜色」的透明度是 00（全透明）—— 地图上画出来的线会看不见。"
+                    + "想用不透明的颜色就写 6 位（RRGGBB）。"));
+            // V0.3.273：卡牌拖尾颜色（角色页；只接受不透明 RRGGBB，实际重着色 scenes/vfx/card_trail_*.tscn）
+            if (!string.IsNullOrWhiteSpace(p.TrailColor)
+                && CardColorSpec.NormalizeHex(p.TrailColor) is not { Length: 6 })
+                issues.Add(new("错误", $"「卡牌拖尾颜色」不是合法的 6 位十六进制颜色：{p.TrailColor}"
+                    + "（应为 RRGGBB，留空 = 继续使用默认铁甲战士红）。"));
+            CheckTreasureGestures(p, issues);
         if (!string.IsNullOrWhiteSpace(p.Colors.CardFrame) && !CardColorSpec.Frames.Contains(p.Colors.CardFrame))
             issues.Add(new("警告", $"卡牌边框「{p.Colors.CardFrame}」不在本体自带素材里（{string.Join(" / ", CardColorSpec.Frames)}），游戏里可能显示不出边框。"));
         // 「诅咒 / 先古卡」两类牌各自的卡框颜色（生成的是「外观池」+ 一份 hsv 染色材质）

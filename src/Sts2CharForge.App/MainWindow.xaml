@@ -383,6 +383,20 @@
                         </DockPanel>
                         <TextBlock Grid.Row="9" Grid.Column="2" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="4,0,0,0"
                                    Text="在地图上画线用的颜色（联机时队友看到的就是这个颜色）。留空 = 本体默认黑色；6 位 RRGGBB（也能写 8 位带透明度）。"/>
+
+                        <!-- V0.3.273（用户要求）：卡牌拖尾颜色。本体 CharacterModel.TrailPath 指向
+                             scenes/vfx/card_trail_<角色ID>.tscn；生成器一直照抄铁甲战士那份红橙色场景。 -->
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="卡牌拖尾颜色" Style="{StaticResource Label}"/>
+                        <DockPanel Grid.Row="10" Grid.Column="1">
+                            <Border DockPanel.Dock="Right" Width="26" Margin="6,0,0,0"
+                                    BorderBrush="#999" BorderThickness="1"
+                                    Background="{Binding Profile.TrailColor, Converter={StaticResource HexBrush}}"/>
+                            <TextBox x:Name="TrailColorBox" Style="{StaticResource Field}"
+                                     Text="{Binding Profile.TrailColor, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="回合结束、事件移入右上角牌堆等卡牌飞行动画里的拖尾颜色（6 位 RRGGBB，例：3FA9F5）。留空 = 默认铁甲战士红色；填了后按这个颜色给整个拖尾场景重新着色。"/>
+                        </DockPanel>
+                        <TextBlock Grid.Row="10" Grid.Column="2" Grid.ColumnSpan="2" TextWrapping="Wrap" Foreground="#888" FontSize="11" Margin="4,0,0,0"
+                                   Text="卡牌飞向弃牌堆 / 抽牌堆 / 事件移出牌堆时的拖尾颜色。6 位 RRGGBB（不带透明度）；留空 = 默认红色。"/>
                         </Grid>
 
                         <!-- 下面这几块是「长说明」：必须留在网格外面（见本页顶部的注释） -->

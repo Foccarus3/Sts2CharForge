@@ -13446,6 +13446,38 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.2.230：存档往返：地图画线颜色存得进 JSON、读得回来",
 					mapColorBack.MapDrawingColor == "#3fa9f5", "」" + mapColorBack.MapDrawingColor + "「");
 			}
+			// ===== V0.3.273：角色页的「卡牌拖尾颜色」=====
+			Check("V0.3.273：角色页有「卡牌拖尾颜色」输入框（绑 Profile.TrailColor）",
+				roleNodes.OfType<TextBox>().Any((TextBox tb) => PathOf(tb) == "Profile.TrailColor")
+				&& roleNodes.OfType<TextBlock>().Any((TextBlock t) => (t.Text ?? "").Contains("卡牌拖尾颜色")), "框在");
+			string trailSceneProbe = string.Join("\n", new[]
+			{
+				"[node name=\"OuterTrail\" type=\"Line2D\" parent=\"Trails\"]",
+				"modulate = Color(1, 0.168627, 0, 0.752941)",
+				"[sub_resource type=\"Gradient\" id=\"Gradient_miu0s\"]",
+				"colors = PackedColorArray(1, 0.258824, 0.2, 1, 0.25, 0.25, 0.25, 0.305882, 1, 1, 1, 1)",
+			});
+			Check("V0.3.273：拖尾颜色留空 → 原场景逐字不变（老存档维持默认红色）",
+				ArtGenerator.RecolorCardTrailScene(trailSceneProbe, "") == trailSceneProbe, "原样");
+			string trailBlueScene = ArtGenerator.RecolorCardTrailScene(trailSceneProbe, "#3fa9f5");
+			Check("V0.3.273：填 #3fa9f5 → 拖尾场景的 modulate / 彩色粒子渐变变色，原 alpha 与白色灰色渐变保留",
+				trailBlueScene != trailSceneProbe
+				&& !trailBlueScene.Contains("modulate = Color(1, 0.168627, 0, 0.752941)")
+				&& trailBlueScene.Contains("0.752941")
+				&& trailBlueScene.Contains("0.25, 0.25, 0.25, 0.305882")
+				&& trailBlueScene.Contains("0.305882"), trailBlueScene.Replace("\n", " | ").Substring(0, Math.Min(260, trailBlueScene.Length)));
+			static CharacterProfile WithTrailColor(string hex) { var q = ProfileFactory.Sample(); q.TrailColor = hex; return q; }
+			Check("V0.3.273：校验器：拖尾颜色非法 / 带透明度 8 位报错，留空不提示",
+				ProfileValidator.Validate(WithTrailColor("zzz")).Any((ValidationIssue i) => i.IsError && i.Message.Contains("卡牌拖尾颜色"))
+				&& ProfileValidator.Validate(WithTrailColor("3FA9F580")).Any((ValidationIssue i) => i.IsError && i.Message.Contains("卡牌拖尾颜色"))
+				&& !ProfileValidator.Validate(WithTrailColor("")).Any((ValidationIssue i) => i.Message.Contains("卡牌拖尾颜色")), "校验对");
+			{
+				string trailJson = Path.Combine(Path.GetTempPath(), "forge_uicheck_trailcolor_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");
+				var trailSave = ProfileFactory.Sample(); trailSave.TrailColor = "#3fa9f5";
+				ProfileFactory.Save(trailSave, trailJson);
+				Check("V0.3.273：存档往返：卡牌拖尾颜色存得进 JSON、读得回来",
+					ProfileFactory.Load(trailJson).TrailColor == "#3fa9f5", "存读一致");
+			}
 			// V0.2.173：多人催促文本（联机 Ping 那句）的存档往返 —— 填了要存进 JSON、也要读得回来
 			// （老存档里没有这个字段 → 读出来是空 → 生成时用默认那句「……继续。」，红线不变）
 			{
@@ -36823,6 +36855,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& File.ReadAllText(yummyPatch).Contains("if (__instance.IsCanonical) return true;")
 						&& File.ReadAllText(yummyPatch).Contains("if (__instance.Owner?.Character is not " + yummyClass + ") return true;"),
 						"有角色守卫");
+					// V0.3.273：ArtGenerator 实际写出的 card_trail_{slug}.tscn 要按角色页颜色重着色
+					var trailSceneProf = ProfileFactory.Sample();
+					trailSceneProf.Paths.VanillaProject = vp;
+					trailSceneProf.TrailColor = "3FA9F5";
+					string trailSceneRoot = Path.Combine(artRoot, "trailproj");
+					Directory.CreateDirectory(trailSceneRoot);
+					ArtGenerator.Generate(trailSceneProf, trailSceneRoot);
+					string trailSceneFile = Path.Combine(trailSceneRoot, "scenes", "vfx",
+						"card_trail_" + Naming.From(trailSceneProf).CharSlug + ".tscn");
+					string trailSceneOut = File.Exists(trailSceneFile) ? File.ReadAllText(trailSceneFile) : "";
+					Check("V0.3.273：ArtGenerator 写出的 card_trail_{slug}.tscn 使用选定的拖尾颜色（不是铁甲红）",
+						trailSceneOut.Length > 0
+						&& !trailSceneOut.Contains("modulate = Color(1, 0.168627, 0, 0.752941)")
+						&& trailSceneOut.Contains("0.752941"), trailSceneOut.Length > 0 ? "已重着色" : "没生成拖尾场景");
 					// V0.3.219：自定义变量条件（变量变化 / 到达 / 大于等于）
 					var varCondChanged = EffectCatalog.FindCondition("VarChanged");
 					var varCondReached = EffectCatalog.FindCondition("VarReached");
