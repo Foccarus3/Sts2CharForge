@@ -1971,7 +1971,8 @@ public static class CustomPowerGen
         // 概率生效：这一个触发时机里所有勾了概率的效果共用一次掷骰
         var powerChanceSlices = CSharpCodeGen.ChanceSlices(t.Effects);
         if (powerChanceSlices.Count > 0 || t.Effects.Any(z => z is not null && z.UsesCountFormula("Chance")))
-            w.Line(CSharpCodeGen.ChanceRollLine("base.Owner.Player"));
+            // V0.3.276：状态可能挂在敌人身上，base.Owner.Player 为 null；Rng 从持有者的 CombatState 拿。
+            w.Line(CSharpCodeGen.ChanceRollLine("base.Owner.CombatState"));
         // 「生成调试日志」（V0.2.142，默认档一个字都不写）：这一段的效果都属于「这个自定义状态」
         // （状态钩子里 base.Owner 本身就是 Creature，所以「自己」= base.Owner）。
         // 状态名字直接取生成期那个「当前状态」（_powerOwner），不额外往二十几个调用点加参数。

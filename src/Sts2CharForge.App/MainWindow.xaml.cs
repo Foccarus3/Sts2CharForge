@@ -38131,8 +38131,26 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					!NeedsPlayerObject(PowerSrcOf("Damage")) && !NeedsPlayerObject(PowerSrcOf("ApplyPower"))
 					&& !NeedsPlayerObject(PowerSrcOf("Block")) && !NeedsPlayerObject(PowerSrcOf("TempPower")),
 					"不拿");
-				Check("V0.2.147：勾了「概率生效」的任何种类都会拿玩家对象（掷骰读 base.Owner.Player.RunState）→ 敌人身上同样会抛异常",
-					NeedsPlayerObject(PowerSrcOf("ApplyPower", chance: true)), "拿");
+				string probabilityPowerSrc = PowerSrcOf("ApplyPower", chance: true);
+				Check("V0.3.276：状态概率掷骰从 base.Owner.CombatState 取 RunState（敌人 owner 的 Player 为 null 也不空引用）",
+					probabilityPowerSrc.Contains("double __chanceRoll = base.Owner.CombatState.RunState.Rng.Niche.NextDouble() * 100.0;")
+					&& !probabilityPowerSrc.Contains("base.Owner.Player.RunState")
+					&& !NeedsPlayerObject(probabilityPowerSrc), "用 CombatState 的 RNG");
+				var probabilityIndProfile = ProfileFactory.Sample();
+				probabilityIndProfile.CustomPowers.Clear();
+				var probabilityIndPower = new CustomPowerSpec { Name = "独立概率探针", ClassName = "UiCheckProbabilityIndependent" };
+				var probabilityIndTrigger = new PowerTriggerSpec { Kind = "TurnStart" };
+				probabilityIndTrigger.Effects.Add(new EffectSpec
+				{
+					Kind = "Block", Amount = 4m, TargetSide = "Self",
+					ChanceEnabled = true, ChanceIndependent = true, ChancePercent = 70m,
+				});
+				probabilityIndPower.Triggers.Add(probabilityIndTrigger);
+				probabilityIndProfile.CustomPowers.Add(probabilityIndPower);
+				string probabilityIndSrc = CustomPowerGen.Source(probabilityIndProfile, probabilityIndPower, 0);
+				Check("V0.3.276：概率「各自独立判定」分支同样用持有者的 CombatState RunState，不再用 base.Owner.Player",
+					probabilityIndSrc.Contains("base.Owner.CombatState.RunState.Rng.Niche.NextDouble() * 100.0 < 70")
+					&& !NeedsPlayerObject(probabilityIndSrc), "独立概率也用 CombatState 的 RNG");
 				var missingPlayerSide = ProfileValidator.PlayerSidePowerEffectKinds
 					.Where(k => !NeedsPlayerObject(PowerSrcOf(k))).ToList();
 				Check("V0.2.147：清单与生成端一致（清单里的每一种都真的拿玩家对象；漏一个就是运行时抛异常、战斗卡住）",
@@ -38167,6 +38185,12 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				psPure.CustomPowers.Add(purePower);
 				Check("V0.2.147（对照）：只用「跟持有者有关」的效果 + 敌人侧时机 → 不报那条警告（贴到敌人身上照样能用）",
 					!ProfileValidator.Validate(psPure).Any(i => i.Message.Contains("玩家侧")), "没报");
+				pureTrigger.Effects[0].ChanceEnabled = true;
+				pureTrigger.Effects[0].ChancePercent = 50m;
+				Check("V0.3.276：敌人侧状态只有概率条件 → 不再误报玩家侧警告，生成用 CombatState 的 RNG",
+					!ProfileValidator.Validate(psPure).Any(i => i.Message.Contains("玩家侧"))
+					&& CustomPowerGen.Source(psPure, purePower, 0).Contains("base.Owner.CombatState.RunState.Rng.Niche.NextDouble()"),
+					"不再报；RNG 来自 CombatState");
 			}
 
 			// ===== V0.2.148：升级后费用 / 升级后额外资源量费用两栏（用户实测报的）=====

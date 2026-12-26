@@ -326,15 +326,10 @@ public static class ProfileValidator
                 .Where(e => e is not null && PlayerSidePowerEffectKinds.Contains(e.Kind, StringComparer.Ordinal))
                 .Select(e => EffectCatalog.FindKind(e.Kind).Display)
                 .Distinct().ToList();
-            var chanceEffects = cp.Triggers.Where(t => t is not null)
-                .SelectMany(t => t.Effects ?? new System.Collections.ObjectModel.ObservableCollection<EffectSpec>())
-                .Where(e => e is not null && (e.ChanceEnabled || !string.IsNullOrWhiteSpace(e.ChanceFormula)))
-                .Select(e => EffectCatalog.FindKind(e.Kind).Display)
-                .Distinct().ToList();
             var playerSideTriggers = cp.Triggers.Where(t => t is not null).Select(t => t.Kind)
                 .Where(k => SelfScopedPowerTriggers.Contains(k, StringComparer.Ordinal))
                 .Select(SelfScopedPowerTriggerZh).Distinct().ToList();
-            if (playerSideTriggers.Count > 0 || playerSideEffects.Count > 0 || chanceEffects.Count > 0)
+            if (playerSideTriggers.Count > 0 || playerSideEffects.Count > 0)
                 issues.Add(new("警告", $"{who} 里用了「玩家侧」的东西 —— 它们只对**挂在玩家自己身上**的状态有意义："
                     + (playerSideTriggers.Count > 0
                         ? $"触发时机（{string.Join(" / ", playerSideTriggers)}）盯的是「挂着它的那个单位」，"
@@ -344,9 +339,6 @@ public static class ProfileValidator
                           + "（抽牌 / 能量 / 金币 / 生成卡牌 / 药水 / 改牌组…），"
                           + "而敌人身上没有玩家（本体 Creature.Player 对怪物就是 null）→ "
                           + "真挂到敌人身上会在运行时抛异常、**战斗卡住**；" : "")
-                    + (chanceEffects.Count > 0
-                        ? $"勾了「概率生效」的那些效果（{string.Join(" / ", chanceEffects)}）也一样："
-                          + "掷骰子要读 base.Owner.Player，敌人身上同样是 null → 同样会抛异常；" : "")
                     + "要做「贴在敌人身上的减益 / 标记」，请只用不依赖玩家的效果（造成伤害 / 失去生命 / 获得格挡 / "
                     + "施加或清除状态 / 击晕 / 翻倍层数 / 暴露 / 毒性爆发 / 禁止格挡或回复…）；"
                     + "「为自己附魔」这类状态请把施加它的效果「作用对象」改成「自己」。"
@@ -2085,8 +2077,8 @@ public static class ProfileValidator
     /// <para><b>这份清单是机械扫出来的</b>：把每种效果都按「最想弹选牌界面」的参数配一个自定义状态、
     /// 生成源码，扫有没有「没有空值保护」的 <c>base.Owner.Player</c>
     /// （<c>!= base.Owner.Player</c> 那种比较、<c>?.</c> / <c>??</c> 都不算）。
-    /// 另外「勾了概率生效」的任何效果也会读 <c>base.Owner.Player.RunState</c>（掷骰），
-    /// 所以那一档单独判（见警告那段）。自检里有断言钉着这张表与生成端一致。</para>
+    /// 自检里有断言钉着这张表与生成端一致。（V0.3.276 起概率掷骰用
+    /// <c>base.Owner.CombatState.RunState</c>，不再需要玩家对象，所以不在这张表里。）</para>
     /// </summary>
     public static readonly string[] PlayerSidePowerEffectKinds =
     {

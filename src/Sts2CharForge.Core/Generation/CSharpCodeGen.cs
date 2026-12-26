@@ -1725,7 +1725,10 @@ public static class ExtraResourceEnergyCounterDiagPatch
         Dictionary<EffectSpec, (double Start, double End)>? chanceSlices = null, string? fatalExprOverride = null,
         bool excludeCurrentPlay = false, string? chanceFormulaExpr = null)
     {
-        string player = ctx == CondCtx.Power ? "base.Owner.Player" : "base.Owner";
+        // V0.3.276：自定义状态可能挂在敌人身上，此时 base.Owner.Player 是 null（敌人没有 Player）。
+        // 概率掷骰只需要 RunState，从持有者的 CombatState 取 —— 敌人 / 玩家 / 宠物都一样非空。
+        // 这个变量只用于下面的概率分支；其他条件仍走 ConditionExpr 的 base.Owner.Player（那里必须保留）。
+        string player = ctx == CondCtx.Power ? "base.Owner.CombatState" : "base.Owner";
         var parts = new List<string>();
         // V0.3.198（用户报「费用是「消耗全部额外资源量」的卡，明明有资源却打不出伤害」）：
         // WhenUnmet = 不满足时打不出去 的**卡牌**条件已经写进 IsPlayable（打出前判），效果层再判一次是错的 ——
