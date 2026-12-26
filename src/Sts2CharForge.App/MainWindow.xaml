@@ -1632,11 +1632,19 @@
                                          只在「状态列表」档、选中的状态还没图、又在「自定义状态」页配过东西时才出现
                                         （没配过的状态选中时已经自动给了一块空布，没有可搬的）。 -->
                                     <Button DockPanel.Dock="Left" x:Name="ForgeMigrateButton" Margin="10,0,0,0"
-                                            Padding="10,3" FontWeight="Bold" Foreground="#B60"
-                                            Content="⤓ 把现在的触发时机 / 效果搬到这块布上"
-                                            Visibility="{Binding ForgeMigrateVisible, Converter={StaticResource BoolToVis}}"
-                                            Click="OnForgeMigrateToGraph"
-                                            ToolTip="把「自定义状态」页给这只状态配的触发时机 + 效果整份搬到这块布上。&#10;搬完这块布说了算：以后改触发时机 / 效果请在锻造页改（「自定义状态」页那几栏改了不生效）。&#10;搬不动的那几条（同一个钩子上有两条时机）会写进下面的日志里。"/>
+                                             Padding="10,3" FontWeight="Bold" Foreground="#B60"
+                                             Content="⤓ 把现在的触发时机 / 效果搬到这块布上"
+                                             Visibility="{Binding ForgeMigrateVisible, Converter={StaticResource BoolToVis}}"
+                                             Click="OnForgeMigrateToGraph"
+                                             ToolTip="把「自定义状态」页给这只状态配的触发时机 + 效果整份搬到这块布上。&#10;搬完这块布说了算：以后改触发时机 / 效果请在锻造页改（「自定义状态」页那几栏改了不生效）。&#10;带条件的效果会自动变成【条件】+【if】。&#10;如果遇到节点图表达不了的内容（旧阈值 / 触发公式 / 盯任意敌人 / 同钩子多条时机等），会整次拒绝并说明原因，旧配置不会改动。"/>
+                                    <!-- V0.3.277：旧版迁移会把 Triggers 原样留在存档里，图非空时却由新图说了算。
+                                         已由图生成且仍有旧 Triggers 的状态，给用户一个明确入口恢复旧版生成（需确认，图上的后续修改会失效）。 -->
+                                    <Button DockPanel.Dock="Left" x:Name="ForgeRestoreLegacyButton" Margin="10,0,0,0"
+                                            Padding="10,3" FontWeight="Bold" Foreground="#A33"
+                                            Content="↩ 用旧版配置（修复旧迁移）"
+                                            Visibility="{Binding ForgeRestoreLegacyVisible, Converter={StaticResource BoolToVis}}"
+                                            Click="OnForgeRestoreLegacyConfig"
+                                            ToolTip="这只状态由锻造图生成，但存档里还保留着「自定义状态」页旧版的触发时机 / 效果。&#10;旧版搬迁会丢条件 / 阈值 / 看敌人等逻辑；点这里确认后恢复到旧配置，重新由旧 Triggers 生成。&#10;注意：迁移后在图上做过的修改会随图失效（旧 Triggers 不删除）。"/>
                                     <TextBlock VerticalAlignment="Center" Margin="10,0,4,0" FontSize="11" Foreground="#888"
                                                Text="卡牌 / 药水 / 遗物的属性在「卡牌 / 药水 / 遗物」页改，「状态列表」里那些自定义状态的属性（名字 / 类型 / 图标 / 层数颜色）在「自定义状态」页改 —— 这一页只管右边那块布；右上角「视图」可切「积木（可拖）」（拖块换位置 / ✚ 加块 / ✕ 删块，改完自动写回节点图）。"
                                                TextWrapping="Wrap"/>

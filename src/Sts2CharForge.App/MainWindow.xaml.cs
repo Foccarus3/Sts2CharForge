@@ -3062,6 +3062,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		&& ForgePowerGraph.HasLegacyContent(cp);
 
 	/// <summary>
+	/// V0.3.277：旧版迁移会把旧 Triggers 原样留在存档里，但图一旦非空就由它说了算。
+	/// 已经由图生成、同时仍保留旧 Triggers 的状态，给一个「用旧版配置（修复旧迁移）」入口：
+	/// 用户确认后清空 ForgeGraph，旧条件 / 旧阈值 / 同时成立逻辑就重新参与生成。
+	/// </summary>
+	public bool ForgeRestoreLegacyVisible => _forgeKind == "Power"
+		&& ForgeItemList?.SelectedItem is CustomPowerSpec cp
+		&& ForgeGraphGen.UsesGraph(cp)
+		&& ForgePowerGraph.HasLegacyContent(cp);
+
+	/// <summary>
 	/// 卡牌页当前选中的是不是**锻造卡**（名字带 * 的那些）。
 	/// 需求：这种卡在卡牌页只能改中间那些属性，右边「效果」栏锁死（效果归锻造页的节点图）。
 	///
@@ -3179,6 +3189,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 这里兜一道：数不对就补一次重画」"
 		if (graph is not null && ForgeCanvas.DrawnNodeCount != graph.Nodes.Count) ForgeCanvas.Rebuild();
 		Raise("ForgeMigrateVisible");
+		Raise("ForgeRestoreLegacyVisible");
 		// 这块布刚可能给某只状态建了图 / 搬了内容 —— 「自定义状态」页顶上那条提示也跟着重算一遍
 		//（不然切回那一页会看到过期的提示：明明已经归锻造页管了，还写着「这里改了不生效」没出现）。
 		Raise("CustomPowerUsesForgeGraph");
@@ -3203,17 +3214,60 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			SetStatus("这只状态已经在用锻造页那块布了，没有可搬的。");
 			return;
 		}
-		ForgePowerGraph.MigrateToGraph(cp, out List<string> notes);
+		bool migrated = ForgePowerGraph.TryMigrateToGraph(cp, _profile, out List<string> notes);
+		if (!migrated)
+		{
+			foreach (string note in notes) AppendLog(note);
+			SetStatus(notes.Count > 0 ? notes[notes.Count - 1] : "不能完整搬迁：旧配置没有改动。");
+			MessageBox.Show(this, string.Join("\n", notes), "不能完整搬迁 —— 旧配置没有改动",
+				MessageBoxButton.OK, MessageBoxImage.Warning);
+			return;
+		}
 		// 搬完立刻重刷：列表行 / 画布 / 那个按钮的显隐都要跟着变（搬完就不该再显示这个按钮了）。
 		RefreshForgeList();
 		ForgeItemList!.SelectedItem = cp;
 		SyncForgeCanvas();
 		ForgeCanvas?.Rebuild();
 		Raise("ForgeMigrateVisible");
+		Raise("ForgeRestoreLegacyVisible");
 		// notes 是给用户看的说明（搬了几块、哪几条没搬动、为什么要自己合一下）—— 逐条进日志，
 		// 状态栏放最后那句总结（它就是「搬完了，从现在起这块布说了算」）。
 		foreach (string note in notes) AppendLog(note);
 		SetStatus(notes.Count > 0 ? notes[notes.Count - 1] : "已把这套触发时机 / 效果搬到布上。");
+	}
+
+	/// <summary>
+	/// V0.3.277：旧版迁移过的状态一键恢复到旧 Triggers（条件 / 阈值等不会被旧的错误迁移继续吞掉）。
+	/// </summary>
+	private void OnForgeRestoreLegacyConfig(object sender, RoutedEventArgs e)
+	{
+		if (ForgeItemList?.SelectedItem is not CustomPowerSpec cp
+			|| !ForgeGraphGen.UsesGraph(cp) || !ForgePowerGraph.HasLegacyContent(cp))
+		{
+			SetStatus("这只状态没有可恢复的旧版触发时机 / 效果。");
+			return;
+		}
+		MessageBoxResult answer = MessageBox.Show(this,
+			"将用「自定义状态」页原来保留的触发时机 / 效果重新生成这只状态。\n\n"
+			+ "当前锻造图里后来做过的修改会随图失效（旧 Triggers 不会删除）。\n"
+			+ "如果旧版迁移后你已经在图上继续改过，建议先另存一份配置。\n\n继续恢复吗？",
+			"用旧版配置（修复旧迁移）", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+		if (answer != MessageBoxResult.Yes) return;
+		if (!ForgePowerGraph.RestoreLegacyConfig(cp, out List<string> notes))
+		{
+			foreach (string note in notes) AppendLog(note);
+			SetStatus(notes.Count > 0 ? notes[notes.Count - 1] : "没有可恢复的旧配置。");
+			return;
+		}
+		RefreshForgeList();
+		ForgeItemList!.SelectedItem = cp;
+		SyncForgeCanvas();
+		ForgeCanvas?.Rebuild();
+		Raise("ForgeMigrateVisible");
+		Raise("ForgeRestoreLegacyVisible");
+		Raise("CustomPowerUsesForgeGraph");
+		foreach (string note in notes) AppendLog(note);
+		SetStatus(notes.Count > 0 ? notes[notes.Count - 1] : "已恢复旧版配置。");
 	}
 
 	/// <summary>「升级后」那块布上的悬浮按钮：把「升级前」整份复制过来（需求）。 /summary>
@@ -3309,6 +3363,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		Raise("ForgeNoItemSelected");
 		// 「⤓ 搬到这块布上」那个按钮的显隐（换了档 / 换了选中项都要重算）
 		Raise("ForgeMigrateVisible");
+		Raise("ForgeRestoreLegacyVisible");
 	}
 
 	/// <summary>锻造页详情：选中一件才显示右侧编辑器，没选就只留一句提示。 /summary>
@@ -25859,7 +25914,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("点了「搬到这块布上」→ 这块布非空、生成端从此认它（ForgeGraphGen.UsesGraph）",
 					ForgeGraphGen.UsesGraph(legacy), $"图={legacy.ForgeGraph?.Nodes.Count ?? 0} 块");
 				Check("搬完那个按钮就收起来了（没有可搬的了）", !ForgeMigrateVisible, $"ForgeMigrateVisible={ForgeMigrateVisible}");
-				Check("搬的是**同一份**老配置（效果对象没被复制掉，之后两边还看得见）",
+				Check("V0.3.277：图生成后旧 Triggers 还在 → 显示「↩ 用旧版配置（修复旧迁移）」",
+					ForgeRestoreLegacyVisible, $"ForgeRestoreLegacyVisible={ForgeRestoreLegacyVisible}");
+				Check("搬迁后旧 Triggers 的条目数不变（保留作恢复底稿）",
 					legacy.Triggers.Count == 1 && legacy.Triggers[0].Effects.Count == 1,
 					$"{legacy.Triggers.Count} 条时机 / {legacy.Triggers.FirstOrDefault()?.Effects.Count ?? 0} 条效果");
 
@@ -26041,9 +26098,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				var genMoveTrig = new PowerTriggerSpec { Kind = "PlayerTurnEnd", CardFilter = "Attack" };
 				genMoveTrig.Effects.Add(new EffectSpec { Kind = "Block", Amount = -6m });
 				genMove.Triggers.Add(genMoveTrig);
-				var genMoved = ForgePowerGraph.MigrateToGraph(genMove, out List<string> genMoveNotes);
+				bool genMovedOk = ForgePowerGraph.TryMigrateToGraph(genMove, Profile, out List<string> genMoveNotes);
+				var genMoved = genMove.ForgeGraph ?? new ForgeGraphSpec();
 				Check("搬迁：触发时机 / 效果都搬到布上（图非空 → 生成改由图说了算）",
-					ForgeGraphGen.UsesGraph(genMove) && genMoved.TriggerNodes.Count == 1
+					genMovedOk && ForgeGraphGen.UsesGraph(genMove) && genMoved.TriggerNodes.Count == 1
 					&& genMoved.TriggerNodes[0].Get("Timing") == "PlayerTurnEnd"
 					&& genMoved.Nodes.Count(n => n.Kind == "Effect") == 1
 					&& genMoved.Nodes.First(n => n.Kind == "Effect").Get("Effect") == "Block"
@@ -26052,11 +26110,129 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("搬迁：原来那条「只对哪类牌生效」也搬过去了（不然会变成「任意一张牌都触发」）",
 					string.Equals(genMoved.TriggerNodes[0].Get("CardFilter"), "Attack", StringComparison.Ordinal),
 					genMoved.TriggerNodes[0].Get("CardFilter"));
+				Check("V0.3.277：搬迁用克隆的 EffectSpec，旧 Triggers 原样保留作恢复底稿（不再两边共用对象）",
+					genMove.Triggers.Count == 1 && genMove.Triggers[0].Effects.Count == 1
+					&& genMoved.Nodes.First(n => n.Kind == "Effect").EffectSpec is { } movedSpec
+					&& !ReferenceEquals(movedSpec, genMove.Triggers[0].Effects[0]),
+					"图与旧 Triggers 独立");
 				string genMoveSrc = CustomPowerGen.Source(Profile, genMove, 0);
 				Check("搬迁后生成：钩子 / 效果跟老路语义一致（回合结束失去 6 点格挡，打在自己身上）",
 					genMoveSrc.Contains("public override async Task BeforeSideTurnEnd(")
 					&& genMoveSrc.Contains("LoseBlock(choiceContext, __fgFoe, 6m")
 					&& genMoveSrc.Contains("new List<Creature> { __fgSelf }"), "一致");
+
+				// V0.3.277：带条件的效果不能只把 EffectSpec 原样挂上去 —— 节点图校验会报
+				//「【效果】的『条件选项』在锻造节点图里不生效」而挡住生成。现在自动转成【条件】+【if】。
+				{
+					var conditionalProfile = ProfileFactory.Sample();
+					var conditionalPower = new CustomPowerSpec
+					{
+						Name = "自检条件搬迁", ClassName = "UiCheckPowerConditionMove277", Type = "Buff", Enabled = true,
+					};
+					var conditionalTrigger = new PowerTriggerSpec { Kind = "PlayerTurnStart" };
+					var conditionalFx = new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" };
+					conditionalFx.Condition = new ConditionSpec { Kind = "HandAtLeast", Amount = 2m };
+					conditionalTrigger.Effects.Add(conditionalFx);
+					conditionalTrigger.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Self" });
+					conditionalPower.Triggers.Add(conditionalTrigger);
+					conditionalProfile.CustomPowers.Add(conditionalPower);
+					bool conditionalOk = ForgePowerGraph.TryMigrateToGraph(conditionalPower, conditionalProfile,
+						out List<string> conditionalNotes);
+					var conditionalGraph = conditionalPower.ForgeGraph;
+					int conditionalErrors = conditionalGraph is null ? -1
+						: ForgeGraphGen.Issues(conditionalGraph, conditionalProfile, ForgeTimings.PowerScope)
+							.Count(i => i.Level == "错误");
+					Check("V0.3.277：带条件的旧效果自动迁成【条件】+【if】，不再触发‘条件选项不生效’的校验错误",
+						conditionalOk && conditionalGraph is not null && conditionalErrors == 0
+						&& conditionalGraph.Nodes.Any(n => n.Kind == "Condition"
+							&& n.Get("Cond") == "HandAtLeast" && n.Get("Amount") == "2")
+						&& conditionalGraph.Nodes.Any(n => n.Kind == "If"),
+						conditionalOk ? $"条件在，错误={conditionalErrors}" : string.Join(" | ", conditionalNotes));
+					Check("V0.3.277：条件结束后后续效果在 if 的两条分支都保留（false 也不会吞掉后面的效果）",
+						conditionalGraph is not null
+						&& conditionalGraph.Nodes.Count(n => n.Kind == "Effect" && n.Get("Effect") == "Block") == 1
+						&& conditionalGraph.Nodes.Count(n => n.Kind == "Effect" && n.Get("Effect") == "Draw") == 2,
+						conditionalGraph is null ? "(没有图)" : $"Block={conditionalGraph.Nodes.Count(n => n.Get("Effect") == "Block")} Draw={conditionalGraph.Nodes.Count(n => n.Get("Effect") == "Draw")}");
+					Check("V0.3.277：图上效果的条件已清空（由 If 管），原 Triggers 仍留原条件和效果作恢复底稿",
+						conditionalGraph is not null
+						&& conditionalGraph.Nodes.Where(n => n.Kind == "Effect")
+							.All(n => n.EffectSpec is not null && n.EffectSpec.Condition.IsNone)
+						&& conditionalFx.Condition.Kind == "HandAtLeast"
+						&& conditionalPower.Triggers.Count == 1 && conditionalPower.Triggers[0].Effects.Count == 2,
+						"图清 Condition / 旧 Triggers 保留");
+					string conditionalSrc = CustomPowerGen.Source(conditionalProfile, conditionalPower,
+						conditionalProfile.CustomPowers.Count - 1);
+					Check("V0.3.277：条件搬迁后的生成代码含手牌 ≥2 判断，并且块与抽牌都还在",
+						conditionalSrc.Contains("CardPile.GetCards(base.Owner.Player, PileType.Hand).Count() >= 2")
+						&& conditionalSrc.Contains("GainBlock(") && conditionalSrc.Contains("CardPileCmd.Draw"),
+						conditionalSrc.Contains("CardPile.GetCards(base.Owner.Player, PileType.Hand).Count() >= 2") ? "条件 / 效果都在" : "条件没生成");
+					bool conditionalRestored = ForgePowerGraph.RestoreLegacyConfig(conditionalPower, out List<string> restoreNotes);
+					Check("V0.3.277：旧迁移修复可以退回旧 Triggers（原条件仍在，图不再参与生成）",
+						conditionalRestored && conditionalPower.ForgeGraph is null && !ForgeGraphGen.UsesGraph(conditionalPower)
+						&& conditionalPower.Triggers.Count == 1
+						&& conditionalPower.Triggers[0].Effects[0].Condition.Kind == "HandAtLeast",
+						conditionalRestored ? "恢复成功" : string.Join(" | ", restoreNotes));
+				}
+				{
+					// V0.3.277：图表达不了的触发字段必须整次拒绝（原 Triggers/图都不动），不能只搬一半。
+					var thresholdProfile = ProfileFactory.Sample();
+					var thresholdPower = new CustomPowerSpec { Name = "自检阈值拒绝", ClassName = "UiCheckPowerThresholdReject277", Enabled = true };
+					var thresholdTrigger = new PowerTriggerSpec { Kind = "DamageReceived", TriggerAmount = 3m };
+					thresholdTrigger.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					thresholdPower.Triggers.Add(thresholdTrigger);
+					thresholdProfile.CustomPowers.Add(thresholdPower);
+					bool thresholdOk = ForgePowerGraph.TryMigrateToGraph(thresholdPower, thresholdProfile, out List<string> thresholdNotes);
+					Check("V0.3.277：触发阈值（受到伤害 ≥ 3）不能被静默丢掉 → 整次拒绝，ForgeGraph 保持为空",
+						!thresholdOk && thresholdPower.ForgeGraph is null
+						&& thresholdNotes.Any(n => n.Contains("触发数值")) && thresholdPower.Triggers.Count == 1,
+						thresholdNotes.FirstOrDefault() ?? "(没有说明)");
+
+					var targetPower = new CustomPowerSpec { Name = "自检敌人监听拒绝", ClassName = "UiCheckPowerTargetReject277", Enabled = true };
+					var targetTrigger = new PowerTriggerSpec { Kind = "PowerChanged", PowerId = "StrengthPower", PowerTarget = "AnyEnemy" };
+					targetTrigger.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					targetPower.Triggers.Add(targetTrigger);
+					bool targetOk = ForgePowerGraph.TryMigrateToGraph(targetPower, thresholdProfile, out List<string> targetNotes);
+					Check("V0.3.277：PowerTarget=AnyEnemy 不能静默变回 Self → 整次拒绝",
+						!targetOk && targetPower.ForgeGraph is null && targetNotes.Any(n => n.Contains("PowerTarget")),
+						targetNotes.FirstOrDefault() ?? "(没有说明)");
+
+					var dupHookPower = new CustomPowerSpec { Name = "自检同钩子拒绝", ClassName = "UiCheckPowerDupHookReject277", Enabled = true };
+					var dupHookA = new PowerTriggerSpec { Kind = "PowerChanged", PowerId = "StrengthPower" };
+					dupHookA.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					var dupHookB = new PowerTriggerSpec { Kind = "PowerReached", PowerId = "StrengthPower" };
+					dupHookB.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					dupHookPower.Triggers.Add(dupHookA);
+					dupHookPower.Triggers.Add(dupHookB);
+					bool dupHookOk = ForgePowerGraph.TryMigrateToGraph(dupHookPower, thresholdProfile, out List<string> dupHookNotes);
+					Check("V0.3.277：同钩子两条触发时机不再只搬第一条 → 整次拒绝，两条旧时机都还在",
+						!dupHookOk && dupHookPower.ForgeGraph is null && dupHookPower.Triggers.Count == 2
+						&& dupHookNotes.Any(n => n.Contains("同一个钩子")),
+						dupHookNotes.FirstOrDefault() ?? "(没有说明)");
+
+					var andPower = new CustomPowerSpec { Name = "自检同时成立拒绝", ClassName = "UiCheckPowerAndReject277", Enabled = true };
+					var andA = new PowerTriggerSpec { Kind = "PlayerTurnStart", RequireAllTriggers = true };
+					andA.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					var andB = new PowerTriggerSpec { Kind = "PlayerTurnEnd", RequireAllTriggers = true };
+					andB.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					andPower.Triggers.Add(andA);
+					andPower.Triggers.Add(andB);
+					bool andOk = ForgePowerGraph.TryMigrateToGraph(andPower, thresholdProfile, out List<string> andNotes);
+					Check("V0.3.277：RequireAllTriggers / 同时成立不能静默变独立触发 → 整次拒绝",
+						!andOk && andPower.ForgeGraph is null && andNotes.Any(n => n.Contains("同时成立")),
+						andNotes.FirstOrDefault() ?? "(没有说明)");
+
+					var reachedPower = new CustomPowerSpec { Name = "自检层数公式搬迁", ClassName = "UiCheckPowerReachedFormula277", Enabled = true };
+					var reachedTrigger = new PowerTriggerSpec
+						{ Kind = "PowerReached", PowerId = "StrengthPower", TriggerAmount = 1m, TriggerFormula = "2+1" };
+					reachedTrigger.Effects.Add(new EffectSpec { Kind = "Block", Amount = 1m });
+					reachedPower.Triggers.Add(reachedTrigger);
+					bool reachedOk = ForgePowerGraph.TryMigrateToGraph(reachedPower, thresholdProfile, out List<string> reachedNotes);
+					Check("V0.3.277：PowerReached 的触发公式原样写进 PowerAmount（不再只搬 TriggerAmount 常数）",
+						reachedOk && reachedPower.ForgeGraph is not null
+						&& reachedPower.ForgeGraph.TriggerNodes.Count == 1
+						&& reachedPower.ForgeGraph.TriggerNodes[0].Get("PowerAmount") == "2+1",
+						reachedOk ? reachedPower.ForgeGraph?.TriggerNodes[0].Get("PowerAmount") : (reachedNotes.FirstOrDefault() ?? "(没有说明)"));
+				}
 
 				// ⑥ 校验器：布上做不了 / 会静默不生效的几条（一律报错或警告，不许静默）
 				var vpPower = ProfileFactory.Sample();

@@ -352,7 +352,8 @@ public static class ProfileValidator
                 if (ForgePowerGraph.HasLegacyContent(cp))
                     issues.Add(new("警告", $"{who} 现在由锻造页那块布说了算（布上有图就盖过「自定义状态」页那套）—— "
                         + "页面上配的触发时机 / 效果**不再参与生成**。要接着改请去「锻造」页 →「状态列表」→ 那块布；"
-                        + "想退回老路子就把那块布清空（一个模块都不留）。"));
+                        + "如果这是旧版搬迁留下的底稿（旧版可能已经丢了条件 / 阈值），可在「状态列表」选中它，"
+                        + "点「↩ 用旧版配置（修复旧迁移）」恢复原 Triggers；恢复前请确认图上没有要保留的手工修改。"));
                 ValidateForgeGraph(issues, $"{who}（锻造节点图）", cp.ForgeGraph, p, ForgeTimings.PowerScope);
                 ValidatePowerGraphIssues(issues, who, cp);
             }
