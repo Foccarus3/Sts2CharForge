@@ -49675,6 +49675,16 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.3.274：FrameAnimPlayer 暴露 HasDeathAnimation（只认真的是 die 帧，不算回退到 idle）",
 						animRuntimeSrc.Contains("public bool HasDeathAnimation => _def.Animations.ContainsKey(\"die\");"),
 						"有 HasDeathAnimation");
+					Check("V0.3.275：放弃 / 结算画面（NGameOverScreen）的新建帧动画立绘会补触发 Dead，不再停在 idle",
+						animPatchSrc.Contains("FrameAnimGameOverDiePatch")
+						&& animPatchSrc.Contains("MoveCreaturesToDifferentLayerAndDisableUi")
+						&& animPatchSrc.Contains("GetNodeOrNull<Control>(\"%CreatureContainer\")")
+						&& animPatchSrc.Contains("player.Trigger(\"Dead\");"), "GameOver Postfix 在");
+					Check("V0.3.275：商店放弃分支的 NMerchantCharacter.PlayAnimation(\"die\") 转给帧动画，跳过无 Spine 的原调用",
+						animPatchSrc.Contains("FrameAnimMerchantPlayPatch")
+						&& animPatchSrc.Contains("nameof(NMerchantCharacter.PlayAnimation)")
+						&& animPatchSrc.Contains("player.Trigger(\"Dead\");")
+						&& animPatchSrc.Contains("return false;"), "商店补丁在");
 					{
 						// V0.3.274：静态倒地立绘补丁 × 帧动画死亡补丁的冲突回归：
 						// 有死亡帧时 Prefix 把 Visuals.Visible 设 false，会把挂在 Visuals 下的 AnimatedSprite2D 一起藏掉，

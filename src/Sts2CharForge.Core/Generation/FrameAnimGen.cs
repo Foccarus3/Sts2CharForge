@@ -541,6 +541,7 @@ using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.RestSite;
+using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 
 namespace @@SPACE@@;
@@ -606,6 +607,36 @@ public static class @@PRE@@FrameAnimDeathPatch
         catch (Exception e)
         {
             Log.Error($"[@@SLUG@@_anim] 死亡动画处理失败: {e}");
+        }
+    }
+}
+
+/// <summary>
+/// V0.3.275：点右上角「放弃」时（在事件 / 地图 / 篝火等非战斗房间），本体不会走 NCreature.StartDeathAnim，
+/// 而是在 NGameOverScreen.MoveCreaturesToDifferentLayerAndDisableUi 里 CreateVisuals() 新建一套立绘，
+/// 然后直接 SpineAnimation.SetAnimation("die", loop:false)（绕过 SetAnimationTrigger，也没有 Spine）。
+/// 这套新立绘的 _Ready 会先被挂上 FrameAnimPlayer 并播 idle_loop，所以这里在结算画面摆好后补一次 Dead。
+/// 正常战斗死亡的帧动画已经在播 die 或已经定格（Play 会自己跳过重复触发）；没有 die 帧的角色不动。
+/// </summary>
+[HarmonyLib.HarmonyPatch(typeof(NGameOverScreen), "MoveCreaturesToDifferentLayerAndDisableUi")]
+public static class @@PRE@@FrameAnimGameOverDiePatch
+{
+    static void Postfix(NGameOverScreen __instance)
+    {
+        try
+        {
+            Control? container = __instance.GetNodeOrNull<Control>("%CreatureContainer");
+            if (container is null) return;
+            foreach (Node node in container.GetChildren())
+            {
+                FrameAnimPlayer? player = node.GetNodeOrNull<FrameAnimPlayer>("__FrameAnimPlayer");
+                if (player is null || !player.HasDeathAnimation) continue;
+                player.Trigger("Dead");
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[@@SLUG@@_anim] 放弃 / 结算画面补播死亡动画失败: {e}");
         }
     }
 }
@@ -736,6 +767,32 @@ public static class @@PRE@@FrameAnimMerchantPatch
         catch (Exception e)
         {
             Log.Error($"[@@SLUG@@_anim] 商店帧动画失败: {e}");
+            return true;
+        }
+    }
+}
+
+/// <summary>
+/// V0.3.275：放弃时 NGameOverScreen 的商店分支会直接调 NMerchantCharacter.PlayAnimation("die")；
+/// 帧动画角色没有 Spine，原方法里的 MegaSprite.GetAnimationState() 会抛异常。这里在挂有 FrameAnimPlayer
+/// 的商店立绘上把 die 转成帧动画 Dead（仍是原死亡动画），并跳过原 Spine 调用。
+/// </summary>
+[HarmonyLib.HarmonyPatch(typeof(NMerchantCharacter), nameof(NMerchantCharacter.PlayAnimation))]
+public static class @@PRE@@FrameAnimMerchantPlayPatch
+{
+    static bool Prefix(NMerchantCharacter __instance, string anim)
+    {
+        try
+        {
+            FrameAnimPlayer? player = __instance.GetNodeOrNull<FrameAnimPlayer>("__FrameAnimPlayer");
+            if (player is null || !player.HasDeathAnimation) return true;
+            if (!string.Equals(anim, "die", StringComparison.OrdinalIgnoreCase)) return true;
+            player.Trigger("Dead");
+            return false;
+        }
+        catch (Exception e)
+        {
+            Log.Error($"[@@SLUG@@_anim] 商店放弃画面死亡动画失败: {e}");
             return true;
         }
     }
