@@ -25302,6 +25302,47 @@ public sealed record TriggerScopeOption(string Id, string Display);
 								&& !dzNowSrc.Contains("base.Amount, base.Owner.Creature, this)", StringComparison.Ordinal),
 								dzNowSrc.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("TempStrengthPower>(choiceContext"))?.Trim() ?? "(没生成)");
 						}
+						// ===== V0.3.278（用户实测卸甲：下回合内失去 2 点敏捷，第二回合再打同一张把当回合临时减益吞了）=====
+						{
+							var dnProf = ProfileFactory.Sample();
+							dnProf.Cards.Clear();
+							dnProf.Relics.Clear();
+							var dnNeg = new EffectSpec
+							{
+								Kind = "TempPower", PowerId = "DexterityPower", Amount = -2m, NextTurn = true, TargetSide = "Self",
+							};
+							var dnNegCard = new CardSpec { Name = "自检下回合失敏", ClassName = "UiCheckDelayedNegativeTemp", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+							dnNegCard.Effects.Add(dnNeg);
+							dnProf.Cards.Add(dnNegCard);
+							var dnNaming = Naming.From(dnProf);
+							string dnNegCls = dnNaming.DelayedPowerClass(dnNeg);
+							string dnNegTempCls = dnNaming.TempPowerClass(dnNeg);
+							string dnNegCardSrc = CSharpCodeGen.CardSource(dnProf, dnNegCard, 0);
+							string dnNegDelayed = CSharpCodeGen.DelayedPowersSource(dnProf);
+							int dnAt = dnNegDelayed.IndexOf("class " + dnNegCls + " :", StringComparison.Ordinal);
+							int dnNext = dnAt < 0 ? -1 : dnNegDelayed.IndexOf("public sealed class", dnAt + 10, StringComparison.Ordinal);
+							string dnBlock = dnAt < 0 ? "" : (dnNext < 0 ? dnNegDelayed.Substring(dnAt) : dnNegDelayed.Substring(dnAt, dnNext - dnAt));
+							Check("V0.3.278：下回合生效的负数 TempPower 不再被 `base.Amount <= 0` 直接 return（否则永远不触发、也不会被移除）",
+								dnNegCardSrc.Contains($"PowerCmd.Apply<{dnNegCls}>(choiceContext, base.Owner.Creature, -2m, base.Owner.Creature, null)")
+								&& dnBlock.Contains("base.Amount == 0") && !dnBlock.Contains("base.Amount <= 0")
+								&& dnBlock.Contains($"PowerCmd.Apply<{dnNegTempCls}>(choiceContext, __fgDelayedSelf, base.Amount, __fgDelayedSelf, null)"),
+								dnBlock.Length == 0 ? "(没有延迟类)" : dnBlock.Replace("\r\n", "\n").Split('\n').FirstOrDefault((string l) => l.Contains("AfterPlayerTurnStart") || l.Contains("base.Amount") || l.Contains("PowerCmd.Apply<"))?.Trim() ?? "(无相关行)");
+							// 同一状态的正/负下回合临时增益必须分别生成（去重键带正负号，之前正负同键会少生成一个类）
+							var dnPos = new EffectSpec
+							{
+								Kind = "TempPower", PowerId = "DexterityPower", Amount = 2m, NextTurn = true, TargetSide = "Self",
+							};
+							var dnPosCard = new CardSpec { Name = "自检下回合增敏", ClassName = "UiCheckDelayedPositiveTemp", CardType = "Skill", Rarity = "Common", Cost = 1, InCardPool = true };
+							dnPosCard.Effects.Add(dnPos);
+							dnProf.Cards.Add(dnPosCard);
+							string dnPosCls = dnNaming.DelayedPowerClass(dnPos);
+							string dnBothDelayed = CSharpCodeGen.DelayedPowersSource(dnProf);
+							Check("V0.3.278：同状态 +N / -N 的「下回合临时增益」分别生成两个延迟类（不会被去重成一个）",
+								!string.Equals(dnPosCls, dnNegCls, StringComparison.Ordinal)
+								&& dnBothDelayed.Contains("class " + dnPosCls + " :")
+								&& dnBothDelayed.Contains("class " + dnNegCls + " :"),
+								dnPosCls + " / " + dnNegCls + "；先有前者=" + dnBothDelayed.Contains("class " + dnPosCls + " :") + " 先有后者=" + dnBothDelayed.Contains("class " + dnNegCls + " :"));
+						}
 						mgSpec.Kind = "PlaySfx";
 						mgSpec.NextTurn = true;
 						gateIssues = ForgeGraphGen.Issues(mgGraph, Profile, "Card");

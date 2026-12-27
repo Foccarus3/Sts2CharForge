@@ -24,6 +24,55 @@
 * `editorExtension` 是唯一例外，但只能**用户明确要求编辑器 UI 扩展**时才用，AI 不得主动建议，并且必须写明风险；
 * 交付前检查插件目录里没有任何 `.dll / .exe / .csproj / .sln / build 脚本`。
 
+## 最高优先级硬规则 ②：C# 必须自包含，并在五条链上都编得过
+
+插件最终会和生成代码一起编译。**“能加载上”不算完成，必须不产生编译错误。** 下面两条是实际踩过的坑，
+写 `csFiles` 和 `emit` 时必须逐条避开。
+
+### 2A. `csFiles` 只能依赖本体 API、生成工程已有的 using、或自己这个插件的 `csFiles`
+
+* **禁止** `using 其它模组/外部插件的命名空间`，例如 `using Avram.Krawler;`；
+  也禁止引用 `IbleesInterference` 这种“别人模组里的类”或用户机器上未必有的第三方库。
+  这些写法在作者本机可能碰巧有，但在别人的生成工程里一定变成 `CS0246: 未能找到类型或命名空间名`。
+* 不要因为“只在一个附加效果里用到”“用户没选那一条”就保留外部依赖：`csFiles` 是**整份文件全量编译**的，
+  一条多余的 `using` 或一个未打包的类就会让整个模组构建失败。
+* 交付前删掉所有未使用的 `using`、外部命名空间、照抄来的示例方法和不再需要的代码。
+  需要类似功能，就用**本体现有 API 自己重写**；做不到就不做，不要交付必须另装别的插件才能编译的效果。
+* `csFiles` 的每个文件都必须是自包含的：它引用的每个类型要么在 .NET / 本体 API / 生成工程
+  `cs\GlobalUsings.cs` 里，要么在同一次声明的**本插件** `csFiles` 里。不要把没列进 `csFiles` 的文件当依赖。
+* 检查 `plugin.json` 的 `csFiles` 是否列全了本插件用到的源码文件（相对路径与大小写都要对）。
+* 真实事故：一个“卡牌附魔”插件在辅助类里保留了未使用的 `using Avram.Krawler;`，还附带两个引用
+  外部 `IbleesInterference` 的额外方法；它自己的 44 个附魔效果都不需要这个依赖，但整个工程仍编译失败。
+  正确做法是删除该 using、这两个方法和清单里的对应效果，保持剩余功能独立可编译。
+
+### 2B. 通用 `emit` 的 `this` 不是永远是 `CardModel`
+
+* 一个 `effects[]` 里的效果默认会出现在**卡牌 / 遗物 / 药水 / 自定义状态 / 锻造图**所有链上，
+  所以模板必须按“这五条链都会编译”来写；不能只按卡牌链验证。
+* `this` 随链变化：卡牌链是 `CardModel`；遗物链是 `RelicModel`；药水链是 `PotionModel`；
+  状态链是 `PowerModel`；锻造图里也不保证是卡牌。
+  **凡是参数类型写着 `CardModel? cardSource` 的位置（例如 `PowerCmd.Apply<T>(..., cardSource)`
+  的第 5 个参数），通用模板一律写 `null`，不要把 `this` 当 CardSource 传。**
+* 实际事故：
+
+  ```csharp
+  // ❌ 在卡牌上能编译；同一个效果拖到遗物上就失败
+  await PowerCmd.Apply<Waku2Power>({choice}, {self}, 1m, {self}, this, true);
+  // ✅ 五条链都能编译；WakuPower / Waku2Power 本身不需要 cardSource
+  await PowerCmd.Apply<Waku2Power>({choice}, {self}, 1m, {self}, null, true);
+  ```
+
+  这类错误常成对出现：`CS1503 参数 5：无法从 RelicModel 转换为 CardModel?`，同时还有
+  `CS1503 参数 2：无法从 Creature 转换为 IEnumerable<Creature>?`（第 5 个参数传错后编译器匹配到了
+  另一个重载）。看到这两个一起出现，先查 `PowerCmd.Apply` 的 `cardSource` 是不是写了 `this`。
+* `this.Pile`、`cardPlay.Target`、`cardPlay.Card` 等**只有卡牌链有**；`{cardPlay}` 也只能在卡牌链用。
+  如果一段模板要跨链复用：只用所有链都有的 `{self}` / `{player}` / `{choice}` 等占位符，
+  CardModel 参数默认传 `null`；不要把只在卡牌成立的代码写进通用 `emit`。
+* 不要用强转“修”类型：把遗物/药水/状态/图的 `this` 转成 `CardModel` 不会成立；
+  需要记录来源时，只有卡牌链才能用这张牌对象，其它链写 `null`，或者分别为不同链提供不同模板。
+* 交付前把每条效果至少放到**卡牌、遗物、药水、自定义状态、锻造图**各生成一次并 `dotnet build`；
+  没有条件实际编译时，要明确写“未实际构建验证”，不能凭卡牌链能过就宣布全部通过。
+
 ## 0. 先做这三件事（顺序别换）
 
 1. 完整读一遍 `程序目录\docs\插件开发规范.md` —— 那份是准的，本提示词是摘要 + 索引。
@@ -109,7 +158,7 @@
 | `{player}` | `base.Owner` | `base.Owner` | `base.Owner` | `base.Owner.Player` | `__fgPlayer` |
 | `{foe}` / `{target}` / `{targetOrFirst}` | `cardPlay.Target` | 第一个可打的敌人 | 第一个可打的敌人 | 触发器目标 / 第一个敌人 | `TargetOrFirst(__fgTarget, __fgPlayer).FirstOrDefault()` |
 | `{choice}` | `choiceContext` | 该钩子的 context（没有时 `null!`） | `choiceContext` | `choiceContext` | 该执行点的 context |
-| `{cardSelf}` | `this`（这张牌） | `this`（遗物自己） | `this`（药水自己） | `null` | `this` |
+| `{cardSelf}` | `this`（CardModel，可当卡牌用） | `this`（RelicModel，**不是 CardModel**） | `this`（PotionModel，**不是 CardModel**） | `null` | `this`（**不保证是卡牌**） |
 | `{state}` | `this`（牌自己，别当状态用） | `this`（遗物） | `this`（药水） | `this`（**只有这条链有意义**） | `this` |
 | `{combatState}` | `base.Owner.Creature.CombatState` | 同 | 同 | `base.Owner.CombatState` | `base.Owner.Creature.CombatState` |
 | `{cardPlay}` | `cardPlay` | ✗ 用了编不过 | ✗ | ✗ | ✗ |
@@ -120,6 +169,9 @@
 要点：
 
 * **同一段模板跨链复用就要按链判断**（比如状态链上不能出现 `{cardPlay}`）。
+* **`{cardSelf}` 不等于“总是 CardModel”**：它只在卡牌链是 `CardModel`；遗物/药水链会展开成 `this`，
+  但那分别是 `RelicModel` / `PotionModel`。不要把 `{cardSelf}`（更不要把字面量 `this`）传给
+  `PowerCmd.Apply<T>` 等方法的 `CardModel? cardSource` 参数；通用模板请传 `null`（见开头硬规则 ②）。
 * `{power}` / `{card}` / `{spawnCardType}` 只有在用户真的选了对应的那一栏才有值；
   模板里要用它们，就把 `needsPower` / `needsCard` 设成 `true`，并在 `note` 里写清「必须选」。
 * `{foe}` 在遗物 / 药水 / 状态链上是「兜底第一个可打的敌人」，**不是**玩家刚才点的那个目标。
@@ -327,29 +379,36 @@ if (this.Pile is not null) await CardCmd.Exhaust(choiceContext, this);
 | `自带文件「f」跑到插件目录外面了` | 用了 `..\` | 把文件放进插件目录 |
 | `自带文件「f」不存在。` | 路径写错 / 忘了带文件 | 核对相对路径 |
 
-**生成出来编不过**（不是插件加载问题）时，最常见的三种：
+**生成出来编不过**（不是插件加载问题）时，常见的几种：
 
 | 症状 | 原因 |
 |---|---|
 | `CS0103 … 不存在` / `CS1061 … 不包含` | 模板里写的方法名 / 成员名和本体 API 不一致 —— 对着 `src\Core\Commands\` 核一遍 |
 | `CS0103 choiceContext` | 用了 `{choice}`，但挂的那个 hook 没有 `choiceContext`（或 `hasChoiceContext` 写错） |
-| `CS0246` 找不到你写的类 | `csFiles` 没写进清单，或路径写错（要相对插件目录） |
+| `CS0246 … Avram …` / 找不到某个其它模组的命名空间或类 | `csFiles` / 模板引用了没随本插件提供的外部模组 `using` 或类型。删掉该 using、相关方法和清单里对应的附加效果，只用本体 API + 自己 `csFiles` 重写；不要要求用户另装一个插件才能编译 |
+| `CS0246` 找不到你写的类 | `csFiles` 没写进清单，或路径写错（要相对插件目录）；也可能是这个类所在的 helper 文件没列进 `csFiles` |
+| `CS1503 参数5 … RelicModel/PotionModel → CardModel?`，同时参数2 `Creature → IEnumerable<Creature>?` | 通用 `emit` 把 `this` / `{cardSelf}` 当 `cardSource` 传给了 `PowerCmd.Apply`。只有卡牌链的 `this` 是卡牌；遗物/药水/状态/锻造图的通用模板要传 `null` |
 
 ## 12. 交付前自检清单（逐条过）
 
 1. `id` / `name` / `apiVersion: "2"` 都有；`kind` / `id` 都是英文标识、不和自带的重名。
 2. 每条效果都有 `emit`；模板里**没有** `using` / `namespace` / `class`。
 3. 占位符和链对得上（第 5 节：状态链别用 `{cardPlay}`；用完 `{power}` / `{card}` 要开 `needsPower` / `needsCard`）。
+   **通用效果不能用遗物/药水/状态/图的 `this` 或 `{cardSelf}` 当 CardSource**；参数类型是 `CardModel?` 的地方默认传 `null`。
 4. `triggers[].hook` 是第 8.1 表里的 id；`guard` 只用那个钩子签名里的参数；`hasChoiceContext` 和签名一致。
 5. 页面：`target` 都在 `cs/Plugins/{id}/…` 或 `plugin_assets/{id}/…` 下，没有 `..\`；`tab` 用第 9 节的 6 个值之一；
    想让编辑器多一个一级功能页就用 `newTab: true`（和 `tab` 别同时填）。
 6. 自带文件真的存在、真的在插件目录里。
+   **`csFiles` 必须自包含**：没有其它模组/外部插件的 `using`，不引用 `Avram.Krawler`、`IbleesInterference` 这类未随本插件提供的类型；
+   清单的 `csFiles` 列全了 helper 文件，删除未使用的外部引用。
 7. 模板末尾的分号 / 括号别丢（它要直接进 C# 方法体）。
 8. 没有 `.bat / .cmd / .ps1 / .vbs / .scr / .dll / .exe`。
 9. 没有游戏本体资源；图片 / 音频来源合法。
 10. README 写了手动安装步骤，用户不需要运行脚本。
 11. `id` 稳定；更新只提升 `version`；同版本不覆盖。
 12. 包大小 ≤5 MB，或明确说明走 GitHub Release。
+13. **实际验证**：生成工程后运行构建；每条通用效果至少在卡牌 / 遗物 / 药水 / 自定义状态 / 锻造图上分别验证能编译。
+    若环境不具备构建条件，必须明确说明没有实际编译验证，不能声称已通过。
 
 ## 13. 交付内容
 

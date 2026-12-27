@@ -13893,7 +13893,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         "D:" + e.Kind + "|" + (e.PowerId ?? "") + "|" + (e.SpawnCardId ?? "") + "|" + (e.TargetSide ?? "")
         + "|" + (e.SpawnFilter ?? "") + "|" + e.CardPick + "|" + e.SelectPile + "|" + e.PlaceTo
         + "|" + (e.GivenKeyword ?? "") + "|" + (e.BoostStat ?? "") + "|" + (e.ScrapeCond ?? "") + (e.ScrapeOp ?? "")
-        + "|" + e.TempPowerReverse + "|" + e.PetSummon + "|" + (e.PetSacrificeGain ?? "");
+        + "|" + e.TempPowerReverse + "|" + (e.Amount < 0m ? "neg" : "pos") + "|" + e.PetSummon + "|" + (e.PetSacrificeGain ?? "");
 
     public static IEnumerable<EffectSpec> CollectDelayedEffects(CharacterProfile p)
     {
@@ -14790,6 +14790,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
             if (IsDelayedEffectKind(e.Kind))
             {
                 string clsNew = n.DelayedPowerClass(e);
+                // V0.3.278（卸甲：下回合内失去 2 点敏捷）：负数不是“空效果”，是合法的负向语义
+                //（TempPower 的失去层数、负向数值等）。旧写法 `base.Amount <= 0` 会让延迟状态在
+                // AfterPlayerTurnStart 直接 return，既不执行、也不会被移除；下回合再打一张同卡
+                // 只是在同一只负层数延迟状态上继续叠，永远变不成真正的临时减益。
+                // 这里只把 0 当空档；正数的旧文本（<= 0）保持不变。对应的去重键也带正负号，
+                // 避免同一状态的“下回合 +X”和“下回合 -X”合成一个类。
+                string amountGuard = e.Amount < 0m ? "base.Amount == 0" : "base.Amount <= 0";
                 w.Line($"/// <summary>下回合开始时执行「{EffectCatalog.FindKind(e.Kind).Display}」（层数 = 数值）。</summary>")
                  .Line($"// CET:DelayedEffect={e.Kind}")
                  .Open($"public sealed class {clsNew} : PowerModel")
@@ -14798,7 +14805,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
                  .Line("public override PowerStackType StackType => PowerStackType.Counter;")
                  .Line()
                  .Open("public override async Task AfterPlayerTurnStart(PlayerChoiceContext choiceContext, Player player)")
-                 .Line("if (player != base.Owner.Player || base.Amount <= 0) return;")
+                 .Line($"if (player != base.Owner.Player || {amountGuard}) return;")
                  .Line();
                 EmitDelayedEffectBody(w, p, e, DelayedVarMap(p));
                 w.Line()
