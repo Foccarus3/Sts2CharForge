@@ -3809,8 +3809,25 @@ public sealed class CardSpec : SpecBase, ISlotRow
     public bool IsColorless
     {
         get => _isColorless;
-        set { if (Set(ref _isColorless, value)) Raise(nameof(Display)); }
+        set { if (Set(ref _isColorless, value)) { Raise(nameof(Display)); Raise(nameof(UsesColorlessPool)); } }
     }
+
+    private bool _isDerivedCard;
+
+    /// <summary>
+    /// 衍生卡（用户要求）：与「无色卡」同时勾选时，**不登记进本体公共无色池**，而是作为本角色的卡
+    /// 放进角色卡池（卡框 / 卡面 / 能量图标按角色池那套）。这个勾只改“属于哪个池”，
+    /// “加入卡池”那个勾仍按原意控制奖励 / 商店随机获取；如果衍生牌不应被随机获得，请取消勾选「加入卡池」。
+    /// </summary>
+    public bool IsDerivedCard
+    {
+        get => _isDerivedCard;
+        set { if (Set(ref _isDerivedCard, value)) { Raise(nameof(Display)); Raise(nameof(UsesColorlessPool)); } }
+    }
+
+    /// <summary>这张卡是否真的走本体的公共无色池（无色 + 非衍生）。</summary>
+    [JsonIgnore]
+    public bool UsesColorlessPool => IsColorless && !IsDerivedCard;
 
     /// <summary>
     /// 可被无限升级：覆写 <c>MaxUpgradeLevel =&gt; int.MaxValue</c>（本体默认是 1，诅咒固定 0）。

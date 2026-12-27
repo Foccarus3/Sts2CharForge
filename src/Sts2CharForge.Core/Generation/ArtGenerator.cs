@@ -1945,7 +1945,9 @@ shader_parameter/transitionTex = ExtResource("1_trans")
             // 那个池的 Title 是 `colorless`。
             // 以前这里一律写到我们自己的池目录里 → 无色卡在游戏里按 `card_portraits/colorless/<entry>.png`
             // 去找，找不到就是「卡面丢失」（用户报的）。
-            string poolTitle = c.IsColorless ? "colorless" : n.PoolTitle;
+            // V0.3.280：无色 + 衍生卡被有意放进角色池，素材目录也要跟着角色池（不是 colorless），
+            // 否则 CardModel.Pool.Title 与素材目录对不上，卡面又丢。
+            string poolTitle = c.UsesColorlessPool ? "colorless" : n.PoolTitle;
             string pngDst = Path.Combine(projectRoot, "images/packed/card_portraits", poolTitle, entry + ".png");
             string tresDst = Path.Combine(projectRoot, "images/atlases/card_atlas.sprites", poolTitle, entry + ".tres");
 

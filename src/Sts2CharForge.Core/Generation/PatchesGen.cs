@@ -121,7 +121,8 @@ public static class PatchesGen
         //（本体 src/Core/Modding/ModHelper.cs）。模组入口就是初始化之前跑的，位置正好。
         w.Line();
         {
-            var colorless = p.AllCards.Where(c => c is not null && !c.IsVanillaCard && c.IsColorless).ToList();
+            // V0.3.280：无色 + 衍生卡走角色池（不在 ModEntry 登记到无色池）。
+            var colorless = p.AllCards.Where(c => c is not null && !c.IsVanillaCard && c.UsesColorlessPool).ToList();
             if (colorless.Count > 0)
             {
                 w.Line("// 无色卡（用户要求）：登记进本体的无色卡池 —— 这样它们自动用本体的无色卡框 / 能量前缀，")

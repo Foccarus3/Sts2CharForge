@@ -3301,7 +3301,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
             // `ModHelper.AddModelToPool<ColorlessCardPool, T>()` 把它登记进本体的无色卡池，
             // 这样它自动拿本体的无色卡框 / 能量前缀（所以「不受自定义卡框影响」）。
             // ⚠ 一张卡只能属于一个池：两边都登记时 CardModel.Pool 的反查（FirstOrDefault）结果不确定。
-            if (card.IsColorless) continue;
+            // V0.3.280（用户要求）：同时勾「无色卡」+「衍生卡」时不走无色池，改走角色池 → 这里要收下它。
+            if (card.UsesColorlessPool) continue;
             w.Line($"    ModelDb.Card<{n.CardClassName(p, card)}>(),");
         }
         // 卡池里**绝不掺本体（铁甲战士）的卡**：奖励只出这个角色自己的卡。
@@ -3316,7 +3317,7 @@ public static class ExtraResourceEnergyCounterDiagPatch
         var excluded = new List<string>();
         // 诅咒 / 先古卡 / 状态牌本来就不该出现在奖励里，这里一并按「不进池」处理（双保险：万一以后本体的稀有度表变了）
         foreach (var card in p.AllCards)
-            if (!card.IsVanillaCard && !card.IsColorless && (!card.InCardPool || card.IsCurseCard || card.IsAncientCard || card.IsStatusCard))
+            if (!card.IsVanillaCard && !card.UsesColorlessPool && (!card.InCardPool || card.IsCurseCard || card.IsAncientCard || card.IsStatusCard))
                 excluded.Add($"ModelDb.Card<{n.CardClassName(p, card)}>()");
         if (excluded.Count > 0)
         {
@@ -6538,6 +6539,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
         // V0.3.83：初始份数 >1 展开出来的副本。回读时合并回原卡，不在存档里多出一张。
         if (!string.IsNullOrWhiteSpace(c.StarterCopyOf))
             w.Line($"// CET:StarterCopyOf={c.StarterCopyOf.Trim()}");
+        // V0.3.280：无色 + 衍生 = 走角色池（不写入 ModEntry 的无色池登记），所以回读时不能再靠
+        // ModEntry 认回这两个勾；在卡类顶部写稳定标记，ProjectRecovery.ParseCard 照它还原。
+        if (c.IsDerivedCard)
+        {
+            w.Line("// CET:DerivedCard=1");
+            if (c.IsColorless) w.Line("// CET:ColorlessCard=1");
+        }
         // 卡牌自定义描述：单写一行标记（换行转义成 \n），回读时按它还原。
         // 为什么不从 cards.json 里认：那张表里的描述是「自动描述 + 你写的那段」拼起来的，
         // 回读时看不出从哪里开始是用户写的（自动描述要用整个存档才能重算出来）。

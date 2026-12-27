@@ -1070,7 +1070,7 @@ public static class ProfileValidator
             //    （`CardFactory.cs:172` 会把它们当「无色」用在别的用途上），做进无色池会出怪事；
             //  ② 它不进**你角色**的卡池 → 不帮「奖励里至少 3 张」那条规矩；
             //  ③ 卡框/能量前缀用本体的无色那套，本工具的自定义卡框对这张牌不生效（这是设计如此）。
-            if (c.IsColorless && !c.IsVanillaCard)
+            if (c.IsColorless && !c.IsDerivedCard && !c.IsVanillaCard)
             {
                 if (c.Rarity is "Ancient" or "Event" or "Quest" or "Token")
                     issues.Add(new("错误", $"无色卡「{c.Name}」的稀有度是「{c.Rarity}」：本体 CardFactory 对 Ancient / Event / Quest / Token"
@@ -1084,6 +1084,15 @@ public static class ProfileValidator
                         + "只是不会出现在无色奖励 / 商店的随机列表里；适合只靠初始牌、事件或效果主动给予的卡。"));
                 issues.Add(new("提示", $"无色卡「{c.Name}」的卡框 / 能量图标用**本体的无色那套**（card_frame_colorless），"
                     + "「卡牌」页的卡框颜色对这张牌不生效；它不会出现在你角色的战斗奖励 / 商店里。"));
+            }
+            // V0.3.280：衍生卡只改“归哪个池”，不动「加入卡池」的随机获取含义。
+            if (c.IsDerivedCard && !c.IsVanillaCard)
+            {
+                string derivedWhere = c.IsColorless
+                    ? "虽然也勾了无色卡，但同时勾了衍生卡 → 不登记进本体公共无色池，改放在本角色的卡池，卡框 / 能量图标按角色池那套。"
+                    : "当前属于本角色的卡池；和无色卡同时勾时才用于让它改走角色池。";
+                issues.Add(new("提示", $"衍生卡「{c.Name}」：{derivedWhere}是否在奖励 / 商店随机出现仍由「加入卡池」控制；"
+                    + "若只应由卡牌效果生成，请取消勾选「加入卡池」。"));
             }
             // 作用对象 = 队友（用户要求）：一张牌只有一个 TargetType，队友和敌人不能混在一张牌上
             // （生成端会按「指定敌人」处理，队友那几条会拿到错误的目标）。

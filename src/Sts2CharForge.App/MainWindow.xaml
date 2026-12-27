@@ -889,7 +889,10 @@
                             <TextBox Width="80" HorizontalAlignment="Left" Style="{StaticResource Field}" Text="{Binding StartingCopies, UpdateSourceTrigger=PropertyChanged}"/>
                             <CheckBox Content="无色卡（进本体无色卡池；卡框用本体的无色那套，不受上面自定义卡框影响）"
                                       Style="{StaticResource Check}" IsChecked="{Binding IsColorless}"
-                                      ToolTip="无色卡不属于你角色的卡池，而是登记进本体的「无色卡池」（调用 ModHelper.AddModelToPool）。所以：① 它不会出现在你角色的战斗奖励 / 商店里；② 卡框和能量图标用本体的无色那套；③ 它不帮「奖励里至少 3 张」那条规矩（校验器会提示）。稀有度请用 Common / Uncommon / Rare。"/>
+                                      ToolTip="单独勾选无色卡时，它不属于你角色的卡池，而是登记进本体的「无色卡池」（调用 ModHelper.AddModelToPool）。所以：① 它不会出现在你角色的战斗奖励 / 商店里；② 卡框和能量图标用本体的无色那套；③ 它不帮角色奖励「至少 3 张」那条规矩（校验器会提示）。稀有度请用 Common / Uncommon / Rare。&#10;若同时勾选下面的「衍生卡」，则不注入无色池，改为登记进你角色的卡池。"/>
+                            <CheckBox Content="衍生卡（与无色卡同时勾选时：不注入无色池，改放角色卡池）"
+                                      Style="{StaticResource Check}" IsChecked="{Binding IsDerivedCard}"
+                                      ToolTip="与「无色卡」同时勾选：这张牌不登记进本体公共无色池，而是作为本角色的卡放进角色的 CardPool（卡框 / 卡面 / 能量图标按角色池那套）。&#10;是否出现在奖励 / 商店，仍由「加入卡池（可被奖励/商店抽到）」控制；衍生牌若只应由效果生成，请取消勾选它。&#10;不勾「无色卡」时单独勾本项没有额外效果（本来就属于角色卡池）。"/>
                             <CheckBox Content="加入卡池（可被奖励/商店抽到）" Style="{StaticResource Check}" IsEnabled="{Binding ValueEditable}" IsChecked="{Binding InCardPool}"/>
                             <!-- V0.3.8：多人卡（只会在多人游戏里出现）—— 放在「加入卡池」下面（这才是「卡牌」页那份模板） -->
                             <CheckBox Style="{StaticResource Check}" Content="多人卡（只会在多人游戏中出现）"

@@ -13287,6 +13287,37 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.265：没勾公共池时 ModEntry 一句公共遗物登记都不写（老存档生成结果不变）",
 					!PatchesGen.ModEntrySource(ProfileFactory.Sample(), null).Contains("__sharedRelicPool"), "没写");
 			}
+			// ===== V0.3.280（用户要求）：无色 + 衍生 → 不注入公共无色池，改放角色卡池 =====
+			{
+				var drvProbe = new CharacterProfile { ModId = "UiCheckDerivedCard", CharacterClass = "UiCheckDerived" };
+				var drvCard = new CardSpec { Name = "自检无色衍生", ClassName = "UiCheckDerivedColorless", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true, IsColorless = true, IsDerivedCard = true };
+				drvProbe.Cards.Add(drvCard);
+				string drvPool = CSharpCodeGen.CardPoolSource(drvProbe);
+				string drvEntry = PatchesGen.ModEntrySource(drvProbe, null);
+				Check("V0.3.280：无色 + 衍生 → 收进角色 CardPool 的成员表（不再被当无色卡跳过）",
+					drvCard.UsesColorlessPool == false && drvPool.Contains("ModelDb.Card<UiCheckDerivedColorless>(),"), "进角色池");
+				Check("V0.3.280：无色 + 衍生 → 不登记进本体的公共无色池（ModEntry 无 AddModelToPool）",
+					!drvEntry.Contains("AddModelToPool(__colorlessPool, __tUiCheckDerivedColorless)"), "没注入无色池");
+				Check("V0.3.280：无色 + 衍生 + 加入卡池=true → 仍保留在角色池随机获取（FilterThroughEpochs 不排除）",
+					!drvPool.Contains("ModelDb.Card<UiCheckDerivedColorless>().Id"), "没被排除");
+				string drvCardSrc = CSharpCodeGen.CardSource(drvProbe, drvCard, 0);
+				Check("V0.3.280：无色 + 衍生卡写出 CET:DerivedCard / CET:ColorlessCard 标记供工程回读",
+					drvCardSrc.Contains("// CET:DerivedCard=1") && drvCardSrc.Contains("// CET:ColorlessCard=1"), "有标记");
+				drvCard.InCardPool = false;
+				string drvPoolNo = CSharpCodeGen.CardPoolSource(drvProbe);
+				Check("V0.3.280：无色 + 衍生 + 加入卡池=false → 从角色池的 FilterThroughEpochs 排除（不能再从奖励 / 商店抽到）",
+					drvPoolNo.Contains("ModelDb.Card<UiCheckDerivedColorless>().Id"), "已排除");
+				Check("V0.3.280：无色 + 衍生 + 加入卡池=false → 不生成无色池过滤器（它不在无色池）",
+					!ColorlessPoolFilterGen.Needs(drvProbe), "不算无色池卡");
+				Check("V0.3.280：无色 + 衍生 + 加入卡池=false → 仍会生成百科解锁补丁（可查看到）",
+					CompendiumGen.Needs(drvProbe) && CompendiumGen.Source(drvProbe).Contains("UiCheckDerivedColorless"), "百科补丁在");
+				Check("V0.3.280：校验器说明衍生无色卡改走角色池（不再走无色卡池/无色卡框那套提示）",
+					ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("虽然也勾了无色卡") && i.Message.Contains("改放在本角色的卡池"))
+					&& !ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Message.Contains("本体的无色那套")), "提示对");
+			}
+			var clDerivedCard = new CardSpec { Name = "自检无色衍生运行时", ClassName = "UiCheckDerivedRuntime", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = false, IsColorless = true, IsDerivedCard = true };
+			clDerivedCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+			clProbe.Cards.Add(clDerivedCard);
 			// 生成 → 真编译 → 回读
 			string clRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_colorless_" + Guid.NewGuid().ToString("N").Substring(0, 8));
 			try
@@ -13303,6 +13334,18 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("从工程恢复：无色卡这个标记认得回来（扫 cs/ModEntry.cs 的登记语句）",
 					clRec.Profile.Cards.FirstOrDefault((CardSpec x) => x.ClassName == "UiCheckColorless")?.IsColorless == true, "认回来了");
 				Check("从工程恢复（带无色卡）：没认出来的语句为 0", !clRec.HasUnparsed, clRec.Unparsed.FirstOrDefault() ?? "全部认出来了");
+				var clDerivedRec = clRec.Profile.Cards.FirstOrDefault((CardSpec x) => x.ClassName == "UiCheckDerivedRuntime");
+				Check("V0.3.280：从工程恢复无色 + 衍生 → IsColorless / IsDerivedCard 两个勾都还在，InCardPool=false 也还在",
+					clDerivedRec is not null && clDerivedRec.IsColorless && clDerivedRec.IsDerivedCard && !clDerivedRec.InCardPool,
+					clDerivedRec is null ? "(没恢复出卡)" : $"Colorless={clDerivedRec.IsColorless} Derived={clDerivedRec.IsDerivedCard} InPool={clDerivedRec.InCardPool}");
+				string clDerivedEntryLower = Naming.EntryOf("UiCheckDerivedRuntime").ToLowerInvariant();
+				string clDerivedPngRole = Path.Combine(clGen.ProjectRoot, "images", "packed", "card_portraits",
+					Naming.From(clProbe).PoolTitle, clDerivedEntryLower + ".png");
+				string clDerivedPngColorless = Path.Combine(clGen.ProjectRoot, "images", "packed", "card_portraits",
+					"colorless", clDerivedEntryLower + ".png");
+				Check("V0.3.280：无色 + 衍生卡的卡面写在角色池目录，不写进 colorless/（和 CardModel.Pool 的 Title 一致）",
+					File.Exists(clDerivedPngRole) && !File.Exists(clDerivedPngColorless),
+					$"角色={File.Exists(clDerivedPngRole)} 无色={File.Exists(clDerivedPngColorless)}");
 				// 用户报的坑「无色牌卡面丢失」：本体按**卡所在池**的 Title 找卡面 
 				//（CardModel.PortraitPngPath / PortraitPath），而无色卡登记进的是本体的无色卡池
 				//（ColorlessCardPool.Title = "colorless"）→ 卡面素材必须写到 colorless/ 目录下，
@@ -36613,7 +36656,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.2.229：（准备）带四张大卡面的存档能生成工程（2× 档）", fitOnGen.Success,
 					fitOnGen.Success ? fitOnGen.ProjectRoot : string.Join(" ｜ ", fitOnGen.Issues.Where((ValidationIssue x) => x.IsError).Select((ValidationIssue x) => x.Message)));
 				string PngOf(string root, CardSpec c) => Path.Combine(root, "images/packed/card_portraits",
-					c.IsColorless ? "colorless" : fitNaming.PoolTitle,
+					c.UsesColorlessPool ? "colorless" : fitNaming.PoolTitle,
 					Naming.EntryOf(fitNaming.CardClassName(fitOn, c)).ToLowerInvariant() + ".png");
 				var fitBigSize = PngUtil.Decode(PngOf(fitOnGen.ProjectRoot!, fitBigCard));
 				var fitSquareSize = PngUtil.Decode(PngOf(fitOnGen.ProjectRoot!, fitSquareCard));

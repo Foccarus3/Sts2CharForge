@@ -696,6 +696,10 @@ public static class ProjectRecovery
             ClassName = cls,
             Name = loc.Get($"{entry}.title", cls),
         };
+        // V0.3.280：无色 + 衍生 → 走角色池，不再有 ModEntry 的 AddModelToPool 登记可认；
+        // 生成时写在卡类顶部的两个标记负责把「衍生 / 无色」这两个勾原样带回来。
+        if (Regex.IsMatch(text, @"(?m)^\s*//\s*CET:DerivedCard=1\s*$")) card.IsDerivedCard = true;
+        if (Regex.IsMatch(text, @"(?m)^\s*//\s*CET:ColorlessCard=1\s*$")) card.IsColorless = true;
 
         // 卡牌自定义描述：生成时写的是 `// CET:CustomDescReplace=0/1 CET:CustomDescription=<换行转义过的文本>`
         // （见 CSharpCodeGen.CardSource）—— 从本地化表里认不出来（那张表里是「自动描述 + 你写的」拼起来的）
