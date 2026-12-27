@@ -13255,6 +13255,19 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Check("校验器：无色卡会提示「不进你角色卡池 / 用本体无色卡框」",
 				ProfileValidator.Validate(clProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("无色") && i.Message.Contains("卡框")),
 				"提示了");
+			{
+				var clNoPoolProbe = ProfileFactory.Sample();
+				var clNoPoolCard = new CardSpec { Name = "自检无色不入池", ClassName = "UiCheckColorlessNotPool", CardType = "Skill", Rarity = "Uncommon", Cost = 0, InCardPool = false, IsColorless = true };
+				clNoPoolCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" });
+				clNoPoolProbe.Cards.Add(clNoPoolCard);
+				Check("V0.3.279：无色卡不勾加入卡池 → 提示「仍属于公共无色池，只是不进无色随机获取」；勾选 → 提示表示可被无色池抽到（不是加入角色池）",
+					ProfileValidator.Validate(clNoPoolProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("仍然属于公共无色池"))
+					&& ProfileValidator.Validate(clProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("公共无色池") && i.Message.Contains("可被无色池的随机来源")),
+					"提示符合实际");
+				Check("V0.3.279：无色 + 不加入卡池仍会生成百科解锁补丁，并且补丁包含这张卡的解锁与 OnSubmenuOpened 兜底",
+					CompendiumGen.Needs(clNoPoolProbe) && CompendiumGen.Source(clNoPoolProbe).Contains("UiCheckColorlessNotPool")
+					&& CompendiumGen.Source(clNoPoolProbe).Contains("NCardLibrary.OnSubmenuOpened"), "百科补丁在");
+			}
 			// ===== V0.3.265（用户要求）：遗物属性加「加入公共池」=====
 			{
 				var shrProbe = ProfileFactory.Sample();
@@ -22105,6 +22118,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					compSrc.Contains("nameof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid.RefreshVisibility)")
 					&& compSrc.Contains("_unlockedCards") && compSrc.Contains("_seenCards")
 					&& compSrc.Contains($"ModelDb.Card<{compCls}>().Id"), "卡补丁");
+				Check("V0.3.279：百科打开入口 OnSubmenuOpened 也补一次解锁（防 RefreshVisibility 被 JIT 内联导致没解锁非入池卡 / 无色卡）",
+					compSrc.Contains("NCardLibrary.OnSubmenuOpened")
+					&& compSrc.Contains("CompendiumCardReopenPatch")
+					&& compSrc.Contains("GetField(\"_grid\"")
+					&& compSrc.Contains("CompendiumCardPatch.Apply(grid)"), "有 OnSubmenuOpened 兜底");
 				Check("V0.3.186：遗物补丁在 LoadRelicNodes 之前把我们自己的遗物加进 seenRelics / unlockedRelics",
 					compSrc.Contains("NRelicCollectionCategory), \"LoadRelicNodes\"")
 					&& compSrc.Contains("seenRelics.Add(relic)") && compSrc.Contains("unlockedRelics.Add(relic)")

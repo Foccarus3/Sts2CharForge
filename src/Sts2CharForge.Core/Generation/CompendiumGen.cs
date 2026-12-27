@@ -92,6 +92,9 @@ internal static class {{n.CharClass}}CompendiumCardPatch
 {
     [HarmonyLib.HarmonyPostfix]
     private static void After(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid __instance)
+        => Apply(__instance);
+
+    internal static void Apply(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid __instance)
     {
         try
         {
@@ -104,6 +107,33 @@ internal static class {{n.CharClass}}CompendiumCardPatch
         catch (Exception e)
         {
             Log.Warn("{{n.ModId}} - 卡牌图鉴：解锁没进池的自有卡失败（已忽略）：" + e.Message);
+        }
+    }
+}
+
+// V0.3.279（用户报「不进入卡池的无色卡无法在百科中被查看」）：NCardLibraryGrid.RefreshVisibility
+// 是公开小方法，在别的类里可能被 JIT 内联，打在它上面的 Postfix 不一定每次都跑；
+// 每次打开百科的入口 NCardLibrary.OnSubmenuOpened 是真正的菜单虚调用，在它跑完（内部已 RefreshVisibility）
+// 后从 _grid 取回同一个网格，再补一次解锁集合。两处都补：即使前者没被内联也不会重复出问题（只集合 Add）。
+[HarmonyLib.HarmonyPatch(typeof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibrary),
+    nameof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibrary.OnSubmenuOpened))]
+internal static class {{n.CharClass}}CompendiumCardReopenPatch
+{
+    [HarmonyLib.HarmonyPostfix]
+    private static void After(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibrary __instance)
+    {
+        try
+        {
+            var t = typeof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibrary);
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            if (t.GetField("_grid", F)?.GetValue(__instance)
+                is not MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid grid)
+                return;
+            {{n.CharClass}}CompendiumCardPatch.Apply(grid);
+        }
+        catch (Exception e)
+        {
+            Log.Warn("{{n.ModId}} - 卡牌图鉴：打开时再补解锁自有卡失败（已忽略）：" + e.Message);
         }
     }
 }
