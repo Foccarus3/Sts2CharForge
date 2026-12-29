@@ -200,6 +200,139 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		}
 	}
 
+	private void OnCopyCurse(object sender, RoutedEventArgs e) =>
+		CopyCardFrom(CurseList, _profile.Curses, "诅咒", statusPage: false);
+
+	private void OnCopyAncientCard(object sender, RoutedEventArgs e) =>
+		CopyCardFrom(AncientCardList, _profile.AncientCards, "先古卡", statusPage: false);
+
+	private void OnCopyStatusCard(object sender, RoutedEventArgs e) =>
+		CopyCardFrom(StatusCardList, _profile.Cards, "状态卡", statusPage: true);
+
+	/// <summary>
+	/// V0.3.284：完整复制一张卡（卡牌 / 诅咒 / 先古卡 / 状态卡共用一个入口）。
+	/// 所有内容从 JSON 深拷贝：自定义描述 / 升级描述 / 关键词 / 标签 / 效果 / 锻造图等；
+	/// 额外复制 Art.CardPortraits 里按**类名**存的卡面（它不在 CardSpec 里，旧复制只拷 CardSpec 会漏）。
+	/// 用户要求：复制品除英文类名外全部相同，所以显示名也不再加「·改」。
+	/// </summary>
+	private void CopyCardFrom(ListBox list, IList<CardSpec> target, string kind, bool statusPage)
+	{
+		if (!(list.SelectedItem is CardSpec cardSpec))
+		{
+			SetStatus($"请先在左边选中一张{kind}再点「复制」。");
+			return;
+		}
+		if (cardSpec.IsVanillaCard)
+		{
+			SetStatus("这是本体卡（只做引用），不能复制 —— 想要更多份请直接改它的「初始份数」。");
+			return;
+		}
+		var naming = Naming.From(_profile);
+		string oldClass = naming.CardClassName(_profile, cardSpec);
+		bool hasPortrait = _profile.Art.CardPortraits.TryGetValue(oldClass, out string? portrait);
+
+		CardSpec copy = DeepCloneCard(cardSpec);
+		copy.ClassName = "";     // 留空 = 自动编号（照抄类名会和原卡撞模型 ID → 模组加载失败）
+		target.Add(copy);
+		if (statusPage) RebuildStatusCards();
+		SyncDetail();            // PinAllClassNames 会把 clone 的自动类名当场固定
+		string newClass = naming.CardClassName(_profile, copy);
+		if (hasPortrait && !string.IsNullOrWhiteSpace(portrait))
+			_profile.Art.CardPortraits[newClass] = portrait;   // 同一张图，独立挂在复制品的新类名下
+		if (statusPage)
+		{
+			// 状态卡镜像每次 Rebuild 会清空选中集合，必须用 SelectedItems.Add（和 OnAddStatusCard 同一套）。
+			StatusCardList.SelectedItems.Clear();
+			StatusCardList.SelectedItems.Add(copy);
+			UpdateLayout();
+			StatusCardList.SelectedItem = copy;
+		}
+		else list.SelectedItem = copy;
+		RaiseCardPortrait();
+		SetStatus($"已完整复制{kind}「{cardSpec.Name}」：名称 / 描述 / 卡面 / 关键词 / 标签 / 效果 / 升级与锻造图全部相同，"
+			+ $"仅英文类名不同（原 {oldClass} → 新 {newClass}）。");
+	}
+
+	// ==================== V0.3.284：遗物 / 药水 / 自定义状态 / 召唤物也支持完整复制 ====================
+	private void OnCopyRelic(object sender, RoutedEventArgs e)
+	{
+		if (!(RelicList.SelectedItem is RelicSpec src))
+		{
+			SetStatus("请先在左边选中一只遗物再点「复制」。");
+			return;
+		}
+		var naming = Naming.From(_profile);
+		int oldIndex = Math.Max(0, _profile.Relics.IndexOf(src));
+		string oldClass = naming.RelicClassName(src, oldIndex);
+		RelicSpec copy = DeepCloneSpec(src);
+		copy.ClassName = "";
+		foreach (RelicTriggerSpec trigger in copy.Triggers)
+			if (trigger is not null) trigger.OwnerRelic = copy;
+		_profile.Relics.Add(copy);
+		RefreshRelicOrdinals();
+		SyncDetail();            // 同时 PinAllClassNames → 固定新自动类名
+		string newClass = naming.RelicClassName(copy, _profile.Relics.Count - 1);
+		RelicList.SelectedItem = copy;
+		SetStatus($"已完整复制遗物「{src.Name}」：名称 / 描述 / 图标 / 触发时机 / 效果 / 条件 / 锻造图全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
+	}
+
+	private void OnCopyPotion(object sender, RoutedEventArgs e)
+	{
+		if (!(PotionList.SelectedItem is PotionSpec src))
+		{
+			SetStatus("请先在左边选中一瓶药水再点「复制」。");
+			return;
+		}
+		var naming = Naming.From(_profile);
+		int oldIndex = Math.Max(0, _profile.Potions.IndexOf(src));
+		string oldClass = naming.PotionClassName(src, oldIndex);
+		PotionSpec copy = DeepCloneSpec(src);
+		copy.ClassName = "";
+		_profile.Potions.Add(copy);
+		SyncDetail();            // 刷新序号 + PinAllClassNames 固定新类名
+		string newClass = naming.PotionClassName(copy, _profile.Potions.Count - 1);
+		PotionList.SelectedItem = copy;
+		SetStatus($"已完整复制药水「{src.Name}」：名称 / 描述 / 图标 / 效果 / 锻造图全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
+	}
+
+	private void OnCopyCustomPower(object sender, RoutedEventArgs e)
+	{
+		if (!(CustomPowerList.SelectedItem is CustomPowerSpec src))
+		{
+			SetStatus("请先在左边选中一只自定义状态再点「复制」。");
+			return;
+		}
+		int oldIndex = Math.Max(0, _profile.CustomPowers.IndexOf(src));
+		string oldClass = CustomPowerGen.ClassNameOf(_profile, src, oldIndex);
+		CustomPowerSpec copy = DeepCloneSpec(src);
+		copy.ClassName = "";
+		foreach (PowerTriggerSpec trigger in copy.Triggers)
+			if (trigger is not null) trigger.OwnerPower = copy;
+		_profile.CustomPowers.Add(copy);
+		PinAllClassNames();      // 自定义状态的添加流程不经过 SyncDetail；这里要立刻固定新自动类名
+		string newClass = CustomPowerGen.ClassNameOf(_profile, copy, _profile.CustomPowers.Count - 1);
+		CustomPowerList.SelectedItem = copy;
+		SyncCustomPowerDetail();
+		SetStatus($"已完整复制自定义状态「{src.Name}」：名称 / 描述 / 图标 / 颜色 / 触发时机 / 效果 / 条件 / 锻造图全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
+	}
+
+	private void OnCopySummon(object sender, RoutedEventArgs e)
+	{
+		if (!(SummonList.SelectedItem is SummonSpec src))
+		{
+			SetStatus("请先在左边选中一只召唤物再点「复制」。");
+			return;
+		}
+		string oldClass = PetGen.ClassNameOf(_profile, src);
+		SummonSpec copy = DeepCloneSpec(src);
+		copy.ClassName = "";
+		_profile.Summons.Add(copy);
+		SyncDetail();            // PinAllClassNames 会固定新召唤物的自动类名
+		string newClass = PetGen.ClassNameOf(_profile, copy);
+		SummonList.SelectedItem = copy;
+		SetStatus($"已完整复制召唤物「{src.Name}」：名称 / 血量 / 图片 / 站位等全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
+	}
+
 	/// <summary>
 	/// 卡面预览下面那行小字：这张图和**游戏里的显示区域**比例对不对。
 	/// 用户报过：上传了非推荐比例的卡面，游戏里出现黑边，但工具里的预览看不出来 ——
@@ -9147,23 +9280,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 
 	private void OnCopyCard(object sender, RoutedEventArgs e)
 	{
-		if (!(CardList.SelectedItem is CardSpec cardSpec))
-		{
-			SetStatus("请先在左边选中一张卡牌再点「复制」。");
-			return;
-		}
-		if (cardSpec.IsVanillaCard)
-		{
-			SetStatus("这是本体卡（只做引用），不能复制 —— 想要更多份请直接改它的「初始份数」。");
-			return;
-		}
-		CardSpec cardSpec2 = DeepCloneCard(cardSpec);
-		cardSpec2.Name = cardSpec.Name + "·改";
-		cardSpec2.ClassName = "";     // 留空 = 自动编号（照抄类名会和原卡撞模型 ID → 模组加载失败）
-		_profile.Cards.Add(cardSpec2);
-		SyncDetail();
-		CardList.SelectedItem = cardSpec2;
-		SetStatus($"已复制「{cardSpec.Name}」→「{cardSpec2.Name}」：自定义关键词 / 卡牌关键字 / 标签 / 效果（含数值、升级增量、召唤物、概率、条件）/ 升级后关键字 全部照抄。");
+		CopyCardFrom(CardList, _profile.Cards, "卡牌", statusPage: false);
 	}
 
 	/// <summary>
@@ -9176,10 +9293,13 @@ public sealed record TriggerScopeOption(string Id, string Display);
 	/// 结果复制出来的牌只是长得像，实际配置完全不是同一张。
 	/// 走 JSON 往返还有一个好处：以后给 CardSpec / EffectSpec 加字段，这里**不需要改**，不会再漏。
 	/// </summary>
-	private static CardSpec DeepCloneCard(CardSpec src) =>
-		System.Text.Json.JsonSerializer.Deserialize<CardSpec>(
+	private static CardSpec DeepCloneCard(CardSpec src) => DeepCloneSpec(src);
+
+	/// <summary>V0.3.284：各种内容 Spec 的统一 JSON 深拷贝（所有持久化字段原样保留，集合/嵌套对象都是新实例）。</summary>
+	private static T DeepCloneSpec<T>(T src) where T : class =>
+		System.Text.Json.JsonSerializer.Deserialize<T>(
 			System.Text.Json.JsonSerializer.Serialize(src, ProfileFactory.JsonOpts),
-			ProfileFactory.JsonOpts) ?? new CardSpec();
+			ProfileFactory.JsonOpts) ?? throw new InvalidOperationException("复制失败：JSON 深拷贝返回空。");
 
 	// ==================== 三个卡牌列表页：序号 + 每 5 个一块的空槽 + 拖动换位置 ====================
 	//
@@ -13931,6 +14051,11 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			copySrc.KeywordIds.Add("UiCheckCopyKw");
 			copySrc.Tags.Add("Strike");
 			copySrc.UpgradeKeywords.Set("Innate", KeywordUpgradeSpec.Add);
+			copySrc.CustomDescription = "复制源自定义描述";
+			copySrc.CustomDescriptionReplaces = true;
+			copySrc.UpgradedCustomDescription = "复制源升级后描述";
+			const string copyArt = @"D:\fake\uicheck_copy_portrait.png";
+			Profile.Art.CardPortraits[copySrc.ClassName] = copyArt;
 			copySrc.Effects.Add(new EffectSpec
 			{
 				Kind = "PetHeal", Amount = 7m, UpgradeAmount = 2m, TargetSide = "Self",
@@ -13942,10 +14067,20 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			OnCopyCard(this, new RoutedEventArgs());
 			Check("复制卡牌：列表多一张", Profile.Cards.Count == beforeCopy + 1, $"{beforeCopy} → {Profile.Cards.Count}");
 			CardSpec copyDst = Profile.Cards[Profile.Cards.Count - 1];
-			Check("复制卡牌：名字加「·改」，并且拿到一个**和源卡不同**的类名（V0.2.346 起复制后立刻固定，照抄会撞模型 ID）",
-				copyDst.Name == "复制源·改" && copyDst.ClassName.Length > 0
+			Check("V0.3.284：完整复制只换英文类名——显示名称不变，且拿到一个和源卡不同的类名（照抄会撞模型 ID）",
+				copyDst.Name == "复制源" && copyDst.ClassName.Length > 0
 				&& (copySrc.ClassName.Length == 0 || copyDst.ClassName != copySrc.ClassName),
 				copyDst.Name + " / 类名=" + (copyDst.ClassName.Length == 0 ? "(空)" : copyDst.ClassName) + " / 源=" + (copySrc.ClassName.Length == 0 ? "(空)" : copySrc.ClassName));
+			Check("V0.3.284：卡牌自定义描述 / 替换标记 / 升级后描述完整复制",
+				copyDst.CustomDescription == "复制源自定义描述" && copyDst.CustomDescriptionReplaces
+				&& copyDst.UpgradedCustomDescription == "复制源升级后描述",
+				$"描述={copyDst.CustomDescription} / 替换={copyDst.CustomDescriptionReplaces} / 升级={copyDst.UpgradedCustomDescription}");
+			Check("V0.3.284：卡面也完整复制——Art.CardPortraits 会按复制品的新类名登记同一张图",
+				copyDst.ClassName.Length > 0
+				&& Profile.Art.CardPortraits.TryGetValue(copyDst.ClassName, out string? copyNewArt) && copyNewArt == copyArt
+				&& Profile.Art.CardPortraits.TryGetValue(copySrc.ClassName, out string? copyOldArt) && copyOldArt == copyArt
+				&& copySrc.ClassName != copyDst.ClassName,
+				$"源={copySrc.ClassName} 副本={copyDst.ClassName} 图={(copyDst.ClassName.Length > 0 ? Profile.Art.CardPortraits.GetValueOrDefault(copyDst.ClassName) : "(无)")}");
 			Check("复制卡牌：勾选的自定义关键词跟着复制（用户报过漏掉这个）",
 				copyDst.CustomKeywordList.Contains("UiCheckCopyKw"),
 				string.Join("·", copyDst.CustomKeywordList));
@@ -13966,7 +14101,159 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				"深拷贝");
 			Profile.Cards.Remove(copyDst);
 			Profile.Cards.Remove(copySrc);
+			if (copySrc.ClassName.Length > 0) Profile.Art.CardPortraits.Remove(copySrc.ClassName);
+			if (copyDst.ClassName.Length > 0) Profile.Art.CardPortraits.Remove(copyDst.ClassName);
 			Check("复制卡牌测试用的两张卡已清理", !Profile.Cards.Contains(copySrc) && !Profile.Cards.Contains(copyDst));
+		}
+
+		// ===== V0.3.284：卡牌之外的遗物 / 药水 / 自定义状态 / 召唤物，以及诅咒 / 先古卡 / 状态卡也完整复制 =====
+		{
+			var rcSrc = new RelicSpec
+			{
+				Name = "复制遗物源", ClassName = "UiCheckCopyRelicSrc", Rarity = "Uncommon", InRelicPool = true,
+				Trigger = "CombatStart", CustomDescription = "遗物描述照抄", Flavor = "遗物风味照抄",
+				Icon = @"D:\fake\uicheck_relic_icon.png", IconOutline = @"D:\fake\uicheck_relic_outline.png",
+			};
+			rcSrc.Effects.Add(new EffectSpec { Kind = "Block", Amount = 3m, TargetSide = "Self" });
+			rcSrc.Triggers.Add(new RelicTriggerSpec { Kind = "PlayerTurnStart" });
+			int rcBefore = Profile.Relics.Count;
+			Profile.Relics.Add(rcSrc); RefreshRelicOrdinals(); SyncDetail(); RelicList.SelectedItem = rcSrc;
+			OnCopyRelic(this, new RoutedEventArgs());
+			RelicSpec rcDst = Profile.Relics[Profile.Relics.Count - 1];
+			Check("V0.3.284：遗物完整复制——名称/描述/图标/风味/触发时机/效果都相同，仅类名不同且深拷贝",
+				Profile.Relics.Count == rcBefore + 2 && rcDst.Name == rcSrc.Name
+				&& rcDst.CustomDescription == rcSrc.CustomDescription && rcDst.Flavor == rcSrc.Flavor
+				&& rcDst.Icon == rcSrc.Icon && rcDst.IconOutline == rcSrc.IconOutline
+				&& rcDst.Triggers.Count == rcSrc.Triggers.Count && rcDst.Triggers.Any(t => t.Kind == "PlayerTurnStart")
+				&& rcDst.Effects.Count == 1 && rcDst.Effects[0].Kind == "Block" && rcDst.Effects[0].Amount == 3m
+				&& !ReferenceEquals(rcDst.Effects[0], rcSrc.Effects[0]) && !ReferenceEquals(rcDst.Triggers[0], rcSrc.Triggers[0])
+				&& rcDst.Triggers[0].OwnerRelic == rcDst && rcDst.ClassName.Length > 0 && rcDst.ClassName != rcSrc.ClassName,
+				$"count={Profile.Relics.Count}/{rcBefore+2} name={rcDst.Name==rcSrc.Name} desc={rcDst.CustomDescription==rcSrc.CustomDescription} flavor={rcDst.Flavor==rcSrc.Flavor} icon={rcDst.Icon==rcSrc.Icon} outline={rcDst.IconOutline==rcSrc.IconOutline} tc={rcDst.Triggers.Count}/{rcSrc.Triggers.Count} kinds={string.Join(",", rcDst.Triggers.Select(t => t.Kind))}/{string.Join(",", rcSrc.Triggers.Select(t => t.Kind))} ec={rcDst.Effects.Count}/{rcSrc.Effects.Count} amt={(rcDst.Effects.Count>0?rcDst.Effects[0].Amount:-1)} effref={(rcDst.Effects.Count>0&&ReferenceEquals(rcDst.Effects[0],rcSrc.Effects[0]))} tref={(rcDst.Triggers.Count>0&&ReferenceEquals(rcDst.Triggers[0],rcSrc.Triggers[0]))} owner={(rcDst.Triggers.Count>0&&rcDst.Triggers[0].OwnerRelic==rcDst)} cls={rcDst.ClassName}/{rcSrc.ClassName}");
+			Profile.Relics.Remove(rcDst); Profile.Relics.Remove(rcSrc); RefreshRelicOrdinals(); SyncDetail();
+
+			var pcSrc = new PotionSpec
+			{
+				Name = "复制药水源", ClassName = "UiCheckCopyPotionSrc", Rarity = "Uncommon", Usage = "CombatOnly",
+				TargetType = "AnyEnemy", InPotionPool = true, CustomDescription = "药水描述照抄", CustomDescriptionReplaces = true,
+				Icon = @"D:\fake\uicheck_potion_icon.png", IconOutline = @"D:\fake\uicheck_potion_outline.png",
+			};
+			pcSrc.Effects.Add(new EffectSpec { Kind = "Damage", Amount = 7m, TargetSide = "Enemy" });
+			int pcBefore = Profile.Potions.Count;
+			Profile.Potions.Add(pcSrc); SyncDetail(); PotionList.SelectedItem = pcSrc;
+			OnCopyPotion(this, new RoutedEventArgs());
+			PotionSpec pcDst = Profile.Potions[Profile.Potions.Count - 1];
+			Check("V0.3.284：药水完整复制——名称/描述/图标/效果/替换标记都相同，仅类名不同且深拷贝",
+				Profile.Potions.Count == pcBefore + 2 && pcDst.Name == pcSrc.Name
+				&& pcDst.CustomDescription == pcSrc.CustomDescription && pcDst.CustomDescriptionReplaces
+				&& pcDst.Icon == pcSrc.Icon && pcDst.IconOutline == pcSrc.IconOutline
+				&& pcDst.Effects.Count == 1 && pcDst.Effects[0].Kind == "Damage" && pcDst.Effects[0].Amount == 7m
+				&& !ReferenceEquals(pcDst.Effects[0], pcSrc.Effects[0])
+				&& pcDst.ClassName.Length > 0 && pcDst.ClassName != pcSrc.ClassName,
+				$"count={Profile.Potions.Count}/{pcBefore+2} name={pcDst.Name==pcSrc.Name} desc={pcDst.CustomDescription==pcSrc.CustomDescription} repl={pcDst.CustomDescriptionReplaces} icon={pcDst.Icon==pcSrc.Icon} outline={pcDst.IconOutline==pcSrc.IconOutline} ec={pcDst.Effects.Count}/{pcSrc.Effects.Count} amt={(pcDst.Effects.Count>0?pcDst.Effects[0].Amount:-1)} effref={(pcDst.Effects.Count>0&&ReferenceEquals(pcDst.Effects[0],pcSrc.Effects[0]))} cls={pcDst.ClassName}/{pcSrc.ClassName}");
+			Profile.Potions.Remove(pcDst); Profile.Potions.Remove(pcSrc); SyncDetail();
+
+			var cpSrc = new CustomPowerSpec
+			{
+				Name = "复制状态源", ClassName = "UiCheckCopyPowerSrc", Description = "状态描述照抄",
+				Icon = @"D:\fake\uicheck_power_icon.png", Type = "Debuff", AmountColor = "#FF8844",
+				HpBarColor = "#112233", Single = true, DecayPerTurn = 2, Enabled = true, AndScope = "Combat",
+			};
+			var cpTrig = new PowerTriggerSpec { Kind = "TurnStart", RequireAllTriggers = true };
+			cpTrig.Effects.Add(new EffectSpec { Kind = "Block", Amount = 4m, TargetSide = "Self" });
+			cpSrc.Triggers.Add(cpTrig);
+			int cpBefore = Profile.CustomPowers.Count;
+			Profile.CustomPowers.Add(cpSrc); CustomPowerList.SelectedItem = cpSrc; SyncCustomPowerDetail();
+			OnCopyCustomPower(this, new RoutedEventArgs());
+			CustomPowerSpec cpDst = Profile.CustomPowers[Profile.CustomPowers.Count - 1];
+			Check("V0.3.284：自定义状态完整复制——名称/描述/图标/颜色/触发时机/效果/条件都相同，仅类名不同且 OwnerPower 已重连",
+				Profile.CustomPowers.Count == cpBefore + 2 && cpDst.Name == cpSrc.Name
+				&& cpDst.Description == cpSrc.Description && cpDst.Icon == cpSrc.Icon
+				&& cpDst.AmountColor == cpSrc.AmountColor && cpDst.HpBarColor == cpSrc.HpBarColor
+				&& cpDst.Single && cpDst.DecayPerTurn == 2 && cpDst.AndScope == "Combat"
+				&& cpDst.Triggers.Count == 1 && cpDst.Triggers[0].Kind == "TurnStart" && cpDst.Triggers[0].RequireAllTriggers
+				&& cpDst.Triggers[0].Effects.Count == 1 && cpDst.Triggers[0].Effects[0].Amount == 4m
+				&& !ReferenceEquals(cpDst.Triggers[0], cpSrc.Triggers[0])
+				&& !ReferenceEquals(cpDst.Triggers[0].Effects[0], cpSrc.Triggers[0].Effects[0])
+				&& cpDst.Triggers[0].OwnerPower == cpDst
+				&& cpDst.ClassName.Length > 0 && cpDst.ClassName != cpSrc.ClassName,
+				$"count={Profile.CustomPowers.Count}/{cpBefore+2} name={cpDst.Name==cpSrc.Name} desc={cpDst.Description==cpSrc.Description} icon={cpDst.Icon==cpSrc.Icon} acol={cpDst.AmountColor==cpSrc.AmountColor} hpc={cpDst.HpBarColor==cpSrc.HpBarColor} single={cpDst.Single} decay={cpDst.DecayPerTurn} scope={cpDst.AndScope} tc={cpDst.Triggers.Count}/{cpSrc.Triggers.Count} kind={cpDst.Triggers[0].Kind} all={cpDst.Triggers[0].RequireAllTriggers} ec={cpDst.Triggers[0].Effects.Count} amt={(cpDst.Triggers[0].Effects.Count>0?cpDst.Triggers[0].Effects[0].Amount:-1)} tref={ReferenceEquals(cpDst.Triggers[0],cpSrc.Triggers[0])} eref={(cpDst.Triggers[0].Effects.Count>0&&ReferenceEquals(cpDst.Triggers[0].Effects[0],cpSrc.Triggers[0].Effects[0]))} owner={(cpDst.Triggers[0].OwnerPower==cpDst)} cls={cpDst.ClassName}/{cpSrc.ClassName}");
+			Profile.CustomPowers.Remove(cpDst); Profile.CustomPowers.Remove(cpSrc); CustomPowerList.SelectedItem = null; SyncCustomPowerDetail();
+
+			var scSrc = new SummonSpec
+			{
+				Name = "复制召唤源", ClassName = "UiCheckCopySummonSrc", Enabled = true, Hp = 17,
+				Image = @"D:\fake\uicheck_summon.png", StandDistance = 222, TakesDamageForOwner = true,
+			};
+			int scBefore = Profile.Summons.Count;
+			Profile.Summons.Add(scSrc); SyncDetail(); SummonList.SelectedItem = scSrc;
+			OnCopySummon(this, new RoutedEventArgs());
+			SummonSpec scDst = Profile.Summons[Profile.Summons.Count - 1];
+			Check("V0.3.284：召唤物完整复制——名称/血量/图片/站位/承伤设置相同，仅类名不同",
+				Profile.Summons.Count == scBefore + 2 && scDst.Name == scSrc.Name && scDst.Hp == 17
+				&& scDst.Image == scSrc.Image && scDst.StandDistance == 222 && scDst.TakesDamageForOwner
+				&& scDst.Enabled && scDst.ClassName.Length > 0 && scDst.ClassName != scSrc.ClassName,
+				$"count={Profile.Summons.Count}/{scBefore+2} name={scDst.Name==scSrc.Name} hp={scDst.Hp}/{scSrc.Hp} img={scDst.Image==scSrc.Image} dist={scDst.StandDistance}/{scSrc.StandDistance} tank={scDst.TakesDamageForOwner} en={scDst.Enabled} cls={scDst.ClassName}/{scSrc.ClassName}");
+			Profile.Summons.Remove(scDst); Profile.Summons.Remove(scSrc); SyncDetail();
+
+			// 诅咒：同一套 CopyCardFrom，但要进 Curses 列表并选中新副本。
+			var cuSrc = new CardSpec
+			{
+				Name = "复制诅咒源", ClassName = "UiCheckCopyCurseSrc", CardType = "Curse", Rarity = "Curse", Cost = -1,
+				Unplayable = true, CustomDescription = "诅咒描述照抄",
+			};
+			cuSrc.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
+			Profile.Art.CardPortraits[cuSrc.ClassName] = @"D:\fake\uicheck_curse_portrait.png";
+			int cuBefore = Profile.Curses.Count;
+			Profile.Curses.Add(cuSrc); SyncDetail(); CurseList.SelectedItem = cuSrc;
+			OnCopyCurse(this, new RoutedEventArgs());
+			CardSpec cuDst = Profile.Curses[Profile.Curses.Count - 1];
+			Check("V0.3.284：诅咒完整复制到 Curses 列表——名称/描述/卡面/效果照抄，仅类名不同",
+				Profile.Curses.Count == cuBefore + 2 && cuDst.Name == cuSrc.Name
+				&& cuDst.CustomDescription == cuSrc.CustomDescription && cuDst.Effects.Count == 1
+				&& !ReferenceEquals(cuDst.Effects[0], cuSrc.Effects[0]) && cuDst.ClassName != cuSrc.ClassName
+				&& Profile.Art.CardPortraits.TryGetValue(cuDst.ClassName, out string? cuArt)
+				&& cuArt == @"D:\fake\uicheck_curse_portrait.png",
+				$"count={Profile.Curses.Count}/{cuBefore+2} name={cuDst.Name==cuSrc.Name} desc={cuDst.CustomDescription==cuSrc.CustomDescription} ec={cuDst.Effects.Count}/{cuSrc.Effects.Count} effref={(cuDst.Effects.Count>0&&ReferenceEquals(cuDst.Effects[0],cuSrc.Effects[0]))} cls={cuDst.ClassName}/{cuSrc.ClassName} art={Profile.Art.CardPortraits.GetValueOrDefault(cuDst.ClassName)}");
+			Profile.Curses.Remove(cuDst); Profile.Curses.Remove(cuSrc);
+			Profile.Art.CardPortraits.Remove(cuSrc.ClassName); Profile.Art.CardPortraits.Remove(cuDst.ClassName);
+			SyncDetail();
+
+			var anSrc = new CardSpec
+			{
+				Name = "复制先古源", ClassName = "UiCheckCopyAncientSrc", CardType = "Power", Rarity = "Ancient", Cost = 2,
+				CustomDescription = "先古卡描述照抄",
+			};
+			anSrc.Effects.Add(new EffectSpec { Kind = "Block", Amount = 5m, TargetSide = "Self" });
+			int anBefore = Profile.AncientCards.Count;
+			Profile.AncientCards.Add(anSrc); SyncDetail(); AncientCardList.SelectedItem = anSrc;
+			OnCopyAncientCard(this, new RoutedEventArgs());
+			CardSpec anDst = Profile.AncientCards[Profile.AncientCards.Count - 1];
+			Check("V0.3.284：先古卡完整复制到 AncientCards 列表——名称/描述/效果照抄，仅类名不同",
+				Profile.AncientCards.Count == anBefore + 2 && anDst.Name == anSrc.Name
+				&& anDst.CustomDescription == anSrc.CustomDescription && anDst.Effects.Count == 1
+				&& !ReferenceEquals(anDst.Effects[0], anSrc.Effects[0]) && anDst.ClassName != anSrc.ClassName,
+				$"count={Profile.AncientCards.Count}/{anBefore+2} name={anDst.Name==anSrc.Name} desc={anDst.CustomDescription==anSrc.CustomDescription} ec={anDst.Effects.Count}/{anSrc.Effects.Count} effref={(anDst.Effects.Count>0&&ReferenceEquals(anDst.Effects[0],anSrc.Effects[0]))} cls={anDst.ClassName}/{anSrc.ClassName}");
+			Profile.AncientCards.Remove(anDst); Profile.AncientCards.Remove(anSrc); SyncDetail();
+
+			// 状态卡是 Profile.Cards 里稀有度为 Status 的镜像；复制后要 RebuildStatusCards 并选中新副本。
+			var stSrc = new CardSpec
+			{
+				Name = "复制状态卡源", ClassName = "UiCheckCopyStatusSrc", CardType = "Status", Rarity = "Status", Cost = 1,
+				CustomDescription = "状态卡描述照抄",
+			};
+			stSrc.Effects.Add(new EffectSpec { Kind = "Draw", Amount = 1m, TargetSide = "Self" });
+			int stBefore = Profile.Cards.Count;
+			Profile.Cards.Add(stSrc); RebuildStatusCards(); SyncDetail();
+			StatusCardList.SelectedItems.Clear(); StatusCardList.SelectedItems.Add(stSrc); UpdateLayout(); StatusCardList.SelectedItem = stSrc;
+			OnCopyStatusCard(this, new RoutedEventArgs());
+			CardSpec stDst = Profile.Cards[Profile.Cards.Count - 1];
+			Check("V0.3.284：状态卡完整复制到 Cards 并在 StatusCards 镜像里出现 / 选中——名称/描述/效果照抄，仅类名不同",
+				Profile.Cards.Count == stBefore + 2 && stDst.Name == stSrc.Name
+				&& stDst.CustomDescription == stSrc.CustomDescription && stDst.Effects.Count == 1
+				&& stDst.Rarity == "Status" && stDst.ClassName != stSrc.ClassName
+				&& StatusCards.Contains(stDst) && ReferenceEquals(StatusCardList.SelectedItem, stDst),
+				$"count={Profile.Cards.Count}/{stBefore+2} name={stDst.Name==stSrc.Name} desc={stDst.CustomDescription==stSrc.CustomDescription} ec={stDst.Effects.Count}/{stSrc.Effects.Count} rarity={stDst.Rarity} cls={stDst.ClassName}/{stSrc.ClassName} inStatus={StatusCards.Contains(stDst)} selected={ReferenceEquals(StatusCardList.SelectedItem,stDst)}");
+			Profile.Cards.Remove(stDst); Profile.Cards.Remove(stSrc); RebuildStatusCards(); SyncDetail();
 		}
 		RelicList.SelectedIndex = 0;
 		RelicSpec relicSpec = (RelicSpec)RelicList.SelectedItem;

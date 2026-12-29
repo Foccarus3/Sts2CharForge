@@ -450,6 +450,8 @@
                     <DockPanel Grid.Column="0">
                         <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                             <Button Content="添加召唤物" Padding="8,4" Margin="0,0,6,0" Click="OnAddSummon"/>
+                            <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopySummon"
+                                    ToolTip="完整复制选中的召唤物：名称、血量、图片和所有参数都相同，只有英文类名不同。"/>
                             <Button Content="删除" Padding="8,4" Click="OnRemoveSummon"/>
                             <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                           IsChecked="{Binding MultiSelectSummons, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -725,7 +727,8 @@
                             <Button Content="添加卡牌" Padding="8,4" Margin="0,0,6,0" Click="OnAddCard"/>
                             <Button Content="＋打击/防御" Padding="8,4" Margin="0,0,6,0" Click="OnAddVanillaBasics"
                                     ToolTip="把初始卡组用的「打击 ×5 / 防御 ×5」补回列表最上面。它们是你自己的卡（英文类名固定 Strike / Defend，数值默认照抄本体），标了本体卡标签 Strike / Defend —— 本体那些「升级你的初始打击 / 防御」的遗物就是按这个标签认牌的"/>
-                            <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyCard"/>
+                            <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyCard"
+                                    ToolTip="完整复制选中的卡牌：名称、描述、卡面、关键词、标签、费用、效果和锻造图都相同，只有英文类名不同。"/>
                             <Button Content="删除" Padding="8,4" Click="OnRemoveCard"/>
                             <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                           IsChecked="{Binding MultiSelectCards, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1684,6 +1687,8 @@
                              「额外资源量」页了（那里才是它该在的地方；这个页面只剩纯遗物列表）。 -->
                         <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                             <Button Content="添加遗物" Padding="8,4" Margin="0,0,6,0" Click="OnAddRelic"/>
+                            <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyRelic"
+                                    ToolTip="完整复制选中的遗物：名称、描述、图、触发效果、条件、锻造图和所有参数都相同，只有英文类名不同。"/>
                             <Button Content="删除" Padding="8,4" Click="OnRemoveRelic"/>
                             <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                           IsChecked="{Binding MultiSelectRelics, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -2100,6 +2105,8 @@
                     <DockPanel Grid.Column="0">
                         <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                             <Button Content="添加药水" Padding="8,4" Margin="0,0,6,0" Click="OnAddPotion"/>
+                            <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyPotion"
+                                    ToolTip="完整复制选中的药水：名称、描述、图标、效果、锻造图和所有参数都相同，只有英文类名不同。"/>
                             <Button Content="删除" Padding="8,4" Click="OnRemovePotion"/>
                             <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                           IsChecked="{Binding MultiSelectPotions, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -2292,6 +2299,8 @@
                             <DockPanel>
                                 <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                                     <Button Content="添加诅咒" Padding="8,4" Margin="0,0,6,0" Click="OnAddCurse"/>
+                                    <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyCurse"
+                                            ToolTip="完整复制选中的诅咒：名称、描述、卡面、关键词、效果和所有参数都相同，只有英文类名不同。"/>
                                     <Button Content="删除" Padding="8,4" Margin="0,0,6,0" Click="OnRemoveCurse"/>
                                     <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                                   IsChecked="{Binding MultiSelectCards, RelativeSource={RelativeSource AncestorType=Window}}"/>
@@ -2354,6 +2363,8 @@
                             <DockPanel>
                                 <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                                     <Button Content="添加先古卡" Padding="8,4" Margin="0,0,6,0" Click="OnAddAncientCard"/>
+                                    <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyAncientCard"
+                                            ToolTip="完整复制选中的先古卡：名称、描述、卡面、关键词、效果和所有参数都相同，只有英文类名不同。"/>
                                     <Button Content="删除" Padding="8,4" Margin="0,0,6,0" Click="OnRemoveAncientCard"/>
                                     <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                                   IsChecked="{Binding MultiSelectCards, RelativeSource={RelativeSource AncestorType=Window}}"/>
@@ -2421,6 +2432,8 @@
                             <DockPanel>
                                 <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                                     <Button Content="添加状态卡" Padding="8,4" Margin="0,0,6,0" Click="OnAddStatusCard"/>
+                                    <Button Content="复制" Padding="8,4" Margin="0,0,6,0" Click="OnCopyStatusCard"
+                                            ToolTip="完整复制选中的状态卡：名称、描述、卡面、关键词、效果和所有参数都相同，只有英文类名不同。"/>
                                     <Button Content="删除" Padding="8,4" Margin="0,0,6,0" Click="OnRemoveStatusCard"/>
                                     <ToggleButton Content="多选" Style="{StaticResource MultiToggle}" VerticalAlignment="Center"
                                                   IsChecked="{Binding MultiSelectCards, RelativeSource={RelativeSource AncestorType=Window}}"/>
@@ -3333,6 +3346,8 @@
                                    Text="自己造一个状态（本体没有的那种），给能力牌用：选「什么时候触发」+「触发时做什么」。生成时会写出一个 PowerModel 子类，名字/描述写进本地化表，图标和层数颜色走补丁。名字/描述/图标/颜色都是全局的（谁身上挂了这个状态就长这样）。"/>
                         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
                             <Button Content="添加状态" Padding="10,4" Margin="0,0,6,0" Click="OnAddCustomPower"/>
+                            <Button Content="复制" Padding="10,4" Margin="0,0,6,0" Click="OnCopyCustomPower"
+                                    ToolTip="完整复制选中的自定义状态：名称、描述、图标、颜色、触发时机、效果、锻造图和所有参数都相同，只有英文类名不同。"/>
                             <Button Content="删除选中" Padding="10,4" Margin="0,0,6,0" Click="OnRemoveCustomPower"
                                     ToolTip="可 Ctrl / Shift 多选（或按 Ctrl+A 全选）一次删掉多个"/>
                             <Button Content="撤回删除" Padding="10,4" Margin="0,0,6,0" Click="OnUndoPower"
