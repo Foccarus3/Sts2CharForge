@@ -50403,6 +50403,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				animGen.Animation.Idle = animIdle;
 				animGen.Animation.Attack = animAttack;
 				animGen.Animation.Die = animAttack;   // 自检用：死亡槽位复用一张合法 GIF，验证 holdAtEnd 注册与定格保护
+				animGen.Animation.RestSite = animAttack;   // V0.3.285：篝火只配一个 GIF，验证第 2/3 幕的复用回退
 				try
 				{
 					AnimFramesGen.Plan animPlan = AnimFramesGen.BuildPlan(animGen, _ => { });
@@ -50460,6 +50461,15 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.3.129：死亡动画注册时带 holdAtEnd:true（播完定格，不能回待机）",
 						animEntry.Contains("holdAtEnd: true"), "注册行带定格");
 					string animRuntimeSrc = File.ReadAllText(Path.Combine(animCs, "FrameAnimRuntime.cs"));
+					Check("V0.3.285：2/3 层篝火请求 hive_loop / glory_loop 时复用已生成的 overgrowth_loop 帧，而不是回退到待机",
+						animRuntimeSrc.Contains("\"hive_loop\"       => \"overgrowth_loop\"")
+						&& animRuntimeSrc.Contains("\"glory_loop\"      => \"overgrowth_loop\"")
+						&& animRuntimeSrc.Contains("\"overgrowth_loop\" => \"idle_loop\"")
+						&& animPatchSrc.Contains("0 => \"overgrowth_loop\", 1 => \"hive_loop\", 2 => \"glory_loop\"")
+						&& animEntry.Contains($"\"overgrowth_loop\", \"res://images/characters/anim/{animSlug}/{animSlug}_overgrowth_loop_frames.tres\"")
+						&& !animEntry.Contains("\"hive_loop\"") && !animEntry.Contains("\"glory_loop\""),
+						$"回退链={(animRuntimeSrc.Contains("\"hive_loop\"       => \"overgrowth_loop\"") ? "hive→overgrowth" : "缺")} / "
+						+ (animRuntimeSrc.Contains("\"glory_loop\"      => \"overgrowth_loop\"") ? "glory→overgrowth" : "缺") + " / 篝火注册=overgrowth");
 					Check("V0.3.129：死亡定格后收到 Idle / Relaxed 不把倒地帧顶掉（只有 Revive 能解除）",
 						animRuntimeSrc.Contains("_held && trigger is \"Idle\" or \"Relaxed\""), "有定格保护");
 					Check("V0.3.274：FrameAnimPlayer 暴露 HasDeathAnimation（只认真的是 die 帧，不算回退到 idle）",

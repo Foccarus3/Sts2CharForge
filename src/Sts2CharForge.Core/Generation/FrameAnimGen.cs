@@ -182,8 +182,12 @@ public static class FrameAnimRegistry
             "low_health_loop" => "idle_loop",
             "relaxed_loop"    => "idle_loop",
             "overgrowth_loop" => "idle_loop",
-            "hive_loop"       => "idle_loop",
-            "glory_loop"      => "idle_loop",
+            // V0.3.285：动画页只有「篝火」一个 GIF 槽，工具只生成 overgrowth_loop 一套帧；
+            // 但本体第二 / 三幕篝火会请求 hive_loop / glory_loop。先复用 overgrowth_loop，
+            // 没有再退到待机 —— 否则第 2、3 层篝火会直接掉回 idle_loop（用户报的动画不加载）。
+            // 以后真生成了分幕素材（Animations 里有同名键）仍会走上面的精确命中，不受影响。
+            "hive_loop"       => "overgrowth_loop",
+            "glory_loop"      => "overgrowth_loop",
             "revive"          => "idle_loop",
             "cast"            => "attack",
             "hurt"            => "idle_loop",   // 没做受击素材：挨打保持待机
@@ -683,7 +687,11 @@ public static class @@PRE@@FrameAnimRestSitePatch
         }
     }
 
-    /// <summary>篝火按章节播：本体是 overgrowth_loop / hive_loop / glory_loop。</summary>
+    /// <summary>
+    /// 篝火按章节播：本体是 overgrowth_loop / hive_loop / glory_loop。
+    /// 动画页只有一个「篝火」GIF 槽，所以工具默认只生成 overgrowth_loop；另外两幕的请求
+    /// 由 <see cref="FrameAnimRegistry.CharDef.FallbackFor"/> 复用这一套帧（V0.3.285）。
+    /// </summary>
     private static string FrameAnimRestSiteAct(NRestSiteCharacter node)
     {
         try
