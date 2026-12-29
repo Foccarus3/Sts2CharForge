@@ -241,6 +241,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		target.Add(copy);
 		if (statusPage) RebuildStatusCards();
 		SyncDetail();            // PinAllClassNames 会把 clone 的自动类名当场固定
+		// V0.3.288：锻造页左边是独立的 ForgeVisible 镜像；复制完不重建，切回锻造页时
+		// 还停在旧列表 → 用户看不到新的锻造卡 / 先古卡 / 诅咒卡 / 状态卡。
+		RefreshForgeList();
 		string newClass = naming.CardClassName(_profile, copy);
 		if (hasPortrait && !string.IsNullOrWhiteSpace(portrait))
 			_profile.Art.CardPortraits[newClass] = portrait;   // 同一张图，独立挂在复制品的新类名下
@@ -276,6 +279,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		_profile.Relics.Add(copy);
 		RefreshRelicOrdinals();
 		SyncDetail();            // 同时 PinAllClassNames → 固定新自动类名
+		// V0.3.288：同上——锻造遗物页也要立刻出现新副本。
+		RefreshForgeList();
 		string newClass = naming.RelicClassName(copy, _profile.Relics.Count - 1);
 		RelicList.SelectedItem = copy;
 		SetStatus($"已完整复制遗物「{src.Name}」：名称 / 描述 / 图标 / 触发时机 / 效果 / 条件 / 锻造图全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
@@ -295,6 +300,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		copy.ClassName = "";
 		_profile.Potions.Add(copy);
 		SyncDetail();            // 刷新序号 + PinAllClassNames 固定新类名
+		// V0.3.288：锻造药水页也要立刻出现新副本。
+		RefreshForgeList();
 		string newClass = naming.PotionClassName(copy, _profile.Potions.Count - 1);
 		PotionList.SelectedItem = copy;
 		SetStatus($"已完整复制药水「{src.Name}」：名称 / 描述 / 图标 / 效果 / 锻造图全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
@@ -318,6 +325,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 		string newClass = CustomPowerGen.ClassNameOf(_profile, copy, _profile.CustomPowers.Count - 1);
 		CustomPowerList.SelectedItem = copy;
 		SyncCustomPowerDetail();
+		// V0.3.288：自定义状态在锻造页是整表显示（不止锻造副本），复制后同样要立刻重建。
+		RefreshForgeList();
 		SetStatus($"已完整复制自定义状态「{src.Name}」：名称 / 描述 / 图标 / 颜色 / 触发时机 / 效果 / 条件 / 锻造图全部相同，仅英文类名不同（{oldClass} → {newClass}）。");
 	}
 
@@ -14289,6 +14298,100 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				&& StatusCards.Contains(stDst) && ReferenceEquals(StatusCardList.SelectedItem, stDst),
 				$"count={Profile.Cards.Count}/{stBefore+2} name={stDst.Name==stSrc.Name} desc={stDst.CustomDescription==stSrc.CustomDescription} ec={stDst.Effects.Count}/{stSrc.Effects.Count} rarity={stDst.Rarity} cls={stDst.ClassName}/{stSrc.ClassName} inStatus={StatusCards.Contains(stDst)} selected={ReferenceEquals(StatusCardList.SelectedItem,stDst)}");
 			Profile.Cards.Remove(stDst); Profile.Cards.Remove(stSrc); RebuildStatusCards(); SyncDetail();
+		}
+
+		// ===== V0.3.288：复制锻造条目后，锻造页左边的 ForgeVisible 镜像必须立刻重建 =====
+		// 用户实测：在卡牌页 / 遗物页 / 自定义状态页复制后，切回锻造页看不到新副本。
+		// 原因不是深拷贝漏图，而是 ForgeVisible 只有切分类 / 增删 / 读档才重建，复制出口没调 RefreshForgeList。
+		{
+			// 卡牌：先把锻造页停在「卡牌列表」，再往 Profile.Cards 里放一张带图（含升级后图）的锻造卡。
+			ForgeKindCard.IsChecked = true;
+			OnForgeKindChanged(this, new RoutedEventArgs());
+			var fcCopySrc = new CardSpec
+			{
+				Name = "锻造复制测试源卡", ClassName = "UiCheckForgeCopyCardSrc", CardType = "Skill", Rarity = "Common",
+				Cost = 0, InCardPool = false, IsForged = true,
+			};
+			ForgeGraphGen.EnsureGraph(fcCopySrc);
+			fcCopySrc.UpgradedForgeGraph = CloneGraph(fcCopySrc.ForgeGraph!);
+			Profile.Cards.Add(fcCopySrc);
+			SyncDetail();
+			RefreshForgeList();
+			CardList.SelectedItem = fcCopySrc;
+			Check("（准备）锻造页卡牌列表里已有带图的锻造卡源", ForgeVisible.Contains(fcCopySrc), $"列表 {ForgeVisible.Count} 项");
+			OnCopyCard(this, new RoutedEventArgs());
+			CardSpec fcCopyDst = Profile.Cards[Profile.Cards.Count - 1];
+			Check("V0.3.288：在卡牌页复制锻造卡后，锻造页列表立刻出现新副本（带独立 ForgeGraph / UpgradedForgeGraph）",
+				ForgeVisible.Contains(fcCopyDst) && fcCopyDst.IsForged
+				&& fcCopyDst.ForgeGraph is not null && !ReferenceEquals(fcCopyDst.ForgeGraph, fcCopySrc.ForgeGraph)
+				&& fcCopyDst.ForgeGraph!.Nodes.Count == fcCopySrc.ForgeGraph!.Nodes.Count
+				&& fcCopyDst.UpgradedForgeGraph is not null && !ReferenceEquals(fcCopyDst.UpgradedForgeGraph, fcCopySrc.UpgradedForgeGraph),
+				$"锻造页 {ForgeVisible.Count} 项 / 副本在图={fcCopyDst.ForgeGraph is not null} / 升级后图={fcCopyDst.UpgradedForgeGraph is not null} / 是锻造={fcCopyDst.IsForged}");
+			Profile.Cards.Remove(fcCopyDst); Profile.Cards.Remove(fcCopySrc); SyncDetail(); RefreshForgeList();
+
+			// 遗物：锻造页「遗物列表」只显示 IsForged，复制后必须立刻多一行。
+			ForgeKindRelic.IsChecked = true;
+			OnForgeKindChanged(this, new RoutedEventArgs());
+			var frCopySrc = new RelicSpec
+			{
+				Name = "锻造复制测试源遗物", ClassName = "UiCheckForgeCopyRelicSrc", Rarity = "Common",
+				Trigger = "CombatStart", InRelicPool = false, IsForged = true,
+			};
+			ForgeGraphGen.EnsureGraph(frCopySrc);
+			Profile.Relics.Add(frCopySrc);
+			RefreshRelicOrdinals(); SyncDetail(); RefreshForgeList();
+			RelicList.SelectedItem = frCopySrc;
+			OnCopyRelic(this, new RoutedEventArgs());
+			RelicSpec frCopyDst = Profile.Relics[Profile.Relics.Count - 1];
+			Check("V0.3.288：在遗物页复制锻造遗物后，锻造页列表立刻出现新副本",
+				ForgeVisible.Contains(frCopyDst) && frCopyDst.IsForged
+				&& frCopyDst.ForgeGraph is not null && !ReferenceEquals(frCopyDst.ForgeGraph, frCopySrc.ForgeGraph),
+				$"锻造页 {ForgeVisible.Count} 项 / 副本在图={frCopyDst.ForgeGraph is not null} / 是锻造={frCopyDst.IsForged}");
+			Profile.Relics.Remove(frCopyDst); Profile.Relics.Remove(frCopySrc); RefreshRelicOrdinals(); SyncDetail(); RefreshForgeList();
+
+			// 药水：同上（锻造页「药水列表」同样只显示 IsForged）。
+			ForgeKindPotion.IsChecked = true;
+			OnForgeKindChanged(this, new RoutedEventArgs());
+			var fpCopySrc = new PotionSpec
+			{
+				Name = "锻造复制测试源药水", ClassName = "UiCheckForgeCopyPotionSrc", Rarity = "Common",
+				Usage = "CombatOnly", TargetType = "Self", InPotionPool = false, IsForged = true,
+			};
+			ForgeGraphGen.EnsureGraph(fpCopySrc);
+			Profile.Potions.Add(fpCopySrc);
+			SyncDetail(); RefreshForgeList();
+			PotionList.SelectedItem = fpCopySrc;
+			OnCopyPotion(this, new RoutedEventArgs());
+			PotionSpec fpCopyDst = Profile.Potions[Profile.Potions.Count - 1];
+			Check("V0.3.288：在药水页复制锻造药水后，锻造页列表立刻出现新副本",
+				ForgeVisible.Contains(fpCopyDst) && fpCopyDst.IsForged
+				&& fpCopyDst.ForgeGraph is not null && !ReferenceEquals(fpCopyDst.ForgeGraph, fpCopySrc.ForgeGraph),
+				$"锻造页 {ForgeVisible.Count} 项 / 副本在图={fpCopyDst.ForgeGraph is not null} / 是锻造={fpCopyDst.IsForged}");
+			Profile.Potions.Remove(fpCopyDst); Profile.Potions.Remove(fpCopySrc); SyncDetail(); RefreshForgeList();
+
+			// 自定义状态：锻造页「状态列表（自定义状态）」是整表显示；复制后也必须立刻重建。
+			ForgeKindPower.IsChecked = true;
+			OnForgeKindChanged(this, new RoutedEventArgs());
+			var fwCopySrc = new CustomPowerSpec
+			{
+				Name = "锻造复制测试源状态", ClassName = "UiCheckForgeCopyPowerSrc", Type = "Buff", Enabled = true,
+			};
+			ForgePowerGraph.EnsureGraph(fwCopySrc);
+			Profile.CustomPowers.Add(fwCopySrc);
+			SyncCustomPowerDetail(); RefreshForgeList();
+			CustomPowerList.SelectedItem = fwCopySrc;
+			OnCopyCustomPower(this, new RoutedEventArgs());
+			CustomPowerSpec fwCopyDst = Profile.CustomPowers[Profile.CustomPowers.Count - 1];
+			Check("V0.3.288：在自定义状态页复制带图状态后，锻造页列表立刻出现新副本",
+				ForgeVisible.Contains(fwCopyDst) && fwCopyDst.ForgeGraph is not null
+				&& !ReferenceEquals(fwCopyDst.ForgeGraph, fwCopySrc.ForgeGraph),
+				$"锻造页 {ForgeVisible.Count} 项 / 副本在图={fwCopyDst.ForgeGraph is not null}");
+			Profile.CustomPowers.Remove(fwCopyDst); Profile.CustomPowers.Remove(fwCopySrc);
+			CustomPowerList.SelectedItem = null; SyncCustomPowerDetail(); RefreshForgeList();
+
+			// 还原成测试前「不选分类」的状态，后面的锻造页测试从这里开始。
+			ForgeKindNone.IsChecked = true;
+			OnForgeKindChanged(this, new RoutedEventArgs());
 		}
 		RelicList.SelectedIndex = 0;
 		RelicSpec relicSpec = (RelicSpec)RelicList.SelectedItem;
