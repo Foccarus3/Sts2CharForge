@@ -37429,13 +37429,17 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& vSrc.Contains("const float Speed = 1.5f")
 						&& vSrc.Contains("const bool HasAudio = false")
 						&& vSrc.Contains("p.SpeedScale = Speed"), "参数在");
-					Check("V0.3.283：选人背景视频按视口在 AnimatedBg 本地坐标里的可见矩形做 contain（不再拿 2560x1200 超扫容器本身做 16:9 cover 导致四周截断）",
+					Check("V0.3.287：选人背景视频挂到未缩放的选人根节点、放在 AnimatedBg 之后 / UI 之前，用根节点尺寸做 16:9 contain（绕开 AnimatedBg 的 1.1 缩放）",
 						vSrc.Contains("private static void FitViewport()")
-						&& vSrc.Contains("Rect2 view = host.GetViewportRect();")
-						&& vSrc.Contains("host.GetGlobalTransformWithCanvas().Inverse()")
-						&& vSrc.Contains("if (h > vh) { h = vh; w = h * aspect; }")
-						&& vSrc.Contains("left + (vw - w) * 0.5f")
-						&& !vSrc.Contains("Vector2 hs = _host!.Size;"), "按可见视口 fit");
+						&& vSrc.Contains("_screen!.AddChild(p);")
+						&& vSrc.Contains("_host.GetIndex() + 1")
+						&& vSrc.Contains("_player.GetParent() == _screen;")
+						&& vSrc.Contains("Vector2 vs = screen.Size;")
+						&& vSrc.Contains("if (h > vs.Y) { h = vs.Y; w = h * aspect; }")
+						&& vSrc.Contains("(vs.X - w) * 0.5f, (vs.Y - h) * 0.5f")
+						&& !vSrc.Contains("host.GetViewportRect()")
+						&& !vSrc.Contains("GetGlobalTransformWithCanvas")
+						&& !vSrc.Contains("HideVanilla"), "根节点叠加");
 					// V0.3.251：多个带背景视频的 CharForge 模组共用 AnimatedBg，节点名不能都叫同一个。
 					var videoProbeB = ProfileFactory.Sample();
 					videoProbeB.ModId = "UiCheckVideoOtherMod";
@@ -37445,7 +37449,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					Check("V0.3.251：选人背景视频的 Godot 节点名带有模组稳定后缀（两个模组不会重名）",
 						videoNameLineA.Contains("__forge_select_bg_video_") && videoNameLineA != videoNameLineB
 						&& !vSrc.Contains("\"__forge_select_bg_video\"") && !vSrcB.Contains("\"__forge_select_bg_video\"")
-						&& vSrc.Contains("ci.Name != NodeName"), "节点名已唯一：" + videoNameLineA.Trim());
+						&& vSrc.Contains("new VideoStreamPlayer { Name = NodeName"), "节点名已唯一：" + videoNameLineA.Trim());
 					// V0.3.211：遗物触发次数限制
 					var limitProbe = ProfileFactory.Sample();
 					limitProbe.Relics.Clear();
