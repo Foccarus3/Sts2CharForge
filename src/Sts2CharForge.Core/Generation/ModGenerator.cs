@@ -38,6 +38,18 @@ public static class ModGenerator
         // 用户反馈过「日志里只有游戏版本，没有工具版本」，导致拿旧环境包生成还以为是新版。
         Log($"生成器版本：{BuildVersion()}（支持游戏 {Sts2Metadata.SupportedGameVersion}）");
 
+        // V0.3.281：静态插件目录（效果种类 / 触发 / 页面…）必须等于当前存档选的启用集。
+        // 通常打开存档时 UI 已加载好；这里兜底覆盖 CLI / 测试 / 切换选择后直接 Generate 的情况。
+        try
+        {
+            if (Plugins.PluginRegistry.EnsureSelectionForProfile(profile))
+                Log("  已按当前存档的插件启用集重新加载插件目录");
+        }
+        catch (Exception ex)
+        {
+            Log("  [警告] 按当前存档的插件启用集加载失败（继续生成）：" + ex.Message);
+        }
+
         // 状态改名的「显示名」表：卡面/遗物/药水文字渲染都要用它（必须在校验和生成之前设好）
         EffectCatalog.SetPowerRenames(profile.VanillaPowerOverrides);
 
@@ -154,15 +166,21 @@ public static class ModGenerator
 
 
 
+        // V0.3.281：旧工程的插件快照必须在“清旧工程”之前读出来；清理完再按它删上次的插件产物。
+        Plugins.PluginSnapshotDocument? previousPluginSnapshot = null;
+        bool clearedExistingProject = false;
+
         // 每次生成都先清掉旧工程：上一次生成留下的 cs 文件（删掉的卡/状态/遗物）如果留着，
         // 会引用已经不存在的类 → 编译直接失败。清干净重新写，保证「生成出来的 = 当前配置」。
         if (Directory.Exists(root) && LooksLikeGeneratedProject(root))
         {
             try
             {
+                previousPluginSnapshot = Plugins.PluginSnapshotStore.TryRead(root);
                 // V0.3.10：清旧工程但保留 `plugin_assets/`（插件的图片不随构建消失，详见
                 // ClearGeneratedProjectKeepingPluginAssets 的注释）。
                 ClearGeneratedProjectKeepingPluginAssets(root);
+                clearedExistingProject = true;
                 Log("  已清掉上一次生成的工程（保留 plugin_assets：插件资产不随构建删除）");
             }
             catch (Exception ex)
@@ -175,6 +193,16 @@ public static class ModGenerator
         }
         Directory.CreateDirectory(root);
         Log($"生成工程目录：{root}");
+        // V0.3.281：快照存在 → 清掉上次属于插件生成物的具体文件（含已取消 / 卸载插件、页面 outputs）；
+        // 旧工程没有快照 → 只能按“已安装插件 id 的 plugin_assets/<id>”这个可归属规则清理，
+        // 不认识的 plugin_assets 子目录（如 multichar）保留并在日志说明。
+        if (clearedExistingProject)
+        {
+            int pluginRemoved = Plugins.PluginSnapshotStore.CleanupAfterClear(root, previousPluginSnapshot, profile, Log);
+            if (pluginRemoved > 0) Log($"  已清理上次的插件生成物：{pluginRemoved} 个文件");
+            if (previousPluginSnapshot is not null)
+                Log("  上次插件快照：" + string.Join("、", (previousPluginSnapshot.Plugins ?? new()).Select(x => x.Id + " V" + x.Version)));
+        }
 
         // 目标目录到底能不能写：先探一次，省得写了半个工程才在某个 png 上炸出 Access denied
         if (FsSafe.ProbeWritable(root) is string notWritable) Log("  [警告] " + notWritable);
@@ -783,7 +811,7 @@ public static class ModGenerator
         ProjectFilesGen.CopyLocalDependencies(profile, root, Log);
         // V0.2.315：插件自带的文件也进工程（CsFiles → cs/Plugins/<插件 id>/ 一起编译；
         // AssetFiles → plugin_assets/<插件 id>/），于是它们和 mod 一起打包（需求③）。没插件时一行不写。
-        int pluginFiles = Plugins.PluginGen.CopyInto(root);
+        int pluginFiles = Plugins.PluginGen.CopyInto(root, profile);
         if (pluginFiles > 0)
             Log($"  插件自带文件：{pluginFiles} 个已拷进工程（cs/Plugins/<插件 id>/ 与 plugin_assets/<插件 id>/）");
         // V0.2.319：插件「自定义页」里填的值按模板渲染成文件写进工程（随 mod 一起编译 / 打包）
@@ -799,6 +827,11 @@ public static class ModGenerator
         if (pluginPages > 0) PluginCompatGen.WrapPluginNamespaces(root);
         if (pluginPages > 0)
             Log($"  插件自定义页：{pluginPages} 个文件已按页面里填的值生成进工程");
+        // V0.3.281：这次生成的插件集与文件清单落成工程快照（.forge/plugin_snapshot.json，PCK exclude）。
+        // 下次生成先按它清理旧产物；打开存档 / 选择变化时可以对比它是不是过期。
+        Plugins.PluginSnapshotStore.Write(root, profile);
+        Log("  插件快照已写入：" + Plugins.PluginSnapshotStore.RelativePath
+            + "（" + Plugins.PluginRegistry.ActivePlugins.Count() + " 个启用插件）");
         ProjectFilesGen.WriteText(Path.Combine(root, "README.md"), Readme(profile, n));
 
         Log("生成完成 ✅");
@@ -841,6 +874,8 @@ public static class ModGenerator
 
     /// <summary>
     /// V0.3.10：清掉上一次生成的工程，但**保留 `plugin_assets/`**。
+    /// V0.3.281 起紧随其后的 PluginSnapshotStore.CleanupAfterClear 会按快照 / 已安装插件 id
+    /// 清掉旧插件副本（含 plugin_assets/&lt;id&gt;），认不出的资源目录仍保留。
     ///
     /// <para>插件的图片 / 资产（敌人生成器这类）是插件自己的数据，不该被「清理旧工程」删掉 ——
     /// 插件作者实测「点击构建后，工程里放图片的文件夹直接消失」。约定：原图放

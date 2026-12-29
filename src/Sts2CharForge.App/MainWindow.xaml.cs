@@ -4893,6 +4893,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		ForgeKindStatusCard.Checked += OnForgeKindChanged;
 		// 所有控件都造好了：这一页现在可以安全刷新 
 		_uiReady = true;
+		try { RebuildProfilePluginSelectionUi(); } catch { }
 		RefreshForgeList();
 		SetStatus(text ?? "就绪。填好配置 → 「① 生成工程」→「② 一键构建 + 安装」。");
 	}
@@ -6901,6 +6902,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 实测踩过：20+ 张卡的存档被 8 张卡的示例内容覆盖，还没有历史版本可救。
 		_currentProfilePath = null;
 		Profile = ProfileFactory.Sample();
+		try { PluginRegistry.EnsureSelectionForProfile(Profile); } catch { }
 		Profile.Paths.OutputDir = Path.Combine(RootFolder, "自定义角色存档");
 		SyncArt();
 		SyncAnim();   // 动画槽位和美术槽位一样：用之前先把界面上的值写回配置
@@ -6949,6 +6951,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		{
 			Profile = ProfileFactory.Load(path);
 			_currentProfilePath = path;
+			// V0.3.281：先按这份存档的插件启用集重载效果目录，后面 ReloadCatalog / RefreshAll 才能看到正确插件。
+			try { PluginRegistry.EnsureSelectionForProfile(Profile); } catch { }
 			_renameAskKey = null;            // 换了一份存档：改名提示重新计一次
 			// ★ 顺序很重要（用户报过「美术图片重启后全变回占位」就是这个顺序写反了）：
 			//   必须**先把 7 个美术槽位从刚载入的这份存档读进界面**，再 SyncArt 写回内存配置。
@@ -6968,7 +6972,15 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			RefreshProfiles();
 			// V0.3.93：插件页的读写 key 必须跟着当前存档；重开插件页时强制从磁盘重读。
 			SyncPluginProfileKey(reloadPageData: true);
-			SetStatus("已载入存档：" + path);
+			string pLoadedMsg = "已载入存档：" + path;
+			try
+			{
+				var pLoadedCheck = PluginSnapshotStore.Check(Profile);
+				if (pLoadedCheck.SnapshotExists && !pLoadedCheck.Matches)
+					pLoadedMsg += " ⚠ " + pLoadedCheck.Message;
+			}
+			catch { }
+			SetStatus(pLoadedMsg);
 			return true;
 		}
 		catch (Exception ex)
@@ -7296,6 +7308,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		{
 			return;
 		}
+		try
+		{
+			PluginRegistry.EnsureSelectionForProfile(Profile);
+			var pOnGenCheck = PluginSnapshotStore.Check(Profile);
+			if (pOnGenCheck.SnapshotExists && !pOnGenCheck.Matches)
+				AppendLog("  [插件] " + pOnGenCheck.Message + " 本次生成会按当前选择重新建立插件快照。");
+		}
+		catch { }
 		GenerationResult generationResult = ModGenerator.Generate(_profile, AppendLog);
 		Issues.Clear();
 		foreach (ValidationIssue issue in generationResult.Issues)
@@ -7303,6 +7323,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			Issues.Add(issue.ToString());
 		}
 		SetStatus(generationResult.Success ? ("工程已生成：" + generationResult.ProjectRoot) : "生成失败（校验没通过），请看校验结果与日志。");
+		if (generationResult.Success) { try { UpdateProfilePluginSelectionStatus(); } catch { } }
 		if (!generationResult.Success) ReportGenerateFailure(generationResult.Issues);
 	}
 
@@ -7468,6 +7489,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					{
 						snapshot = profile;
 					}
+					try
+					{
+						PluginRegistry.EnsureSelectionForProfile(profile);
+						var pluginSnapCheck = PluginSnapshotStore.Check(profile);
+						if (pluginSnapCheck.SnapshotExists && !pluginSnapCheck.Matches)
+							AppendLog("  [插件] " + pluginSnapCheck.Message + " 本次一键构建会先自动重新生成工程，再打包。");
+					}
+					catch { }
 					string godotExe = profile.Paths.GodotExe;
 					string dotnetExe = profile.Paths.DotnetExe;
 					string installTo = (install ? text : null);
@@ -7490,6 +7519,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					{
 						Issues.Add(item2.ToString());
 					}
+					// V0.3.281：生成后快照已刷新 → 更新「本存档插件」页的快照一致性提示
+					if (tuple.Item2 is not null && tuple.Item2.Success) { try { UpdateProfilePluginSelectionStatus(); } catch { } }
 					if ((object)tuple.Item2 == null)
 					{
 						SetStatus("生成失败（校验没通过），无法构建。原因见弹框 / 左下角问题列表。");
@@ -7600,7 +7631,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 	{
 		try
 		{
-			PluginRegistry.Load(AppContext.BaseDirectory);
+			PluginRegistry.Load(AppContext.BaseDirectory, Profile.PluginSelection);
 		// V0.2.389（需求书 6.1）：扫描完插件后，把声明了 editorExtension 的扩展也加载进来（老插件不进入这条路径）
 		PluginExtensionPages.Install();
 		EditorExtensionRegistry.Reset();
@@ -7619,6 +7650,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		RebuildPluginExtensionPages();
 		// V0.2.340：插件声明了 pages[].newTab 的页 = 生成器顶部多一个功能页
 		RebuildPluginTopLevelTabs();
+		// V0.3.281：插件目录重载后按当前存档重建「本存档插件」的勾选 / 状态 / 快照提示
+		try { RebuildProfilePluginSelectionUi(); } catch { }
 	}
 
 	/// <summary>
@@ -7636,6 +7669,161 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		}
 		catch (Exception ex) { SetStatus("切换插件启用状态失败：" + ex.Message); }
 	}
+
+	// ==================== 每个存档独立的插件启用集（V0.3.281） ====================
+	private bool _profilePluginUiSyncing;
+
+	private PluginSelectionSpec ProfilePluginSelection
+	{
+		get
+		{
+			Profile.PluginSelection ??= new PluginSelectionSpec();
+			return Profile.PluginSelection;
+		}
+	}
+
+	/// <summary>按当前存档的选择重建「本存档插件」页（列表 + 状态 + 快照是否过期）。</summary>
+	private void RebuildProfilePluginSelectionUi()
+	{
+		if (!_uiReady || ProfilePluginCheckList is null) return;
+		var sel = ProfilePluginSelection;
+		bool custom = sel.IsCustom;
+		_profilePluginUiSyncing = true;
+		try
+		{
+			ProfilePluginInheritRadio.IsChecked = !custom;
+			ProfilePluginCustomRadio.IsChecked = custom;
+			ProfilePluginSelectAllButton.IsEnabled = custom;
+			ProfilePluginSelectNoneButton.IsEnabled = custom;
+			ProfilePluginCopyGlobalButton.IsEnabled = custom;
+			ProfilePluginSearchBox.IsEnabled = custom;
+			ProfilePluginCheckList.Children.Clear();
+			string query = custom ? (ProfilePluginSearchBox.Text ?? "").Trim() : "";
+			foreach (PluginSpec p in PluginRegistry.Plugins.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+				.ThenBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
+			{
+				bool globalOn = PluginRegistry.IsEnabled(p.Id);
+				bool selected = custom ? sel.Enabled.Any(id => string.Equals(id, p.Id, StringComparison.OrdinalIgnoreCase)) : globalOn;
+				bool available = p.Problems.Count == 0;
+				string shown = (string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name) + "  ·  " + p.Id
+					+ "  V" + p.Version + (string.IsNullOrWhiteSpace(p.Author) ? "" : "  ·  " + p.Author);
+				string state = !available ? "⚠ 不可用：" + p.Problems[0]
+					: (custom && selected && !globalOn ? "全局禁用，仅本存档启用"
+						: (!globalOn ? "全局禁用" : ""));
+				if (state.Length > 0) shown += "   [" + state + "]";
+				var cb = new CheckBox
+				{
+					Content = shown,
+					IsChecked = selected,
+					IsEnabled = custom && available,
+					Tag = p.Id,
+					Margin = new Thickness(0, 4, 0, 4),
+					ToolTip = !available ? "插件清单有问题，不能启用：" + string.Join("；", p.Problems.Take(3))
+						: (custom ? "只影响这个存档的生成；不会修改 plugins\\_enabled.json，也不影响其他存档。"
+							: "当前是跟随全局：请到「插件」页切换全局默认，或切到「自定义（只影响本存档）」后再勾。"),
+				};
+				PluginSpec captured = p;
+				cb.Click += delegate { OnProfilePluginCheckClicked(captured, cb); };
+				if (query.Length > 0 && !(shown + " " + p.Id + " " + p.Author).Contains(query, StringComparison.OrdinalIgnoreCase))
+					cb.Visibility = Visibility.Collapsed;
+				ProfilePluginCheckList.Children.Add(cb);
+			}
+		}
+		finally { _profilePluginUiSyncing = false; }
+		UpdateProfilePluginSelectionStatus();
+	}
+
+	private void OnProfilePluginModeChanged(object sender, RoutedEventArgs e)
+	{
+		if (!_uiReady || _profilePluginUiSyncing) return;
+		bool custom = ProfilePluginCustomRadio.IsChecked == true;
+		var sel = ProfilePluginSelection;
+		if (sel.IsCustom == custom) return;
+		sel.Mode = custom ? PluginSelectionSpec.CustomMode : PluginSelectionSpec.InheritGlobalMode;
+		sel.Normalize();
+		SaveCurrentProfileQuietly();
+		LoadPlugins();     // 按新存档选择重载静态插件目录、重建插件页 / 本页
+	}
+
+	private void OnProfilePluginCheckClicked(PluginSpec p, CheckBox box)
+	{
+		if (_profilePluginUiSyncing) return;
+		var sel = ProfilePluginSelection;
+		if (!sel.IsCustom) return;
+		if (box.IsChecked == true)
+		{
+			if (!sel.Enabled.Any(id => string.Equals(id, p.Id, StringComparison.OrdinalIgnoreCase))) sel.Enabled.Add(p.Id);
+		}
+		else sel.Enabled.RemoveAll(id => string.Equals(id, p.Id, StringComparison.OrdinalIgnoreCase));
+		sel.Normalize();
+		SaveCurrentProfileQuietly();
+		// 当前 CheckBox 的 Click 事件里马上重建同一列表有 WPF 重入风险 → 下一条 Dispatcher 消息再做。
+		Dispatcher.BeginInvoke(new Action(delegate
+		{
+			if (_uiReady) { try { LoadPlugins(); } catch (Exception ex) { SetStatus("按存档插件选择重载失败：" + ex.Message); } }
+		}));
+	}
+
+	private void OnProfilePluginSelectAll(object sender, RoutedEventArgs e)
+	{
+		if (!ProfilePluginSelection.IsCustom) return;
+		ProfilePluginSelection.Enabled = PluginRegistry.Plugins.Where(p => p.Problems.Count == 0).Select(p => p.Id).ToList();
+		ProfilePluginSelection.Normalize();
+		SaveCurrentProfileQuietly();
+		LoadPlugins();
+	}
+
+	private void OnProfilePluginSelectNone(object sender, RoutedEventArgs e)
+	{
+		if (!ProfilePluginSelection.IsCustom) return;
+		ProfilePluginSelection.Enabled.Clear();
+		SaveCurrentProfileQuietly();
+		LoadPlugins();
+	}
+
+	private void OnProfilePluginCopyGlobal(object sender, RoutedEventArgs e)
+	{
+		if (!ProfilePluginSelection.IsCustom) return;
+		ProfilePluginSelection.Enabled = PluginRegistry.GlobalEnabledIds();
+		ProfilePluginSelection.Normalize();
+		SaveCurrentProfileQuietly();
+		LoadPlugins();
+	}
+
+	private void OnProfilePluginSearchChanged(object sender, TextChangedEventArgs e)
+	{
+		if (!_uiReady || _profilePluginUiSyncing) return;
+		string q = (ProfilePluginSearchBox.Text ?? "").Trim();
+		foreach (CheckBox cb in ProfilePluginCheckList.Children.OfType<CheckBox>())
+		{
+			string hay = ((cb.Content?.ToString()) ?? "") + " " + (cb.Tag?.ToString() ?? "");
+			cb.Visibility = q.Length == 0 || hay.Contains(q, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+		}
+	}
+
+	private void UpdateProfilePluginSelectionStatus()
+	{
+		if (!_uiReady || ProfilePluginSelectionStatus is null) return;
+		var sel = ProfilePluginSelection;
+		string text;
+		if (!sel.IsCustom)
+		{
+			var ids = PluginRegistry.GlobalEnabledIds();
+			text = $"跟随全局：当前全局启用 {ids.Count} 个插件" + (ids.Count > 0 ? $"（{string.Join("、", ids)}）" : "") + "。";
+		}
+		else
+		{
+			var missing = PluginRegistry.MissingSelectionIds(Profile);
+			var active = PluginRegistry.DesiredInstalledIds(Profile);
+			text = $"自定义：本存档生效 {active.Count} 个可用插件" + (active.Count > 0 ? $"（{string.Join("、", active.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))}）" : "") + "。";
+			if (missing.Count > 0) text += $"\n⚠ 选了未安装 / 不可用的插件：{string.Join("、", missing)} —— 生成会被校验拦住，请取消勾选或安装后再生成。";
+		}
+		var snap = PluginSnapshotStore.Check(Profile);
+		text += "\n" + (snap.SnapshotExists ? (snap.Matches ? "✓ " : "⚠ ") : "ℹ ") + snap.Message;
+		ProfilePluginSelectionStatus.Text = text;
+		ProfilePluginSelectionStatus.Foreground = snap.SnapshotExists && !snap.Matches ? Brushes.Firebrick : Brushes.DimGray;
+	}
+
 	private void RefreshPluginList()
 	{
 		PluginList.Items.Clear();
@@ -7909,6 +8097,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			// 也必须按当前存档重建，否则页面仍拿着 default 的 rows 快照。
 			RebuildPluginTopLevelTabs();
 			RebuildPluginExtensionPages();
+			RebuildProfilePluginSelectionUi();   // V0.3.281：换存档 → 本存档插件页跟着换
 		}
 		catch { }
 	}
@@ -7933,10 +8122,10 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 存在 plugins\_enabled.json，不动插件自己的 plugin.json）
 		var enabledBox = new CheckBox
 		{
-			Content = $"启用这个插件（{p.Id}）—— 关掉之后它的效果种类 / 触发 / 条件 / 页面全部不生效",
-			IsChecked = p.Enabled,
+			Content = $"全局默认启用（{p.Id}）—— 只影响「跟随全局」的存档；自定义存档的启用集请去「本存档插件」页设置",
+			IsChecked = PluginRegistry.IsEnabled(p.Id),
 			Margin = new Thickness(8, 8, 8, 8),
-			ToolTip = "关掉只是不让它参与生成；插件文件一个都不动。开关存在 plugins\\_enabled.json。",
+			ToolTip = "这是所有「跟随全局」存档共用的默认开关，存在 plugins\\_enabled.json；自定义存档可单独覆盖它（不修改这个全局文件）。关掉只是不让它参与生成，插件文件一个都不动。",
 		};
 		enabledBox.Click += (_, _) => OnTogglePluginEnabled(p, enabledBox.IsChecked == true);
 		var infoHost = new DockPanel();
@@ -12779,12 +12968,14 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		{
 			Profile = ProfileFactory.Load(profileEntry.Path);
 			_currentProfilePath = profileEntry.Path;      // 载入的就是「当前存档」（不然接着保存会写回上一份）
+			try { PluginRegistry.EnsureSelectionForProfile(Profile); } catch { }
 			_renameAskKey = null;
 			SyncArtSlotsFromProfile();                    // 先读进界面，再写回配置（顺序写反会把存档里的美术路径抹掉）
 			NormalizeOutputDir();
 			SyncArt();
 			SyncAnim();   // 动画槽位和美术槽位一样：用之前先把界面上的值写回配置
 			RefreshAll();
+			SyncPluginProfileKey(reloadPageData: true);   // V0.3.281：插件选择 / 页面值也跟随这份存档
 			SetStatus("已载入存档：" + profileEntry.Path);
 		}
 		catch (Exception ex)
@@ -52951,6 +53142,179 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				try { Directory.Delete(pluginRoot, true); } catch { }
 				// 还原成程序目录里的真实插件（否则插件种类会留在下拉里污染后面的断言）
 				try { PluginRegistry.Load(AppContext.BaseDirectory); } catch { }
+			}
+		}
+
+		// ===== V0.3.281：每个存档自己的插件启用集 / 快照 / 清理 / 按存档 csFiles 上下文 =====
+		{
+			string p281Root = Path.Combine(Path.GetTempPath(), "forge_uicheck_plugins281_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			string p281App = Path.Combine(p281Root, "app");
+			string p281Plugins = Path.Combine(p281App, "plugins");
+			void W281(string path, string text)
+			{
+				Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+				File.WriteAllText(path, text, new UTF8Encoding(false));
+			}
+			W281(Path.Combine(p281Plugins, "uiA281", "plugin.json"), """
+			{
+			  "id": "uiA281", "name": "存档插件甲", "version": "1.0", "apiVersion": "2",
+			  "effects": [ { "kind": "UiCheck281A", "display": "自检存档插件甲", "emit": "await CreatureCmd.GainBlock({self}, {amount}, ValueProp.Move);" } ],
+			  "csFiles": [ "cs/A.cs" ],
+			  "assetFiles": [ "assets/a.txt" ]
+			}
+			""");
+			W281(Path.Combine(p281Plugins, "uiA281", "cs", "A.cs"), "namespace UiCheck281A; public static class A { }");
+			W281(Path.Combine(p281Plugins, "uiA281", "assets", "a.txt"), "A-asset");
+			W281(Path.Combine(p281Plugins, "uiB281", "plugin.json"), """
+			{
+			  "id": "uiB281", "name": "存档插件乙", "version": "2.0", "apiVersion": "2",
+			  "effects": [ { "kind": "UiCheck281B", "display": "自检存档插件乙", "emit": "await CreatureCmd.GainBlock({self}, {amount}, ValueProp.Move);" } ],
+			  "csFiles": [ "cs/B.cs", "external/{ModId}/**/*.cs", "external/_common/**/*.cs" ],
+			  "assetFiles": [ "assets/b.txt" ]
+			}
+			""");
+			W281(Path.Combine(p281Plugins, "uiB281", "cs", "B.cs"), "namespace UiCheck281B; public static class B { }");
+			W281(Path.Combine(p281Plugins, "uiB281", "assets", "b.txt"), "B-asset");
+			W281(Path.Combine(p281Plugins, "uiB281", "external", "BzblMod", "One.cs"), "namespace UiCheck281B; public static class One { }");
+			W281(Path.Combine(p281Plugins, "uiB281", "external", "BzblMod", "sub", "Two.cs"), "namespace UiCheck281B; public static class Two { }");
+			W281(Path.Combine(p281Plugins, "uiB281", "external", "_common", "Common.cs"), "namespace UiCheck281B; public static class Common { }");
+			W281(Path.Combine(p281Plugins, "_enabled.json"), "{\n  \"disabled\": [ \"uiA281\", \"uiB281\" ]\n}");
+			try
+			{
+				var aOnly = new PluginSelectionSpec { Mode = PluginSelectionSpec.CustomMode, Enabled = { "uiA281" } };
+				var bOnly = new PluginSelectionSpec { Mode = PluginSelectionSpec.CustomMode, Enabled = { "uiB281" } };
+				PluginRegistry.Load(p281App, aOnly);
+				Check("V0.3.281：Custom 模式只加载本存档选中的插件，且可覆盖全局禁用（_enabled.json 仍禁用它）",
+					PluginRegistry.EffectOf("UiCheck281A") is not null && PluginRegistry.EffectOf("UiCheck281B") is null
+					&& PluginRegistry.ActivePlugins.Any(x => x.Id == "uiA281") && !PluginRegistry.ActivePlugins.Any(x => x.Id == "uiB281")
+					&& !PluginRegistry.IsEnabled("uiA281"),
+					"active=" + string.Join(",", PluginRegistry.ActivePlugins.Select(x => x.Id)));
+				var p281UiPrev = Profile.PluginSelection;
+				try
+				{
+					Profile.PluginSelection = new PluginSelectionSpec { Mode = PluginSelectionSpec.CustomMode, Enabled = { "uiA281" } };
+					RebuildProfilePluginSelectionUi();
+					var p281Rows = ProfilePluginCheckList.Children.OfType<CheckBox>().ToList();
+					Check("V0.3.281：新增「本存档插件」页；自定义模式有勾选列表，全局禁用但本存档启用的插件明确标注",
+						ProfilePluginTab is not null && ProfilePluginCustomRadio.IsChecked == true
+						&& p281Rows.Count == PluginRegistry.Plugins.Count
+						&& p281Rows.Count(x => x.IsChecked == true) == 1
+						&& p281Rows.Any(x => (x.Content?.ToString() ?? "").Contains("全局禁用，仅本存档启用")),
+						p281Rows.Count == 0 ? "(勾选列表为空)" : string.Join(" / ", p281Rows.Select(x => x.Content?.ToString() ?? "")));
+				}
+				finally
+				{
+					Profile.PluginSelection = p281UiPrev;
+					RebuildProfilePluginSelectionUi();
+				}
+
+				var p281 = ProfileFactory.Sample();
+				p281.ModId = "BzblMod";
+				p281.Paths.OutputDir = p281Root;
+				p281.SaveName = "UiCheck281Project";
+				p281.PluginSelection = aOnly;
+				string p281Proj = ModGenerator.ProjectRootOf(p281);
+				Directory.CreateDirectory(p281Proj);
+				W281(Path.Combine(p281Proj, "plugin_assets", "multichar", "keep.txt"), "native-asset-must-stay");
+				PluginGen.CopyInto(p281Proj, p281);
+				PluginGen.WritePages(p281Proj);
+				PluginSnapshotStore.Write(p281Proj, p281);
+				var p281Snap = PluginSnapshotStore.TryRead(p281Proj);
+				Check("V0.3.281：生成插件快照记录本次启用插件 + 文件清单（.forge/plugin_snapshot.json，且不含时间戳）",
+					p281Snap is not null && p281Snap.Plugins.Count == 1 && p281Snap.Plugins[0].Id == "uiA281"
+					&& p281Snap.Plugins[0].Files.Any(f => f == "cs/Plugins/uiA281/A.cs")
+					&& p281Snap.Plugins[0].Files.Any(f => f == "plugin_assets/uiA281/a.txt")
+					&& !File.ReadAllText(PluginSnapshotStore.PathOf(p281Proj)).Contains("generatedAt", StringComparison.OrdinalIgnoreCase),
+					p281Snap is null ? "(没有快照)" : string.Join(" / ", p281Snap.Plugins[0].Files));
+				Check("V0.3.281：未改选择时快照检查一致；只选 A 的工程能拷到 A 的 cs / assets，B 一个文件都没有",
+					PluginSnapshotStore.Check(p281).Matches
+					&& File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiA281", "A.cs"))
+					&& File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiA281", "a.txt"))
+					&& !File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "B.cs")),
+					PluginSnapshotStore.Check(p281).Message);
+
+				var p281OldSnap = PluginSnapshotStore.TryRead(p281Proj);
+				p281.PluginSelection = bOnly;
+				bool p281Ensured = PluginRegistry.EnsureSelectionForProfile(p281);
+				Check("V0.3.281：改了本存档插件选择但未重新生成 → 快照检查明确报不一致，需要重新生成",
+					p281Ensured && !PluginSnapshotStore.Check(p281).Matches && PluginSnapshotStore.Check(p281).Message.Contains("不一致"),
+					PluginSnapshotStore.Check(p281).Message);
+				W281(Path.Combine(p281Proj, "plugin_assets", "uiA281", "manual-stale.txt"), "must-be-removed-with-plugin-id-dir");
+				ModGenerator.ClearGeneratedProjectKeepingPluginAssets(p281Proj);
+				int p281Removed = PluginSnapshotStore.CleanupAfterClear(p281Proj, p281OldSnap, p281, null);
+				PluginGen.CopyInto(p281Proj, p281);
+				PluginGen.WritePages(p281Proj);
+				PluginSnapshotStore.Write(p281Proj, p281);
+				Check("V0.3.281：重生成清掉已取消插件的 cs/Plugins/<id>、plugin_assets/<id>，保留无关的 plugin_assets/multichar",
+					p281Removed >= 2
+					&& !Directory.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiA281"))
+					&& !File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiA281", "a.txt"))
+					&& !File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiA281", "manual-stale.txt"))
+					&& File.Exists(Path.Combine(p281Proj, "plugin_assets", "multichar", "keep.txt"))
+					&& File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "B.cs"))
+					&& File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiB281", "b.txt")),
+					$"removed={p281Removed}");
+				Check("V0.3.281：重新生成后新快照只记 B；当前选择与快照重新一致",
+					PluginSnapshotStore.TryRead(p281Proj)?.Plugins.Select(x => x.Id).SequenceEqual(new[] { "uiB281" }) == true
+					&& PluginSnapshotStore.Check(p281).Matches,
+					PluginSnapshotStore.Check(p281).Message);
+				Check("V0.3.281：csFiles 支持 {ModId} + ** 通配符（本存档 BzblMod → One / sub/Two / _common/Common 都编译进工程）",
+					File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "external", "BzblMod", "One.cs")) == false
+					&& File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "One.cs"))
+					&& File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "sub", "Two.cs"))
+					&& File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "Common.cs")),
+					"B 的展开文件在");
+				var p281Other = ProfileFactory.Sample();
+				p281Other.ModId = "OtherMod";
+				p281Other.Paths.OutputDir = p281Root;
+				p281Other.SaveName = "UiCheck281Other";
+				p281Other.PluginSelection = bOnly;
+				string p281ProjOther = ModGenerator.ProjectRootOf(p281Other);
+				Directory.CreateDirectory(p281ProjOther);
+				PluginGen.CopyInto(p281ProjOther, p281Other);
+				Check("V0.3.281：换一个 ModId 后 {ModId} 只展开自己的 external 目录（One 不存在、_common 的 Common 仍在）",
+					!File.Exists(Path.Combine(p281ProjOther, "cs", "Plugins", "uiB281", "One.cs"))
+					&& File.Exists(Path.Combine(p281ProjOther, "cs", "Plugins", "uiB281", "Common.cs")),
+					"otherMod 文件已展开");
+				string p281LegacyRoot = Path.Combine(p281Root, "legacy_no_snapshot");
+				W281(Path.Combine(p281LegacyRoot, "plugin_assets", "uiB281", "old_asset.png"), "old");
+				W281(Path.Combine(p281LegacyRoot, "plugin_assets", "multichar", "keep.txt"), "keep");
+				int p281LegacyRemoved = PluginSnapshotStore.CleanupAfterClear(p281LegacyRoot, null, p281, null);
+				Check("V0.3.281：旧工程没有快照时也不静默删未知目录：只清理已安装插件 id 的 plugin_assets/<id>，multichar 保留",
+					p281LegacyRemoved == 1
+					&& !Directory.Exists(Path.Combine(p281LegacyRoot, "plugin_assets", "uiB281"))
+					&& File.Exists(Path.Combine(p281LegacyRoot, "plugin_assets", "multichar", "keep.txt")),
+					$"legacy removed={p281LegacyRemoved}");
+
+				var p281Inherit = new PluginSelectionSpec();
+				PluginRegistry.Load(p281App, p281Inherit);
+				Check("V0.3.281：（向后兼容）InheritGlobal / 旧存档默认跟随全局：全局禁用两者 → 一个都不生效",
+					!PluginRegistry.ActivePlugins.Any(x => x.Id is "uiA281" or "uiB281"),
+					"active=" + string.Join(",", PluginRegistry.ActivePlugins.Select(x => x.Id)));
+				var p281Missing = new PluginSelectionSpec { Mode = PluginSelectionSpec.CustomMode, Enabled = { "uiA281", "plugin-not-installed-281" } };
+				var p281MissingProfile = ProfileFactory.Sample();
+				p281MissingProfile.PluginSelection = p281Missing;
+				Check("V0.3.281：自定义启用集引用未安装插件 → 校验器给出错误（不能静默跳过再生成）",
+					ProfileValidator.Validate(p281MissingProfile).Any((ValidationIssue i) => i.IsError && i.Message.Contains("plugin-not-installed-281")),
+					"未安装插件已被校验拦住");
+				Check("V0.3.281：Profile 的 PluginSelection 默认值 / 缺失字段是 InheritGlobal，旧存档向后兼容",
+					!new CharacterProfile().PluginSelection.IsCustom
+					&& p281MissingProfile.PluginSelection.IsCustom
+					&& p281Inherit.IsCustom == false, "默认 InheritGlobal");
+				string p281ExportPs = ProjectFilesGen.ExportPckScript(Naming.From(ProfileFactory.Sample()));
+				Check("V0.3.281：export_pck.ps1 先把 Godot 的完整输出收进数组，再摘要——不再用进程管道接 Select-Object -First（避免 savepack 被提前截断）",
+					p281ExportPs.Contains("$importLog = @(& $Godot --headless --path $proj --import 2>&1)")
+					&& p281ExportPs.Contains("$exportLog = @(& $Godot --headless --path $proj --export-pack $Preset $pck 2>&1)")
+					&& !p281ExportPs.Contains("--export-pack $Preset $pck 2>&1 | Select-String", StringComparison.Ordinal),
+					"先收全输出再摘要");
+				Check("V0.3.281：导出预设 exclude_filter 排除 .forge/*（插件快照不随 PCK 打包）",
+					ProjectFilesGen.ExportPresets().Contains(".forge/*"), ".forge/* 已排除");
+			}
+			finally
+			{
+				try { Directory.Delete(p281Root, true); } catch { }
+				try { PluginRegistry.Load(AppContext.BaseDirectory); } catch { }
+				try { RebuildProfilePluginSelectionUi(); } catch { }
 			}
 		}
 

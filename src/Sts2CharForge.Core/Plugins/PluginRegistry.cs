@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sts2CharForge.Core.Effects;
+using Sts2CharForge.Core.Profile;
 
 namespace Sts2CharForge.Core.Plugins;
 
@@ -471,6 +472,11 @@ public static class PluginRegistry
     public const string MinApiVersion = "1";
 
     private static readonly List<PluginSpec> _plugins = new();
+    // V0.3.281：上一次真正 Load 的 appDir / 生效集。Generate 时用来确保按当前存档的
+    // PluginSelection 加载，避免「只改存档里的启用集但静态目录还是别的存档的插件」。
+    private static string _lastLoadRoot = "";
+    private static bool _hasLoadedOnce;
+    private static readonly HashSet<string> _loadedActiveIds = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<EffectKindOption> _effectKinds = new();
     private static readonly Dictionary<string, PluginEffectSpec> _effectsById = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>插件贡献的条件（V0.2.316）：id → 规格 + 下拉项。</summary>
@@ -512,6 +518,52 @@ public static class PluginRegistry
 
     /// <summary>只含**启用**的插件（生成端该用这个，不是 <see cref="Plugins"/>）。</summary>
     public static IEnumerable<PluginSpec> ActivePlugins => Plugins.Where(p => p.Enabled && p.Problems.Count == 0);
+
+    /// <summary>
+    /// V0.3.281：按一个存档的 <see cref="CharacterProfile.PluginSelection"/> 算出它实际应启用的
+    /// **已安装且可用**的插件 id。InheritGlobal 用全局 _enabled.json；Custom 即使全局禁用也允许只在本存档启用。
+    /// </summary>
+    public static HashSet<string> DesiredInstalledIds(CharacterProfile profile)
+    {
+        var sel = profile.PluginSelection ?? new PluginSelectionSpec();
+        if (sel.IsCustom)
+        {
+            var want = new HashSet<string>(sel.Enabled ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            return _plugins.Where(p => p.Problems.Count == 0 && want.Contains(p.Id))
+                .Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        return _plugins.Where(p => p.Problems.Count == 0 && IsEnabled(p.Id))
+            .Select(p => p.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>V0.3.281：当前为「跟随全局」时全局启用的可用插件 id（供「从全局复制」用）。</summary>
+    public static List<string> GlobalEnabledIds() =>
+        _plugins.Where(p => p.Problems.Count == 0 && IsEnabled(p.Id))
+            .Select(p => p.Id).ToList();
+
+    /// <summary>V0.3.281：Custom 选择里引用了未安装 / 不可用插件的 id（生成前应由校验器报错）。</summary>
+    public static List<string> MissingSelectionIds(CharacterProfile profile)
+    {
+        var sel = profile.PluginSelection;
+        if (sel is null || !sel.IsCustom) return new List<string>();
+        return (sel.Enabled ?? new List<string>())
+            .Where(id => !_plugins.Any(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase) && p.Problems.Count == 0))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// V0.3.281：如果当前加载的插节目录（_effectKinds 等静态目录）不等于该存档应得的生效集，
+    /// 就从上次 Load 的 appDir 按这个存档重新加载。返回是否真的重载了。
+    /// 没有 Load 过（独立 Core 调用、还没装任何插件）时不凭空扫目录，保持旧行为。
+    /// </summary>
+    public static bool EnsureSelectionForProfile(CharacterProfile profile)
+    {
+        if (!_hasLoadedOnce) return false;
+        var want = DesiredInstalledIds(profile);
+        if (want.SetEquals(_loadedActiveIds)) return false;
+        Load(_lastLoadRoot, profile.PluginSelection);   // _lastLoadRoot 是 appDir（含 plugins 子目录的那一层）
+        return true;
+    }
 
     /// <summary>切换某个插件的启用状态（只改内存；<see cref="SaveEnabled"/> 才落盘）。返回新的状态。</summary>
     public static bool SetEnabled(string pluginId, bool enabled)
@@ -597,7 +649,7 @@ public static class PluginRegistry
     /// <para>容错原则：**任何一个插件坏掉都不影响其它插件，更不影响编辑器本身** ——
     /// 坏的那个记进 <see cref="PluginSpec.Problems"/>、界面里标红，其余照常。</para>
     /// </summary>
-    public static int Load(string appDir)
+    public static int Load(string appDir, PluginSelectionSpec? selection = null)
     {
         _plugins.Clear();
         _effectKinds.Clear();
@@ -610,10 +662,18 @@ public static class PluginRegistry
         _pageValues.Clear();
         _pageRows.Clear();
         LastScan = DateTime.Now.ToString("HH:mm:ss");
+        _lastLoadRoot = appDir;
+        _hasLoadedOnce = true;
 
         LoadEnabled(appDir);   // V0.2.358：先读启用表（禁用表只记「关掉的」）
+        // V0.3.281：可选按存档启用集加载（Custom 可覆盖全局禁用；只影响本次加载，不改 _enabled.json）。
+        // 传 null / InheritGlobal = 原来的全局行为（旧调用点逐字兼容）。
+        var customSet = selection?.IsCustom == true
+            ? new HashSet<string>((selection.Enabled ?? new List<string>()).Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()),
+                StringComparer.OrdinalIgnoreCase)
+            : null;
         string dir = PluginsDirOf(appDir);
-        if (!Directory.Exists(dir)) return 0;
+        if (!Directory.Exists(dir)) { _loadedActiveIds.Clear(); return 0; }
 
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var manifests = new List<string>();
@@ -627,10 +687,16 @@ public static class PluginRegistry
             }
             // ② 也允许直接摊在 plugins/ 下：plugins/<名字>.json
             foreach (string file in Directory.GetFiles(dir, "*.json").OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            {
+                // V0.3.281：启用表也是 plugins 根下的 JSON，不是插件清单；以前它会被当一只「_enabled」插件
+                // 进入列表 / ActivePlugins（测试根目录有它时一眼能看到）。跳过它及同类的内部 JSON。
+                if (string.Equals(Path.GetFileName(file), "_enabled.json", StringComparison.OrdinalIgnoreCase)) continue;
                 manifests.Add(file);
+            }
         }
         catch (Exception e)
         {
+            _loadedActiveIds.Clear();
             return 0;   // 目录都读不了：当作没有插件（不抛，编辑器照常开）
         }
 
@@ -659,13 +725,16 @@ public static class PluginRegistry
                 spec.Problems.Add($"清单版本 apiVersion = 「{spec.ApiVersion}」比本编辑器支持的「{ApiVersion}」还新 —— 这个插件不会被加载（请升级编辑器）。");
             if (!seenIds.Add(spec.Id)) spec.Problems.Add($"插件 id「{spec.Id}」和前面某个插件重复 —— 这个插件不会被加载。");
 
-            if (spec.Problems.Count > 0) { _plugins.Add(spec); continue; }
-            spec.Enabled = IsEnabled(spec.Id);
+            if (spec.Problems.Count > 0) { spec.Enabled = false; _plugins.Add(spec); continue; }
+            spec.Enabled = customSet is null ? IsEnabled(spec.Id) : customSet.Contains(spec.Id);
             // V0.2.358：禁用的插件**不注册**效果 / 触发 / 条件（生成端等于没有它），但界面里仍然列出来（可以再打开）
             if (spec.Enabled) LoadOne(spec);
             ValidatePages(spec);
             _plugins.Add(spec);
         }
+        _loadedActiveIds.Clear();
+        foreach (var ok in _plugins.Where(p => p.Enabled && p.Problems.Count == 0))
+            _loadedActiveIds.Add(ok.Id);
         return _plugins.Count(p => p.Problems.Count == 0);
     }
 
@@ -1113,6 +1182,9 @@ public static class PluginRegistry
         // 自带文件必须在插件目录里、且真的存在（越界路径直接拒绝，避免手滑删到别处）
         foreach (var f in spec.CsFiles.Concat(spec.AssetFiles).Where(x => !string.IsNullOrWhiteSpace(x)))
         {
+            // V0.3.281：带 {ModId}/{ProfileName}/{CharClass} 或通配符的路径按当前存档展开，
+            // 加载插件清单时还没有“这个存档”的上下文，跳过这里的静态存在检查（生成时展开再找文件）。
+            if (PluginGen.IsDynamicFilePattern(f)) continue;
             string full = Path.GetFullPath(Path.Combine(spec.Dir, f.Replace('/', Path.DirectorySeparatorChar)));
             if (!full.StartsWith(Path.GetFullPath(spec.Dir), StringComparison.OrdinalIgnoreCase))
                 spec.Problems.Add($"自带文件「{f}」跑到插件目录外面了 —— 不允许。");

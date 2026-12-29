@@ -4037,6 +4037,39 @@
                 </Grid>
             </TabItem>
 
+            <!-- ============ 每个存档独立的插件启用集（V0.3.281） ============ -->
+            <TabItem x:Name="ProfilePluginTab" Header="本存档插件">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="这个存档在生成时启用哪些插件——切换存档不影响其它存档；「跟随全局」才会读全局 plugins\_enabled.json。"
+                               TextWrapping="Wrap" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                        <RadioButton x:Name="ProfilePluginInheritRadio" GroupName="ProfilePluginMode" VerticalAlignment="Center"
+                                     Content="跟随全局默认" Checked="OnProfilePluginModeChanged" ToolTip="沿用 plugins\_enabled.json（所有跟随全局的存档共用）。"/>
+                        <RadioButton x:Name="ProfilePluginCustomRadio" GroupName="ProfilePluginMode" VerticalAlignment="Center" Margin="18,0,0,0"
+                                     Content="自定义（只影响本存档）" Checked="OnProfilePluginModeChanged" ToolTip="这个存档用自己的启用集，可覆盖全局禁用；不修改全局 _enabled.json。"/>
+                        <Button x:Name="ProfilePluginSelectAllButton" Content="全选" Margin="24,0,0,0" Padding="10,3" Click="OnProfilePluginSelectAll"/>
+                        <Button x:Name="ProfilePluginSelectNoneButton" Content="全不选" Margin="6,0,0,0" Padding="10,3" Click="OnProfilePluginSelectNone"/>
+                        <Button x:Name="ProfilePluginCopyGlobalButton" Content="从全局复制" Margin="6,0,0,0" Padding="10,3" Click="OnProfilePluginCopyGlobal"/>
+                    </StackPanel>
+                    <DockPanel Grid.Row="2" Margin="0,0,0,6">
+                        <TextBox x:Name="ProfilePluginSearchBox" DockPanel.Dock="Right" Width="240" Style="{StaticResource Field}"
+                                 TextChanged="OnProfilePluginSearchChanged" ToolTip="按插件名 / id / 作者筛选下面的列表。"/>
+                        <TextBlock x:Name="ProfilePluginSelectionStatus" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="#555"/>
+                    </DockPanel>
+                    <Border Grid.Row="3" BorderBrush="#DDD" BorderThickness="1" CornerRadius="3">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="8">
+                            <StackPanel x:Name="ProfilePluginCheckList"/>
+                        </ScrollViewer>
+                    </Border>
+                    <TextBlock Grid.Row="4" Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#777" FontSize="11"
+                               Text="自定义时勾上的插件只在本存档生成时生效（即使全局禁用也能仅本存档启用）。取消勾选并重新生成后，会清理它上次留在工程里的 cs\Plugins\&lt;id&gt;、plugin_assets\&lt;id&gt; 和页面输出。工程里上次生成的插件快照在 .forge\plugin_snapshot.json；选择与快照不一致时请先重新生成。"/>
+                </Grid>
+            </TabItem>
+
             <!-- ============ 构建 ============ -->
             <TabItem x:Name="BuildTab" Header="构建 / 日志">
                 <Grid Margin="8">

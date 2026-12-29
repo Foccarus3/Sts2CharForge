@@ -17,6 +17,15 @@ public static class ProfileValidator
         var issues = new List<ValidationIssue>();
         var n = Naming.From(p);
 
+        // V0.3.281：当前存档自定义启用的插件如果已被卸载 / 损坏，不要静默跳过它再生成一份缺内容的 mod。
+        if (p.PluginSelection is not null && p.PluginSelection.IsCustom)
+        {
+            var missingPlugins = Plugins.PluginRegistry.MissingSelectionIds(p);
+            if (missingPlugins.Count > 0)
+                issues.Add(new("错误", $"本存档的插件启用集引用了未安装或不可用的插件：{string.Join("、", missingPlugins)}。"
+                    + "请到「本存档插件」页取消勾选它们，或安装 / 修复对应插件后再生成。"));
+        }
+
         // 锻造【效果】模块：老字段 → EffectSpec 幂等迁移；「新编辑器改过」的再回写成老字段。
         // 校验器读的是老字段（和生成端同一份），所以必须先同步，否则会「界面填了、校验还说没填」。
         ForgeEffectBridge.Normalize(p);

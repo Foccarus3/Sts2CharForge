@@ -157,38 +157,166 @@ public static class PluginGen
     /// </list>
     /// 返回写进去的文件数。
     /// </summary>
-    public static int CopyInto(string projectRoot)
+    /// <summary>插件 id → cs/Plugins、plugin_assets 下安全目录名（沿用旧规则：非字母数字下划线换 _）。</summary>
+    public static string SafeFolderId(string id) =>
+        string.Concat((id ?? "").Select(c => char.IsLetterOrDigit(c) || c == '_' ? c : '_'));
+
+    /// <summary>
+    /// V0.3.281：插件清单里的文件路径是不是「随存档变化」——带 {ModId}/{ProfileName}/{CharClass}
+    /// 占位符或 * / ? 通配符。加载时不做逐文件存在检查（等按存档展开时再查）。
+    /// </summary>
+    public static bool IsDynamicFilePattern(string? pattern) =>
+        !string.IsNullOrEmpty(pattern) && pattern.IndexOfAny(new[] { '{', '*', '?' }) >= 0;
+
+    /// <summary>把清单里的相对路径占位符换成当前存档上下文（只支持明确列出的几个）。</summary>
+    private static string ExpandProfileTokens(string pattern, CharacterProfile? profile)
+    {
+        if (profile is null || pattern.IndexOf('{') < 0) return pattern;
+        string charClass = "";
+        try { charClass = Generation.Naming.From(profile).CharClass; } catch { }
+        return pattern
+            .Replace("{ModId}", profile.ModId ?? "", StringComparison.OrdinalIgnoreCase)
+            .Replace("{ProfileName}", profile.SaveName ?? "", StringComparison.OrdinalIgnoreCase)
+            .Replace("{CharClass}", charClass, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>路径模板 → 源文件全路径 + 目标相对文件名的实际列表（支持 * / ** / ?）。</summary>
+    internal static List<(string Source, string DestRelative)> ResolveFilePatterns(
+        PluginSpec p, IEnumerable<string> patterns, CharacterProfile? profile)
+    {
+        var result = new List<(string Source, string DestRelative)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string pluginRoot = Path.GetFullPath(p.Dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string rootPrefix = pluginRoot + Path.DirectorySeparatorChar;
+        foreach (string raw in patterns.Where(x => !string.IsNullOrWhiteSpace(x)))
+        {
+            string rel = ExpandProfileTokens(raw.Trim(), profile).Replace('\\', '/').TrimStart('/');
+            if (rel.Length == 0 || rel.Split('/').Any(seg => seg == "..")) continue;
+            bool glob = rel.IndexOfAny(new[] { '*', '?' }) >= 0;
+            if (!glob)
+            {
+                string full;
+                try { full = Path.GetFullPath(Path.Combine(p.Dir, rel.Replace('/', Path.DirectorySeparatorChar))); }
+                catch { continue; }
+                if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) continue;
+                if (seen.Add(full + "\0" + Path.GetFileName(full)))
+                    result.Add((full, Path.GetFileName(full)));
+                continue;
+            }
+
+            // 通配符：以第一个通配符前的目录为根搜索，再按相对该根的子路径放到目标目录，
+            // 这样 external/{ModId}/**/*.cs 里不同子目录的同名文件不会互相覆盖。
+            int firstWild = rel.IndexOfAny(new[] { '*', '?' });
+            string before = rel.Substring(0, firstWild);
+            int slash = before.LastIndexOf('/');
+            string staticDirRel = slash >= 0 ? before.Substring(0, slash) : "";
+            string searchRoot;
+            try { searchRoot = Path.GetFullPath(Path.Combine(p.Dir, staticDirRel.Replace('/', Path.DirectorySeparatorChar))); }
+            catch { continue; }
+            if (!searchRoot.StartsWith(pluginRoot, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!Directory.Exists(searchRoot)) continue;
+            var rx = new System.Text.RegularExpressions.Regex(
+                "^" + GlobToRegex(rel) + "$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            IEnumerable<string> found;
+            try { found = Directory.EnumerateFiles(searchRoot, "*", SearchOption.AllDirectories); }
+            catch { continue; }
+            foreach (string file in found.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            {
+                string full = Path.GetFullPath(file);
+                if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                string wholeRel = Path.GetRelativePath(pluginRoot, full).Replace('\\', '/');
+                if (!rx.IsMatch(wholeRel)) continue;
+                string destRel = Path.GetRelativePath(searchRoot, full).Replace('\\', '/');
+                string key = full + "\0" + destRel;
+                if (destRel.Length == 0 || destRel.Split('/').Any(seg => seg is "" or "." or "..")) continue;
+                if (seen.Add(key)) result.Add((full, destRel));
+            }
+        }
+        return result;
+    }
+
+    private static string GlobToRegex(string glob)
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < glob.Length; i++)
+        {
+            char c = glob[i];
+            if (c == '*')
+            {
+                bool doubleStar = i + 1 < glob.Length && glob[i + 1] == '*';
+                if (doubleStar)
+                {
+                    i++;
+                    if (i + 1 < glob.Length && glob[i + 1] == '/') { i++; sb.Append("(?:.*/)?"); }
+                    else sb.Append(".*");
+                }
+                else sb.Append("[^/]*");
+            }
+            else if (c == '?') sb.Append("[^/]");
+            else sb.Append(System.Text.RegularExpressions.Regex.Escape(c.ToString()));
+        }
+        return sb.ToString();
+    }
+
+    public static int CopyInto(string projectRoot, CharacterProfile? profile = null)
     {
         int n = 0;
         foreach (var p in PluginRegistry.Plugins)
         {
             if (p.Problems.Count > 0 || !p.Enabled) continue;   // V0.2.358：禁用的插件不随 mod 打包
-            foreach (string rel in p.CsFiles.Where(x => !string.IsNullOrWhiteSpace(x)))
-                n += CopyOne(p, rel, Path.Combine(projectRoot, "cs", "Plugins", Safe(p.Id)));
-            foreach (string rel in p.AssetFiles.Where(x => !string.IsNullOrWhiteSpace(x)))
-                n += CopyOne(p, rel, Path.Combine(projectRoot, "plugin_assets", Safe(p.Id)));
+            string csDest = Path.Combine(projectRoot, "cs", "Plugins", SafeFolderId(p.Id));
+            string assetDest = Path.Combine(projectRoot, "plugin_assets", SafeFolderId(p.Id));
+            foreach (var (src, destRel) in ResolveFilePatterns(p, p.CsFiles, profile))
+                n += CopyResolved(src, csDest, destRel);
+            foreach (var (src, destRel) in ResolveFilePatterns(p, p.AssetFiles, profile))
+                n += CopyResolved(src, assetDest, destRel);
         }
         // v0.113：旧插件常用的 Rng.Shuffle / CardSelectCmd.PushSelector 需要兼容层（只改生成工程里的副本）
         if (n > 0) Generation.PluginCompatGen.Apply(projectRoot);
         return n;
 
-        static string Safe(string id) => string.Concat(id.Select(c => char.IsLetterOrDigit(c) || c == '_' ? c : '_'));
     }
 
-    private static int CopyOne(PluginSpec p, string rel, string destDir)
+    private static int CopyResolved(string src, string destDir, string destRel)
     {
         try
         {
-            string src = Path.GetFullPath(Path.Combine(p.Dir, rel.Replace('/', Path.DirectorySeparatorChar)));
-            if (!src.StartsWith(Path.GetFullPath(p.Dir), StringComparison.OrdinalIgnoreCase) || !File.Exists(src)) return 0;
-            Directory.CreateDirectory(destDir);
-            File.Copy(src, Path.Combine(destDir, Path.GetFileName(src)), overwrite: true);
+            string root = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string dest = Path.GetFullPath(Path.Combine(root, destRel.Replace('/', Path.DirectorySeparatorChar)));
+            if (!dest.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(src)) return 0;
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(src, dest, overwrite: true);
             return 1;
         }
         catch
         {
             return 0;   // 拷贝失败也不能挡住生成（插件是附加内容）
         }
+    }
+
+    /// <summary>
+    /// V0.3.281：插件自定义页会生成哪些相对工程根的路径（供快照 / 下次重新生成前清理）。
+    /// 只报 Produces 且页面自身无问题的输出；不实际写文件。
+    /// </summary>
+    public static List<string> PageOutputPaths(PluginSpec pl)
+    {
+        var set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (pl.Problems.Count > 0) return new List<string>();
+        foreach (var page in pl.Pages.Where(x => x is not null && x.Produces && x.Problems.Count == 0))
+        {
+            List<(string Target, string Content)> generated;
+            try { generated = Renders(pl, page); }
+            catch { continue; }
+            foreach (var (target, _) in generated)
+            {
+                string rel = (target ?? "").Replace('\\', '/').Trim();
+                while (rel.StartsWith("./", StringComparison.Ordinal)) rel = rel.Substring(2);
+                if (rel.Length == 0 || rel.StartsWith("/", StringComparison.Ordinal) || rel.Split('/').Any(seg => seg == "..")) continue;
+                set.Add(rel);
+            }
+        }
+        return set.ToList();
     }
 
     // ==================== 自定义页面（V0.2.319）====================

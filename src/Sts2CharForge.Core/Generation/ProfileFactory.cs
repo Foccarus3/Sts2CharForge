@@ -411,6 +411,9 @@ public static class ProfileFactory
 
     public static CharacterProfile Normalize(CharacterProfile p)   // V0.2.297：顺带把「当前存档」记下来（界面上的公式预览要用）
     {
+        // V0.3.281：旧存档没有 PluginSelection（或显式 null）→ 默认跟随全局。
+        p.PluginSelection ??= new PluginSelectionSpec();
+        p.PluginSelection.Normalize();
         RepairNoOpTransformScope(p);
 
         // V0.2.291（用户实测 CS0246「未能找到类型 PercentDamageUp / SparklePercentDamageUpPower」）：

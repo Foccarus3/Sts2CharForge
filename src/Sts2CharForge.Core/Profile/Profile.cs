@@ -82,6 +82,12 @@ public sealed class CharacterProfile
     public string Author { get; set; } = "";
     public string Version { get; set; } = "v0.1.0";
 
+    /// <summary>
+    /// V0.3.281：这个存档自己的插件启用集。默认跟随全局 plugins/_enabled.json；旧存档没有该字段时
+    /// 由属性初始值得到 InheritGlobal（向后兼容，不改变原有生成结果）。
+    /// </summary>
+    public PluginSelectionSpec PluginSelection { get; set; } = new();
+
     public string CharacterClass { get; set; } = "MyCharacter";
     public string DisplayName { get; set; } = "新角色";
     /// <summary>V0.3.253：先古遗物「海玻璃」对本角色的专属名称（空 = 自动「海玻璃·角色显示名」）。</summary>

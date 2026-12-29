@@ -130,7 +130,7 @@ dedicated_server=false
 custom_features=""
 export_filter="all_resources"
 include_filter="images/atlases/ui_atlas.tpsheet,images/atlases/potion_atlas.tpsheet,images/atlases/potion_outline_atlas.tpsheet"
-exclude_filter="libs/*, build/*, cs/*, addons/*, bin/*, .idea/*, .godot/*, *.csproj, *.sln, *.md, *.ps1, *.user"
+exclude_filter="libs/*, build/*, cs/*, addons/*, bin/*, .idea/*, .godot/*, .forge/*, *.csproj, *.sln, *.md, *.ps1, *.user"
 export_path=""
 encryption_include_filters=""
 encryption_exclude_filters=""
@@ -168,11 +168,16 @@ if (-not $Godot) {
 if (-not $Godot -or -not (Test-Path $Godot)) { Write-Host "[X] 找不到 Godot：$Godot" -ForegroundColor Red; exit 1 }
 
 Write-Host "=== 1/3 导入资源 ===" -ForegroundColor Cyan
-& $Godot --headless --path $proj --import 2>&1 | Select-String -Pattern 'ERROR: Cannot|Parse Error' | Select-Object -First 8
+$importLog = @(& $Godot --headless --path $proj --import 2>&1)
+$importLog | Select-String -Pattern 'ERROR: Cannot|Parse Error' | Select-Object -First 8
 
 Write-Host "=== 2/3 导出 PCK ===" -ForegroundColor Cyan
 $pck = Join-Path $proj $Out
-& $Godot --headless --path $proj --export-pack $Preset $pck 2>&1 | Select-String -Pattern 'DONE|savepack|Failed to export' | Select-Object -First 5
+# V0.3.281（用户实测）：不能把 Godot 进程输出直接接 Select-String | Select-Object -First ——
+# 取到第 N 条就提前关闭管道，Godot 的 savepack 还没写完就拿到断管，留下 41KB 的 .tmp 后报“没有生成 pck”。
+# 先把进程完整输出收进数组（管道消费到底），再对数组做摘要过滤。
+$exportLog = @(& $Godot --headless --path $proj --export-pack $Preset $pck 2>&1)
+$exportLog | Select-String -Pattern 'DONE|savepack|Failed to export' | Select-Object -First 5
 
 Write-Host "=== 3/3 校验 ===" -ForegroundColor Cyan
 if (-not (Test-Path $pck)) { Write-Host "[X] 没有生成 pck" -ForegroundColor Red; exit 1 }
