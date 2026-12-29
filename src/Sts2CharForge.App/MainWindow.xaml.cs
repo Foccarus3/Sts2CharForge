@@ -37107,6 +37107,13 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						&& vSrc.Contains("const float Speed = 1.5f")
 						&& vSrc.Contains("const bool HasAudio = false")
 						&& vSrc.Contains("p.SpeedScale = Speed"), "参数在");
+					Check("V0.3.283：选人背景视频按视口在 AnimatedBg 本地坐标里的可见矩形做 contain（不再拿 2560x1200 超扫容器本身做 16:9 cover 导致四周截断）",
+						vSrc.Contains("private static void FitViewport()")
+						&& vSrc.Contains("Rect2 view = host.GetViewportRect();")
+						&& vSrc.Contains("host.GetGlobalTransformWithCanvas().Inverse()")
+						&& vSrc.Contains("if (h > vh) { h = vh; w = h * aspect; }")
+						&& vSrc.Contains("left + (vw - w) * 0.5f")
+						&& !vSrc.Contains("Vector2 hs = _host!.Size;"), "按可见视口 fit");
 					// V0.3.251：多个带背景视频的 CharForge 模组共用 AnimatedBg，节点名不能都叫同一个。
 					var videoProbeB = ProfileFactory.Sample();
 					videoProbeB.ModId = "UiCheckVideoOtherMod";
