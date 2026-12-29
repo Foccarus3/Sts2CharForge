@@ -22352,6 +22352,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					compSrc.Contains("nameof(MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary.NCardLibraryGrid.RefreshVisibility)")
 					&& compSrc.Contains("_unlockedCards") && compSrc.Contains("_seenCards")
 					&& compSrc.Contains($"ModelDb.Card<{compCls}>().Id"), "卡补丁");
+				Check("V0.3.282：补丁同步 MarkCardAsSeen 到持久化 Progress.DiscoveredCards —— ShowCardDetail / 搜索过滤直接读它，不只 _seenCards 副本",
+					compSrc.Contains("MegaCrit.Sts2.Core.Saves.SaveManager.Instance.Progress.MarkCardAsSeen(id)")
+					&& compSrc.Contains($"ModelDb.Card<{compCls}>().Id"), "已写 MarkCardAsSeen");
 				Check("V0.3.279：百科打开入口 OnSubmenuOpened 也补一次解锁（防 RefreshVisibility 被 JIT 内联导致没解锁非入池卡 / 无色卡）",
 					compSrc.Contains("NCardLibrary.OnSubmenuOpened")
 					&& compSrc.Contains("CompendiumCardReopenPatch")

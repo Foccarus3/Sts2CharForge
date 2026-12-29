@@ -58,7 +58,13 @@ public static class CompendiumGen
             : "            foreach (var id in new MegaCrit.Sts2.Core.Models.ModelId[]\n            {\n"
               + string.Join("\n", cardClasses.Select(c => $"                ModelDb.Card<{c}>().Id,"))
               + "\n            })\n            {\n"
-              + "                unlocked.Add(id);\n                seen?.Add(id);\n            }\n";
+              + "                unlocked.Add(id);\n                seen?.Add(id);\n"
+              // V0.3.282（用户报“百科只剩个别牌能点开放大”）：NCardLibrary.ShowCardDetail 和
+              // 搜索过滤读的是 SaveManager.Instance.Progress.DiscoveredCards（持久化集合），
+              // 不是 _seenCards 这个 ToHashSet 副本 —— 只加 _seenCards 显示能打开但点击时
+              // DiscoveredCards.Contains 仍为 false，就点不开。这里同步 MarkCardAsSeen 才真正点得开。
+              + "                try { MegaCrit.Sts2.Core.Saves.SaveManager.Instance.Progress.MarkCardAsSeen(id); } catch { }\n"
+              + "            }\n";
 
         string relicArray = relicClasses.Count == 0
             ? ""
