@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Media;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -89,6 +90,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 	private string? _selfTestRealProfileFolder;
 
 	private bool _buildBusy;
+
+	// V0.3.286：构建结果提示音（样本试听后采用）。WAV 已作为嵌入资源编进 exe。
+	private static readonly Lazy<SoundPlayer?> BuildOkSoundCue = new(() => LoadBuildSoundCue("build_ok.wav"));
+	private static readonly Lazy<SoundPlayer?> BuildFailSoundCue = new(() => LoadBuildSoundCue("build_fail.wav"));
 
 	private int _uiTicks;
 
@@ -7548,6 +7553,30 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		// 退出交给 App.xaml.cs：写完结果文件后自己 Shutdown(0)。
 	}
 
+	private static SoundPlayer? LoadBuildSoundCue(string fileName)
+	{
+		try
+		{
+			var asm = typeof(MainWindow).Assembly;
+			string? resName = asm.GetManifestResourceNames().FirstOrDefault(n =>
+				n.EndsWith("." + fileName, StringComparison.OrdinalIgnoreCase));
+			if (resName is null) return null;
+			Stream? stream = asm.GetManifestResourceStream(resName);
+			return stream is null ? null : new SoundPlayer(stream);
+		}
+		catch { return null; }
+	}
+
+	/// <summary>
+	/// V0.3.286：播放构建结果提示音（成功 = 上行钟琴，失败 = 下行低音）。
+	/// 提示音只是附加反馈，资源缺失 / 没有音频设备时静默忽略，绝不能影响构建结果。
+	/// </summary>
+	private static void PlayBuildResultCue(bool success)
+	{
+		try { (success ? BuildOkSoundCue : BuildFailSoundCue).Value?.Play(); }
+		catch { }
+	}
+
 	private async Task RunBuild(bool install)
 	{
 		if (_buildBusy)
@@ -7558,6 +7587,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 		{
 			if (!EnsureVanillaProject())
 			{
+				PlayBuildResultCue(success: false);
 				return;
 			}
 			string text = (_profile.Paths.InstallDir ?? "").Trim();
@@ -7573,6 +7603,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					{
 						Issues.Add("[错误] 安装目录不可用：" + ex.Message);
 						SetStatus("安装目录不可用：" + text);
+						PlayBuildResultCue(success: false);
 						return;
 					}
 				}
@@ -7657,6 +7688,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					if ((object)tuple.Item2 == null)
 					{
 						SetStatus("生成失败（校验没通过），无法构建。原因见弹框 / 左下角问题列表。");
+						PlayBuildResultCue(success: false);
 						ReportGenerateFailure(tuple.Item1);
 						return;
 					}
@@ -7666,6 +7698,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 						AppendLog(step.Output.Trim());
 					}
 					SetStatus((!tuple.Item2.Success) ? "构建失败，详见日志。" : ((tuple.Item2.InstalledTo == null) ? "构建完成（未安装）。" : ("构建完成并已安装到 " + tuple.Item2.InstalledTo)));
+					PlayBuildResultCue(tuple.Item2.Success);
 					// 构建失败也要弹框写明「哪一步失败、报了什么」，只写一句「构建失败」等于没说
 					if (!tuple.Item2.Success)
 					{
@@ -7697,6 +7730,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					}
 					Issues.Add("[错误] 构建异常：" + ex2.Message);
 					SetStatus("构建异常：" + ex2.Message + "（详情见日志）");
+					PlayBuildResultCue(success: false);
 					return;
 				}
 				finally
@@ -7706,6 +7740,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				}
 			}
 			SetStatus("请先填写「安装目录」（通常是游戏 mods 目录）。");
+			PlayBuildResultCue(success: false);
 		}
 	}
 

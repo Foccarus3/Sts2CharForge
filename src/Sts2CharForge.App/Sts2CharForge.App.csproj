@@ -19,7 +19,7 @@
       节奏：开发 / 生成阶段用 patch 递增（V0.1.1 → V0.1.2 → …）；
       **只有用户明确说「发布」时才一次性跳到 V0.2.0**（tools\release_all.ps1 -Version V0.2.0）。
     -->
-    <InformationalVersion>V0.3.285</InformationalVersion>
+    <InformationalVersion>V0.3.286</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!--
       CET（Intel 硬件强制堆栈保护）必须显式关掉，否则在【没打全补丁的 Windows】上双击就闪退：
@@ -47,6 +47,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- V0.3.286：构建成功 / 失败提示音。编译进 exe，不依赖外部文件。 -->
+    <EmbeddedResource Include="Assets\Sounds\build_ok.wav" />
+    <EmbeddedResource Include="Assets\Sounds\build_fail.wav" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- V0.2.315：插件目录跟着程序走（每个插件一个子目录 + plugin.json）。
          开发输出目录和发布目录都会带一份「plugins\示例插件」；用户自己的插件丢进同一层即可。 -->
     <None Include="plugins\**\*" CopyToOutputDirectory="PreserveNewest" />
@@ -57,7 +63,6 @@
   </ItemGroup>
 
 </Project>
-
 
 
 
