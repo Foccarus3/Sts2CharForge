@@ -13642,33 +13642,78 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.265：没勾公共池时 ModEntry 一句公共遗物登记都不写（老存档生成结果不变）",
 					!PatchesGen.ModEntrySource(ProfileFactory.Sample(), null).Contains("__sharedRelicPool"), "没写");
 			}
-			// ===== V0.3.280（用户要求）：无色 + 衍生 → 不注入公共无色池，改放角色卡池 =====
+			// ===== V0.3.290（用户更正）：衍生卡 → 本体 TokenCardPool（衍生池）+ 无色牌样式 =====
 			{
 				var drvProbe = new CharacterProfile { ModId = "UiCheckDerivedCard", CharacterClass = "UiCheckDerived" };
 				var drvCard = new CardSpec { Name = "自检无色衍生", ClassName = "UiCheckDerivedColorless", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true, IsColorless = true, IsDerivedCard = true };
 				drvProbe.Cards.Add(drvCard);
 				string drvPool = CSharpCodeGen.CardPoolSource(drvProbe);
 				string drvEntry = PatchesGen.ModEntrySource(drvProbe, null);
-				Check("V0.3.280：无色 + 衍生 → 收进角色 CardPool 的成员表（不再被当无色卡跳过）",
-					drvCard.UsesColorlessPool == false && drvPool.Contains("ModelDb.Card<UiCheckDerivedColorless>(),"), "进角色池");
-				Check("V0.3.280：无色 + 衍生 → 不登记进本体的公共无色池（ModEntry 无 AddModelToPool）",
-					!drvEntry.Contains("AddModelToPool(__colorlessPool, __tUiCheckDerivedColorless)"), "没注入无色池");
-				Check("V0.3.280：无色 + 衍生 + 加入卡池=true → 仍保留在角色池随机获取（FilterThroughEpochs 不排除）",
-					!drvPool.Contains("ModelDb.Card<UiCheckDerivedColorless>().Id"), "没被排除");
+				Check("V0.3.290：衍生卡（即使同时勾了无色卡）**不进**角色 CardPool 的成员表",
+					drvCard.UsesDerivedPool && !drvCard.UsesColorlessPool
+					&& !drvPool.Contains("ModelDb.Card<UiCheckDerivedColorless>()"), drvPool.Contains("UiCheckDerivedColorless") ? "还在角色池" : "已排除");
+				Check("V0.3.290：衍生卡由 ModEntry 用 ModHelper.AddModelToPool 登记进本体 TokenCardPool（衍生池）",
+					drvEntry.Contains("var __tokenPool = typeof(MegaCrit.Sts2.Core.Models.CardPools.TokenCardPool);")
+					&& drvEntry.Contains("AddModelToPool(__tokenPool, __tUiCheckDerivedColorless)"), "登记在");
+				Check("V0.3.290：无色 + 衍生 → 不再登记进本体公共无色池（衍生优先于无色）",
+					!drvEntry.Contains("AddModelToPool(__colorlessPool, __tUiCheckDerivedColorless)")
+					&& !drvEntry.Contains("__colorlessPool"), "没注入无色池");
 				string drvCardSrc = CSharpCodeGen.CardSource(drvProbe, drvCard, 0);
-				Check("V0.3.280：无色 + 衍生卡写出 CET:DerivedCard / CET:ColorlessCard 标记供工程回读",
+				Check("V0.3.290：衍生卡源码固定 VisualCardPool = TokenCardPool，直接获得本体的无色卡框 / 能量图标",
+					drvCardSrc.Contains("public override CardPoolModel VisualCardPool => ModelDb.CardPool<TokenCardPool>();"), "已固定外观");
+				Check("V0.3.290：无色 + 衍生卡写出 CET:DerivedCard / CET:ColorlessCard 标记供工程回读",
 					drvCardSrc.Contains("// CET:DerivedCard=1") && drvCardSrc.Contains("// CET:ColorlessCard=1"), "有标记");
 				drvCard.InCardPool = false;
 				string drvPoolNo = CSharpCodeGen.CardPoolSource(drvProbe);
-				Check("V0.3.280：无色 + 衍生 + 加入卡池=false → 从角色池的 FilterThroughEpochs 排除（不能再从奖励 / 商店抽到）",
-					drvPoolNo.Contains("ModelDb.Card<UiCheckDerivedColorless>().Id"), "已排除");
-				Check("V0.3.280：无色 + 衍生 + 加入卡池=false → 不生成无色池过滤器（它不在无色池）",
-					!ColorlessPoolFilterGen.Needs(drvProbe), "不算无色池卡");
-				Check("V0.3.280：无色 + 衍生 + 加入卡池=false → 仍会生成百科解锁补丁（可查看到）",
+				Check("V0.3.290：衍生 + 加入卡池=false → 角色池 / FilterThroughEpochs 里都不再有它，也不生成无色池过滤器",
+					!drvPoolNo.Contains("UiCheckDerivedColorless") && !ColorlessPoolFilterGen.Needs(drvProbe), "角色池与无色池都无它");
+				Check("V0.3.290：衍生 + 加入卡池=false 时写 CET:InCardPool=0，弥补它已不在角色池排除表里的状态丢失",
+					CSharpCodeGen.CardSource(drvProbe, drvCard, 0).Contains("// CET:InCardPool=0"), "有状态标记");
+				Check("V0.3.290：衍生 + 加入卡池=false → 仍会生成百科解锁补丁",
 					CompendiumGen.Needs(drvProbe) && CompendiumGen.Source(drvProbe).Contains("UiCheckDerivedColorless"), "百科补丁在");
-				Check("V0.3.280：校验器说明衍生无色卡改走角色池（不再走无色卡池/无色卡框那套提示）",
-					ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Level == "提示" && i.Message.Contains("虽然也勾了无色卡") && i.Message.Contains("改放在本角色的卡池"))
-					&& !ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Message.Contains("本体的无色那套")), "提示对");
+				drvCard.InCardPool = true;
+				Check("V0.3.290：加入卡池=true 的衍生卡也不帮角色奖励 / 商店凑数（只统计真正留在角色池的卡）",
+					!CSharpCodeGen.RewardEligibleCards(drvProbe).Any((CardSpec c) => c.ClassName == "UiCheckDerivedColorless")
+					&& CSharpCodeGen.RewardPoolTooSmall(drvProbe)
+					&& !CSharpCodeGen.MerchantMissingTypes(drvProbe).Contains("Skill"),
+					$"奖励={CSharpCodeGen.RewardPoolStatus(drvProbe)} 商店缺型={string.Join(",", CSharpCodeGen.MerchantMissingTypes(drvProbe))}");
+				Check("V0.3.290：校验器说明衍生卡进 TokenCardPool、用无色卡框、不进角色奖励 / 商店，且「加入卡池」不改变归属",
+					ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Level == "提示"
+						&& i.Message.Contains("TokenCardPool") && i.Message.Contains("无色卡框")
+						&& i.Message.Contains("不会出现在角色战斗奖励 / 商店里") && i.Message.Contains("「加入卡池」不会改变"))
+					&& ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Message.Contains("也勾了无色卡")
+						&& i.Message.Contains("不会再登记进本体的公共无色池"))
+					&& !ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Message.Contains("改放在本角色的卡池")), "提示对");
+
+				// 只勾衍生、不勾无色：同样进衍生池、同样是无色牌样式。
+				var drvPlainProbe = new CharacterProfile { ModId = "UiCheckDerivedPlain", CharacterClass = "UiCheckDerivedPlain" };
+				var drvPlainCard = new CardSpec { Name = "自检纯衍生", ClassName = "UiCheckDerivedPlainCard", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true, IsDerivedCard = true };
+				drvPlainProbe.Cards.Add(drvPlainCard);
+				string drvPlainEntry = PatchesGen.ModEntrySource(drvPlainProbe, null);
+				string drvPlainPool = CSharpCodeGen.CardPoolSource(drvPlainProbe);
+				string drvPlainSrc = CSharpCodeGen.CardSource(drvPlainProbe, drvPlainCard, 0);
+				Check("V0.3.290：不勾「无色卡」单勾衍生 → 同样登记进 TokenCardPool + 固定无色外观，不进角色池，也不写无色池登记",
+					drvPlainEntry.Contains("AddModelToPool(__tokenPool, __tUiCheckDerivedPlainCard)")
+					&& !drvPlainEntry.Contains("__colorlessPool")
+					&& drvPlainSrc.Contains("public override CardPoolModel VisualCardPool => ModelDb.CardPool<TokenCardPool>();")
+					&& !drvPlainSrc.Contains("// CET:ColorlessCard=1")
+					&& !drvPlainPool.Contains("ModelDb.Card<UiCheckDerivedPlainCard>()"), "单勾衍生符合新语义");
+				Check("V0.3.290：不是衍生卡时不写衍生池登记（老存档生成结果不多出内容）",
+					!PatchesGen.ModEntrySource(ProfileFactory.Sample(), null).Contains("__tokenPool"), "没写");
+				{
+					var statProbe = new CharacterProfile { ModId = "UiCheckCardPoolStats", CharacterClass = "UiCheckCardPoolStats" };
+					statProbe.Cards.Add(new CardSpec { Name = "自检普通技能一", ClassName = "UiCheckStatSkillA", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true });
+					statProbe.Cards.Add(new CardSpec { Name = "自检普通技能二", ClassName = "UiCheckStatSkillB", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = true });
+					statProbe.Cards.Add(new CardSpec { Name = "自检无色统计", ClassName = "UiCheckStatColorless", CardType = "Power", Rarity = "Common", Cost = 0, InCardPool = true, IsColorless = true });
+					statProbe.Cards.Add(new CardSpec { Name = "自检衍生统计", ClassName = "UiCheckStatDerived", CardType = "Attack", Rarity = "Basic", Cost = 0, InCardPool = true, IsDerivedCard = true });
+					Check("V0.3.290：角色奖励池只数角色池里的普通卡（无色卡、衍生卡都不帮凑「至少 3 张」）",
+						CSharpCodeGen.RewardEligibleCards(statProbe).Count == 2 && CSharpCodeGen.RewardPoolTooSmall(statProbe),
+						CSharpCodeGen.RewardPoolStatus(statProbe));
+					Check("V0.3.290：商店缺牌检查也不把无色 / 衍生的 Attack / Power 算进角色货架（衍生 Basic 攻击不会误报缺 Attack）",
+						!CSharpCodeGen.MerchantMissingTypes(statProbe).Contains("Attack")
+						&& !CSharpCodeGen.MerchantMissingTypes(statProbe).Contains("Power"),
+						string.Join(",", CSharpCodeGen.MerchantMissingTypes(statProbe)));
+				}
 			}
 			var clDerivedCard = new CardSpec { Name = "自检无色衍生运行时", ClassName = "UiCheckDerivedRuntime", CardType = "Skill", Rarity = "Common", Cost = 0, InCardPool = false, IsColorless = true, IsDerivedCard = true };
 			clDerivedCard.Effects.Add(new EffectSpec { Kind = "Block", Amount = 2m, TargetSide = "Self" });
@@ -13685,22 +13730,35 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("生成出来的 ModEntry 里有登记语句（CS 里就是那句）",
 					File.Exists(Path.Combine(clGen.ProjectRoot, "cs", "ModEntry.cs"))
 					&& File.ReadAllText(Path.Combine(clGen.ProjectRoot, "cs", "ModEntry.cs")).Contains("AddModelToPool(__colorlessPool, __tUiCheckColorless)"), "在");
+				Check("V0.3.290：生成的 ModEntry 把衍生卡登记进 TokenCardPool，并且不再放进无色池",
+					File.Exists(Path.Combine(clGen.ProjectRoot, "cs", "ModEntry.cs"))
+					&& File.ReadAllText(Path.Combine(clGen.ProjectRoot, "cs", "ModEntry.cs")).Contains("AddModelToPool(__tokenPool, __tUiCheckDerivedRuntime)")
+					&& !File.ReadAllText(Path.Combine(clGen.ProjectRoot, "cs", "ModEntry.cs")).Contains("AddModelToPool(__colorlessPool, __tUiCheckDerivedRuntime)"), "衍生池登记在");
 				var clRec = ProjectRecovery.FromProject(clGen.ProjectRoot);
 				Check("从工程恢复：无色卡这个标记认得回来（扫 cs/ModEntry.cs 的登记语句）",
 					clRec.Profile.Cards.FirstOrDefault((CardSpec x) => x.ClassName == "UiCheckColorless")?.IsColorless == true, "认回来了");
 				Check("从工程恢复（带无色卡）：没认出来的语句为 0", !clRec.HasUnparsed, clRec.Unparsed.FirstOrDefault() ?? "全部认出来了");
 				var clDerivedRec = clRec.Profile.Cards.FirstOrDefault((CardSpec x) => x.ClassName == "UiCheckDerivedRuntime");
-				Check("V0.3.280：从工程恢复无色 + 衍生 → IsColorless / IsDerivedCard 两个勾都还在，InCardPool=false 也还在",
+				Check("V0.3.290：从工程恢复无色 + 衍生 → IsColorless / IsDerivedCard 两个勾都还在，InCardPool=false 也还在",
 					clDerivedRec is not null && clDerivedRec.IsColorless && clDerivedRec.IsDerivedCard && !clDerivedRec.InCardPool,
 					clDerivedRec is null ? "(没恢复出卡)" : $"Colorless={clDerivedRec.IsColorless} Derived={clDerivedRec.IsDerivedCard} InPool={clDerivedRec.InCardPool}");
 				string clDerivedEntryLower = Naming.EntryOf("UiCheckDerivedRuntime").ToLowerInvariant();
 				string clDerivedPngRole = Path.Combine(clGen.ProjectRoot, "images", "packed", "card_portraits",
 					Naming.From(clProbe).PoolTitle, clDerivedEntryLower + ".png");
+				string clDerivedPngToken = Path.Combine(clGen.ProjectRoot, "images", "packed", "card_portraits",
+					"token", clDerivedEntryLower + ".png");
+				string clDerivedTresToken = Path.Combine(clGen.ProjectRoot, "images", "atlases", "card_atlas.sprites",
+					"token", clDerivedEntryLower + ".tres");
 				string clDerivedPngColorless = Path.Combine(clGen.ProjectRoot, "images", "packed", "card_portraits",
 					"colorless", clDerivedEntryLower + ".png");
-				Check("V0.3.280：无色 + 衍生卡的卡面写在角色池目录，不写进 colorless/（和 CardModel.Pool 的 Title 一致）",
-					File.Exists(clDerivedPngRole) && !File.Exists(clDerivedPngColorless),
-					$"角色={File.Exists(clDerivedPngRole)} 无色={File.Exists(clDerivedPngColorless)}");
+				Check("V0.3.290：无色 + 衍生卡的卡面和 atlas 写在 token/ 目录，不写进角色池或 colorless/（和 TokenCardPool.Title 一致）",
+					File.Exists(clDerivedPngToken) && File.Exists(clDerivedTresToken)
+					&& !File.Exists(clDerivedPngRole) && !File.Exists(clDerivedPngColorless),
+					$"token={File.Exists(clDerivedPngToken)} 角色={File.Exists(clDerivedPngRole)} 无色={File.Exists(clDerivedPngColorless)}");
+				Check("V0.3.290：衍生卡的 token atlas 指向 token/ 下的 png",
+					File.Exists(clDerivedTresToken)
+					&& File.ReadAllText(clDerivedTresToken).Contains($"res://images/packed/card_portraits/token/{clDerivedEntryLower}.png"),
+					File.Exists(clDerivedTresToken) ? "指向 token/" : "(缺 tres)");
 				// 用户报的坑「无色牌卡面丢失」：本体按**卡所在池**的 Title 找卡面 
 				//（CardModel.PortraitPngPath / PortraitPath），而无色卡登记进的是本体的无色卡池
 				//（ColorlessCardPool.Title = "colorless"）→ 卡面素材必须写到 colorless/ 目录下，
@@ -37275,7 +37333,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.2.229：（准备）带四张大卡面的存档能生成工程（2× 档）", fitOnGen.Success,
 					fitOnGen.Success ? fitOnGen.ProjectRoot : string.Join(" ｜ ", fitOnGen.Issues.Where((ValidationIssue x) => x.IsError).Select((ValidationIssue x) => x.Message)));
 				string PngOf(string root, CardSpec c) => Path.Combine(root, "images/packed/card_portraits",
-					c.UsesColorlessPool ? "colorless" : fitNaming.PoolTitle,
+					c.IsDerivedCard ? "token" : (c.UsesColorlessPool ? "colorless" : fitNaming.PoolTitle),
 					Naming.EntryOf(fitNaming.CardClassName(fitOn, c)).ToLowerInvariant() + ".png");
 				var fitBigSize = PngUtil.Decode(PngOf(fitOnGen.ProjectRoot!, fitBigCard));
 				var fitSquareSize = PngUtil.Decode(PngOf(fitOnGen.ProjectRoot!, fitSquareCard));

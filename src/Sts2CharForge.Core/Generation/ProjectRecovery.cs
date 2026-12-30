@@ -230,7 +230,11 @@ public static class ProjectRecovery
             // 而配置里存的是去掉前缀的 Strike —— 这两处一律按生成时的类名去对。
             string emitted = Path.GetFileNameWithoutExtension(file);
             var card = ParseCard(file, p, loc, nameToPowerId, result);
-            card.InCardPool = !removedFromPool.Contains(emitted);
+            // V0.3.290：衍生卡已整体移出角色池，没勾「加入卡池」时不会出现在 FilterThroughEpochs 的排除表里；
+            // 生成时给它写了 CET:InCardPool=0，回读以这个标记为准（旧工程的排除表仍照旧识别）。
+            bool markedNotInPool = Regex.IsMatch(File.ReadAllText(file),
+                @"(?m)^\s*//\s*CET:InCardPool=0\s*$");
+            card.InCardPool = !markedNotInPool && !removedFromPool.Contains(emitted);
             if (starting.TryGetValue(emitted, out int copies))
             {
                 card.InStartingDeck = true;
@@ -306,14 +310,27 @@ public static class ProjectRecovery
             string entryFile = Path.Combine(cs, "ModEntry.cs");
             if (File.Exists(entryFile))
             {
+                string entryText = File.ReadAllText(entryFile, Encoding.UTF8);
                 var colorless = new List<string>();
-                foreach (Match m in Regex.Matches(File.ReadAllText(entryFile, Encoding.UTF8), @"AddModelToPool\(__colorlessPool,\s*__t(\w+)\)"))
+                foreach (Match m in Regex.Matches(entryText, @"AddModelToPool\(__colorlessPool,\s*__t(\w+)\)"))
                     colorless.Add(m.Groups[1].Value);
                 if (colorless.Count > 0)
                 {
                     foreach (var card in p.AllCards)
                         if (card is not null && colorless.Contains(card.ClassName, StringComparer.Ordinal)) card.IsColorless = true;
                     result.Notes.Add($"无色卡：{colorless.Count} 张（进本体无色卡池）");
+                }
+
+                // V0.3.290：衍生卡登记进本体 TokenCardPool 的痕迹也认回来（卡类顶部的 CET:DerivedCard
+                // 标记仍会写；这里多一层保险，不依赖标记也能从登记语句恢复）。
+                var derived = new List<string>();
+                foreach (Match m in Regex.Matches(entryText, @"AddModelToPool\(__tokenPool,\s*__t(\w+)\)"))
+                    derived.Add(m.Groups[1].Value);
+                if (derived.Count > 0)
+                {
+                    foreach (var card in p.AllCards)
+                        if (card is not null && derived.Contains(card.ClassName, StringComparer.Ordinal)) card.IsDerivedCard = true;
+                    result.Notes.Add($"衍生卡：{derived.Count} 张（进本体衍生池 TokenCardPool）");
                 }
             }
         }
@@ -696,8 +713,8 @@ public static class ProjectRecovery
             ClassName = cls,
             Name = loc.Get($"{entry}.title", cls),
         };
-        // V0.3.280：无色 + 衍生 → 走角色池，不再有 ModEntry 的 AddModelToPool 登记可认；
-        // 生成时写在卡类顶部的两个标记负责把「衍生 / 无色」这两个勾原样带回来。
+        // V0.3.290：衍生卡登记进 ModEntry 的 TokenCardPool；若同时勾了无色卡，那个无色勾只作为配置保留。
+        // 卡类顶部的两个标记把「衍生 / 无色」这两个勾原样带回来（池登记扫描是第二层保险）。
         if (Regex.IsMatch(text, @"(?m)^\s*//\s*CET:DerivedCard=1\s*$")) card.IsDerivedCard = true;
         if (Regex.IsMatch(text, @"(?m)^\s*//\s*CET:ColorlessCard=1\s*$")) card.IsColorless = true;
 

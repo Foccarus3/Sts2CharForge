@@ -109,8 +109,8 @@ public static class PatchesGen
          .Line("Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(System.Reflection.Assembly.GetExecutingAssembly());")
          .Line();
 
-        w.Line("// 卡池/遗物池/药水池的成员统一在各自池类的 GenerateAllXxx() 里给出（含全部自有内容），")
-         .Line("// 这里不再调用 ModHelper.AddModelToPool，避免同一张卡被重复登记进同一个池。")
+        w.Line("// 本角色卡池/遗物池/药水池的成员统一在各自池类的 GenerateAllXxx() 里给出（含全部自有内容），")
+         .Line("// 这里不再重复登记它们。只有进本体公共池的无色卡 / 衍生卡 / 公共遗物用 ModHelper.AddModelToPool 登记（见下）。")
          .Line()
          .Line($"var harmony = new HarmonyLib.Harmony({Lit.Str(n.ModId)});")
          .Line("harmony.PatchAll(System.Reflection.Assembly.GetExecutingAssembly());");
@@ -121,7 +121,7 @@ public static class PatchesGen
         //（本体 src/Core/Modding/ModHelper.cs）。模组入口就是初始化之前跑的，位置正好。
         w.Line();
         {
-            // V0.3.280：无色 + 衍生卡走角色池（不在 ModEntry 登记到无色池）。
+            // V0.3.280 / V0.3.290：无色 + 衍生卡以衍生池为准（不在 ModEntry 登记到无色池）。
             var colorless = p.AllCards.Where(c => c is not null && !c.IsVanillaCard && c.UsesColorlessPool).ToList();
             if (colorless.Count > 0)
             {
@@ -140,6 +140,35 @@ public static class PatchesGen
                 w.Close()
                  .Open("catch (Exception e)")
                  .Line("Log.Error(\"无色卡登记失败（这几张卡不会出现在无色卡池里）：\" + e.Message);")
+                 .Close();
+            }
+        }
+
+        // V0.3.290（用户更正）：衍生卡登记进本体的 TokenCardPool（衍生池）。
+        // 这个池的 CardFrameMaterialPath=card_frame_colorless、EnergyColorName=colorless、IsColorless=true，
+        // 所以登记进去后自动是无色牌样式；它不在角色 CardPool 里，因此不走角色战斗奖励 / 商店。
+        // 与无色卡一样，本体的 TokenCardPool.GenerateAllCards 是写死的，必须在游戏初始化前用 AddModelToPool 登记。
+        // 同时勾了无色卡也以衍生池为准，不会登记进 ColorlessCardPool（UsesColorlessPool 对衍生卡为 false）。
+        {
+            var derived = p.AllCards.Where(c => c is not null && !c.IsVanillaCard && c.UsesDerivedPool).ToList();
+            if (derived.Count > 0)
+            {
+                w.Line()
+                 .Line("// 衍生卡（用户要求）：登记进本体的衍生池 TokenCardPool —— 自动使用该池的无色卡框 / 无色能量图标，")
+                 .Line("// 而且不进你角色的卡池（角色战斗奖励 / 商店不会抽到）。必须在游戏初始化之前登记。")
+                 .Open("try")
+                 .Line("var __tokenPool = typeof(MegaCrit.Sts2.Core.Models.CardPools.TokenCardPool);")
+                 .Line("var __tokenAsm = System.Reflection.Assembly.GetExecutingAssembly();");
+                foreach (var c in derived)
+                {
+                    string cls = n.CardClassName(p, c);
+                    w.Line($"if (__tokenAsm.GetType({Lit.Str(n.Namespace + "." + cls)}) is {{ }} __t{cls})")
+                     .Line($"    MegaCrit.Sts2.Core.Modding.ModHelper.AddModelToPool(__tokenPool, __t{cls});   // 「{c.Name}」")
+                     .Line($"else Log.Warn({Lit.Str("衍生卡类找不到，跳过登记：" + cls)});");
+                }
+                w.Close()
+                 .Open("catch (Exception e)")
+                 .Line("Log.Error(\"衍生卡登记失败（这几张卡将不属于任何卡池，模组可能无法加载）：\" + e.Message);")
                  .Close();
             }
         }

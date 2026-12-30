@@ -3821,15 +3821,27 @@ public sealed class CardSpec : SpecBase, ISlotRow
     private bool _isDerivedCard;
 
     /// <summary>
-    /// 衍生卡（用户要求）：与「无色卡」同时勾选时，**不登记进本体公共无色池**，而是作为本角色的卡
-    /// 放进角色卡池（卡框 / 卡面 / 能量图标按角色池那套）。这个勾只改“属于哪个池”，
-    /// “加入卡池”那个勾仍按原意控制奖励 / 商店随机获取；如果衍生牌不应被随机获得，请取消勾选「加入卡池」。
+    /// 衍生卡（用户要求，V0.3.290 更正）：一律登记进本体的衍生池 <c>TokenCardPool</c>，
+    /// 自动使用该池的无色卡框 / 无色能量图标。它**不进**角色卡池，也**不进**公共无色池。
+    /// 这个归属优先于「无色卡」；「加入卡池」不再控制衍生卡是否出现在角色奖励 / 商店。
     /// </summary>
     public bool IsDerivedCard
     {
         get => _isDerivedCard;
-        set { if (Set(ref _isDerivedCard, value)) { Raise(nameof(Display)); Raise(nameof(UsesColorlessPool)); } }
+        set
+        {
+            if (Set(ref _isDerivedCard, value))
+            {
+                Raise(nameof(Display));
+                Raise(nameof(UsesColorlessPool));
+                Raise(nameof(UsesDerivedPool));
+            }
+        }
     }
+
+    /// <summary>这张卡是否走本体的衍生池（TokenCardPool）。</summary>
+    [JsonIgnore]
+    public bool UsesDerivedPool => IsDerivedCard;
 
     /// <summary>这张卡是否真的走本体的公共无色池（无色 + 非衍生）。</summary>
     [JsonIgnore]
