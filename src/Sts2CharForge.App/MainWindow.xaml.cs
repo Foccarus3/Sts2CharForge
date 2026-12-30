@@ -13661,6 +13661,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				string drvCardSrc = CSharpCodeGen.CardSource(drvProbe, drvCard, 0);
 				Check("V0.3.290：衍生卡源码固定 VisualCardPool = TokenCardPool，直接获得本体的无色卡框 / 能量图标",
 					drvCardSrc.Contains("public override CardPoolModel VisualCardPool => ModelDb.CardPool<TokenCardPool>();"), "已固定外观");
+				Check("V0.3.291：衍生卡覆写运行时 Rarity = Token（图鉴归入杂项筛选），构造参数仍保留配置的 Common 供工程回读",
+					drvCardSrc.Contains("public override CardRarity Rarity => CardRarity.Token;")
+					&& drvCardSrc.Contains("CardRarity.Common, TargetType."), "运行时 Token / 回读 Common");
 				Check("V0.3.290：无色 + 衍生卡写出 CET:DerivedCard / CET:ColorlessCard 标记供工程回读",
 					drvCardSrc.Contains("// CET:DerivedCard=1") && drvCardSrc.Contains("// CET:ColorlessCard=1"), "有标记");
 				drvCard.InCardPool = false;
@@ -13680,6 +13683,7 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.290：校验器说明衍生卡进 TokenCardPool、用无色卡框、不进角色奖励 / 商店，且「加入卡池」不改变归属",
 					ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Level == "提示"
 						&& i.Message.Contains("TokenCardPool") && i.Message.Contains("无色卡框")
+						&& i.Message.Contains("CardRarity.Token") && i.Message.Contains("状态、诅咒、事件、任务和衍生牌")
 						&& i.Message.Contains("不会出现在角色战斗奖励 / 商店里") && i.Message.Contains("「加入卡池」不会改变"))
 					&& ProfileValidator.Validate(drvProbe).Any((ValidationIssue i) => i.Message.Contains("也勾了无色卡")
 						&& i.Message.Contains("不会再登记进本体的公共无色池"))
@@ -13698,6 +13702,26 @@ public sealed record TriggerScopeOption(string Id, string Display);
 					&& drvPlainSrc.Contains("public override CardPoolModel VisualCardPool => ModelDb.CardPool<TokenCardPool>();")
 					&& !drvPlainSrc.Contains("// CET:ColorlessCard=1")
 					&& !drvPlainPool.Contains("ModelDb.Card<UiCheckDerivedPlainCard>()"), "单勾衍生符合新语义");
+				Check("V0.3.291：用户实测场景——基础稀有度的打击设为衍生：运行时 Rarity 覆写为 Token（图鉴的杂项筛选），构造参数保留 Basic",
+					CSharpCodeGen.CardSource(drvPlainProbe, new CardSpec
+					{
+						Name = "自检衍生打击", ClassName = "UiCheckDerivedStrike", CardType = "Attack", Rarity = "Basic",
+						Cost = 1, InCardPool = true, IsColorless = true, IsDerivedCard = true,
+					}, 0) is var drvStrikeSrc
+					&& drvStrikeSrc.Contains("public override CardRarity Rarity => CardRarity.Token;")
+					&& drvStrikeSrc.Contains("CardRarity.Basic, TargetType."), "基础打击→衍生：运行时 Token");
+				Check("V0.3.291：卡牌列表摘要把衍生卡显示为「衍生」稀有度（与游戏内一致）",
+					drvCard.Display.Contains("/ 衍生 /") && !drvCard.Display.Contains("/ 普通 /"), drvCard.Display);
+				{
+					var normalProbe = new CharacterProfile { ModId = "UiCheckNormalRarity", CharacterClass = "UiCheckNormalRarity" };
+					var normalCard = new CardSpec { Name = "自检普通基础牌", ClassName = "UiCheckNormalBasic", CardType = "Attack", Rarity = "Basic", Cost = 1, InCardPool = true };
+					normalProbe.Cards.Add(normalCard);
+					string normalSrc = CSharpCodeGen.CardSource(normalProbe, normalCard, 0);
+					Check("V0.3.291：非衍生卡不写 Rarity 覆写（普通卡照用户选的稀有度生成）",
+						!normalSrc.Contains("public override CardRarity Rarity =>")
+						&& normalSrc.Contains("CardRarity.Basic, TargetType.")
+						&& !normalCard.Display.Contains("/ 衍生 /"), "普通卡未受影响");
+				}
 				Check("V0.3.290：不是衍生卡时不写衍生池登记（老存档生成结果不多出内容）",
 					!PatchesGen.ModEntrySource(ProfileFactory.Sample(), null).Contains("__tokenPool"), "没写");
 				{
@@ -13742,6 +13766,8 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.290：从工程恢复无色 + 衍生 → IsColorless / IsDerivedCard 两个勾都还在，InCardPool=false 也还在",
 					clDerivedRec is not null && clDerivedRec.IsColorless && clDerivedRec.IsDerivedCard && !clDerivedRec.InCardPool,
 					clDerivedRec is null ? "(没恢复出卡)" : $"Colorless={clDerivedRec.IsColorless} Derived={clDerivedRec.IsDerivedCard} InPool={clDerivedRec.InCardPool}");
+				Check("V0.3.291：衍生卡恢复后仍保留配置里选的 Common（运行时 Token 覆写不写进构造参数，工程回读不丢原稀有度）",
+					clDerivedRec?.Rarity == "Common", clDerivedRec?.Rarity ?? "(没恢复出卡)");
 				string clDerivedEntryLower = Naming.EntryOf("UiCheckDerivedRuntime").ToLowerInvariant();
 				string clDerivedPngRole = Path.Combine(clGen.ProjectRoot, "images", "packed", "card_portraits",
 					Naming.From(clProbe).PoolTitle, clDerivedEntryLower + ".png");

@@ -851,7 +851,8 @@
                                       DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding CardType}"/>
                             <TextBlock Text="稀有度" Style="{StaticResource Label}"/>
                             <ComboBox x:Name="CardRarityCombo" Style="{StaticResource Pick}" IsEnabled="{Binding ValueEditable}" ItemsSource="{Binding CardRarityOptions, RelativeSource={RelativeSource AncestorType=Window}}"
-                                      DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding Rarity}"/>
+                                      DisplayMemberPath="Display" SelectedValuePath="Id" SelectedValue="{Binding Rarity}"
+                                      ToolTip="勾选下面的「衍生卡」时，游戏内稀有度固定显示为「衍生」（Token）——图鉴会归入「状态、诅咒、事件、任务和衍生牌」筛选；这里的稀有度选项只作为配置保留（取消衍生后仍按原稀有度生成）。"/>
                             <!-- 费用 / 额外资源量费用 / 升级后费用 / 升级后额外资源量费用（需求《卡牌页优化.md》中间②）
                                  —— 原来的三个勾选框（X 费用 / 额外资源量费用为 X / 升级后 X+1）已经并进这几个框：
                                  框里写 X / Y / X+1 就是那三个勾选框的老语义（老字段一个都没删，老存档生成文本不变）。
@@ -895,7 +896,7 @@
                                       ToolTip="单独勾选无色卡时，它不属于你角色的卡池，而是登记进本体的「无色卡池」（调用 ModHelper.AddModelToPool）。所以：① 它不会出现在你角色的战斗奖励 / 商店里；② 卡框和能量图标用本体的无色那套；③ 它不帮角色奖励「至少 3 张」那条规矩（校验器会提示）。稀有度请用 Common / Uncommon / Rare。&#10;若同时勾选下面的「衍生卡」，则以衍生卡为准：只登记进本体的衍生池 TokenCardPool，不再登记进公共无色池。"/>
                             <CheckBox Content="衍生卡（登记进本体衍生池；使用无色牌样式，不进角色卡池）"
                                       Style="{StaticResource Check}" IsChecked="{Binding IsDerivedCard}"
-                                      ToolTip="勾选后，这张牌登记进本体的衍生池 TokenCardPool（调用 ModHelper.AddModelToPool）：① 自动使用本体的无色卡框 / 无色能量图标；② 不进你的角色卡池，不会出现在角色战斗奖励 / 商店里；③ 不论是否同时勾选「无色卡」，都以衍生卡为准：不会登记进公共无色池。&#10;「加入卡池」对衍生卡的归属和奖励没有影响。适合只由效果生成的牌（打出某牌 / 遗物 / 药水等）；要给予玩家请用生成卡牌 / 获得卡牌等效果或初始牌组。"/>
+                                      ToolTip="勾选后，这张牌登记进本体的衍生池 TokenCardPool（调用 ModHelper.AddModelToPool）：① 自动使用本体的无色卡框 / 无色能量图标；② 不进你的角色卡池，不会出现在角色战斗奖励 / 商店里；③ 不论是否同时勾选「无色卡」，都以衍生卡为准：不会登记进公共无色池；④ 游戏内稀有度固定为「衍生」（Token），会出现在卡牌图鉴的「状态、诅咒、事件、任务和衍生牌」筛选里，上面的稀有度选项只保留为配置。&#10;「加入卡池」对衍生卡的归属和奖励没有影响。适合只由效果生成的牌（打出某牌 / 遗物 / 药水等）；要给予玩家请用生成卡牌 / 获得卡牌等效果或初始牌组。"/>
                             <CheckBox Content="加入卡池（可被奖励/商店抽到）" Style="{StaticResource Check}" IsEnabled="{Binding ValueEditable}" IsChecked="{Binding InCardPool}"
                                       ToolTip="只对属于本角色卡池的普通卡生效：勾选后才进入角色的奖励 / 商店随机列表（稀有度还需要是 Common / Uncommon / Rare，商店另按 Attack / Skill / Power 分货架）。无色卡、衍生卡不在本角色卡池，这个勾不会让它们进入角色奖励 / 商店。"/>
                             <!-- V0.3.8：多人卡（只会在多人游戏里出现）—— 放在「加入卡池」下面（这才是「卡牌」页那份模板） -->

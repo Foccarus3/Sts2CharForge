@@ -4258,7 +4258,8 @@ public sealed class CardSpec : SpecBase, ISlotRow
         // 锻造卡名字前面带一个「*」（需求：生成一项前缀带有「*」的卡牌）
         // 费用：锻造卡那两栏在「卡牌」页是藏起来的（费用归布上【能量】模块管）—— 列表里就按布上那个数显示，
         // 免得用户看到「0 费」却打进游戏才发现其实要花 1 点（用户报的坑）。
-        : $"{(IsForged ? "*" : "")}{Name}  ｜ {EffectCatalog.CardTypeZh(CardType)} / {EffectCatalog.CardRarityZh(Rarity)} / {(CostIsXEffective ? "X" : (IsForged && !Generation.ForgeGraphGen.CardPageOwnsCost(this) ? Generation.ForgeGraphGen.EnergyCostOf(ForgeGraph) : Cost).ToString())} 费{StarCostSuffix}{(InStartingDeck ? " ｜ 初始牌" : "")}{(InCardPool ? "" : " ｜ 不入池")}"
+        // V0.3.291：衍生卡的运行时稀有度固定为 Token（卡牌页选的稀有度只保留为配置），列表也显示实际值。
+        : $"{(IsForged ? "*" : "")}{Name}  ｜ {EffectCatalog.CardTypeZh(CardType)} / {(IsDerivedCard ? "衍生" : EffectCatalog.CardRarityZh(Rarity))} / {(CostIsXEffective ? "X" : (IsForged && !Generation.ForgeGraphGen.CardPageOwnsCost(this) ? Generation.ForgeGraphGen.EnergyCostOf(ForgeGraph) : Cost).ToString())} 费{StarCostSuffix}{(InStartingDeck ? " ｜ 初始牌" : "")}{(InCardPool ? "" : " ｜ 不入池")}"
           + (KeywordList.Count > 0 ? " ｜ " + string.Join("·", KeywordList) : "")
           + (UpgradeKeywords.Any ? " ｜ " + UpgradeKeywords.Display : "")
           + (UpgradeCustomKeywordsAny ? " ｜ " + UpgradeCustomKeywordsDisplay : "")

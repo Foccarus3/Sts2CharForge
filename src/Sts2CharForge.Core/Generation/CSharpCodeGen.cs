@@ -6336,6 +6336,13 @@ public static class ExtraResourceEnergyCounterDiagPatch
             extraTips: KeywordGen.TipsFor(p, c.CustomKeywordList), owner: p,
             upgradedKeywordTips: UpgradeKeywordTips(p, c)));
 
+        // V0.3.291：衍生卡的运行时稀有度固定为 Token（图鉴的杂项筛选按 Rarity 分组）；
+        // 构造参数仍保留配置里选的稀有度，工程回读不受影响。
+        if (c.IsDerivedCard)
+            w.Line("// 衍生卡：游戏内稀有度固定为「衍生」（CardRarity.Token），图鉴会归入「状态、诅咒、事件、任务和衍生牌」筛选")
+             .Line("// 构造参数里保留配置中所选的稀有度（工程回读用），运行时的实际稀有度由下面这条覆写接管")
+             .Line("public override CardRarity Rarity => CardRarity.Token;")
+             .Line();
         w.Line()
          .Line($"public {cls}() : base({baseCost}, CardType.Curse, CardRarity.Curse, TargetType.None) {{ }}");
 
@@ -6939,6 +6946,15 @@ public static class ExtraResourceEnergyCounterDiagPatch
         string ctorLibraryArg = !string.IsNullOrWhiteSpace(c.StarterCopyOf)
             ? ", shouldShowInCardLibrary: false"
             : "";
+        // V0.3.291（用户实测：衍生打击在卡牌图鉴的「状态、诅咒、事件、任务和衍生牌」筛选里看不到）：
+        // 本体该筛选不是按 TokenCardPool 选的，而是按卡牌的运行时 Rarity 是否落在 6..10 分组 ——
+        // 衍生牌的本体稀有度是 CardRarity.Token（7）。构造参数仍保留用户在卡牌页选的稀有度
+        // （工程回读据此恢复配置），实际 Rarity 由下面的只读覆写接管，所以图鉴会把它归到杂项那一组。
+        if (c.IsDerivedCard)
+            w.Line("// 衍生卡：游戏内稀有度固定为「衍生」（CardRarity.Token），图鉴会归入「状态、诅咒、事件、任务和衍生牌」筛选")
+             .Line("// 构造参数里保留配置中所选的稀有度（工程回读用），运行时的实际稀有度由下面这条覆写接管")
+             .Line("public override CardRarity Rarity => CardRarity.Token;")
+             .Line();
         w.Line()
          .Line($"public {cls}() : base({(costIsX ? 0 : CardCostOf(p, c))}, CardType.{c.CardType}, CardRarity.{c.Rarity}, TargetType.{targetType}{ctorLibraryArg}) {{ }}")
 
