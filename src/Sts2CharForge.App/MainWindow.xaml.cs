@@ -42029,6 +42029,75 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.2.308：（对照）组里都是普通稀有度 → 照旧走 GetDistinctForCombat（老存档生成文本不变）",
 					gmSrc2.Contains("CardFactory.GetDistinctForCombat(base.Owner, __genPool, 2,") && !gmSrc2.Contains("TakeRandom"), "没变");
 
+				// ===== V0.3.289：变化卡牌的「多选1」也必须绕开会把显式组滤空的 GetDistinctForCombat =====
+				// 用户实测「投石」（目标组是诅咒：退化 / 石化）和「来自炼狱」（目标组是初始打击 / 防御，Rarity=Basic）
+				// 两张牌都没效果：它们都用了 SpawnPick=Random + SpawnChoice=2。生成端在变化链路上把候选
+				// 交给 GetDistinctForCombat，而 FilterForCombat 会把 Basic 与 CanBeGeneratedInCombat=false
+				// 的自定义诅咒整池滤掉 → 候选 0 张 → 选牌界面不弹、变化整段跳过。
+				{
+					tokA.Rarity = "Basic";
+					tokB.Rarity = "Basic";
+					var tfBasic = new CardSpec
+					{
+						Name = "自检变化基础组", ClassName = "UiCheckTransformBasicPool", CardType = "Skill", Rarity = "Common",
+						Cost = 1, InCardPool = true,
+					};
+					tfBasic.Effects.Add(new EffectSpec
+					{
+						Kind = "TransformCard", Amount = 1m, SpawnPick = "Random", SpawnChoice = 2m,
+						SpawnFilter = "Group:grpBasicCheck", CardPick = "Chosen", SelectPile = "Hand", TargetSide = "Self",
+					});
+					grpProf.Cards.Add(tfBasic);
+					string tfBasicSrc = CSharpCodeGen.CardSource(grpProf, tfBasic, 0);
+					Check("V0.3.289：变化卡牌「多选1」的目标组含基础牌 → 直接按名单抽 2 张候选，不再走 GetDistinctForCombat（否则整池滤空）",
+						tfBasicSrc.Contains("IEnumerableExtensions.TakeRandom(__trPool.Distinct(), 2,")
+						&& !tfBasicSrc.Contains("CardFactory.GetDistinctForCombat(")
+						&& tfBasicSrc.Contains("ModelDb.Card<UiCheckTokenA>()")
+						&& tfBasicSrc.Contains("ModelDb.Card<UiCheckTokenB>()"), "绕开了");
+					tfBasic.Effects[0].SpawnFilter = "Attack";
+					string tfNormalSrc = CSharpCodeGen.CardSource(grpProf, tfBasic, 0);
+					Check("V0.3.289：普通攻击池的「多选1」先 FilterForCombat、再抽规范模型；不再 GetDistinctForCombat 后二次 CreateCard（避免 MutableModelException）",
+						tfNormalSrc.Contains("CardFactory.FilterForCombat(__trPool)")
+						&& tfNormalSrc.Contains("IEnumerableExtensions.TakeRandom(MegaCrit.Sts2.Core.Factories.CardFactory.FilterForCombat(__trPool), 2,")
+						&& tfNormalSrc.Contains(".Select(c => base.Owner.Creature.CombatState.CreateCard(c, base.Owner)).ToList()")
+						&& !tfNormalSrc.Contains("GetDistinctForCombat")
+						&& tfNormalSrc.Contains("base.CombatState.CreateCard(__trPick.CanonicalInstance, base.Owner)"), "可变候选 + 规范再建");
+
+					grpProf.CardGroups.Add(new CardGroupSpec { Id = "grpCurseCheck", Name = "变化诅咒组" });
+					var tfCurseA = new CardSpec
+					{
+						Name = "自检变化诅咒甲", ClassName = "UiCheckTransformCurseA", CardType = "Curse", Rarity = "Curse",
+						Cost = -1, InCardPool = true, Unplayable = true,
+					};
+					tfCurseA.GroupIds.Add("grpCurseCheck");
+					var tfCurseB = new CardSpec
+					{
+						Name = "自检变化诅咒乙", ClassName = "UiCheckTransformCurseB", CardType = "Curse", Rarity = "Curse",
+						Cost = 0, InCardPool = true,
+					};
+					tfCurseB.GroupIds.Add("grpCurseCheck");
+					grpProf.Curses.Add(tfCurseA);
+					grpProf.Curses.Add(tfCurseB);
+					var tfCurse = new CardSpec
+					{
+						Name = "自检变化诅咒组", ClassName = "UiCheckTransformCursePool", CardType = "Skill", Rarity = "Common",
+						Cost = 1, InCardPool = true,
+					};
+					tfCurse.Effects.Add(new EffectSpec
+					{
+						Kind = "TransformCard", Amount = 1m, SpawnPick = "Random", SpawnChoice = 2m,
+						SpawnFilter = "Group:grpCurseCheck", CardPick = "Chosen", SelectPile = "Hand", TargetSide = "Self",
+					});
+					grpProf.Cards.Add(tfCurse);
+					Check("V0.3.289：「投石」式目标组（自定义诅咒，CanBeGeneratedInCombat=false）也走直接名单抽候选",
+						CSharpCodeGen.ExplicitSpawnPoolBypassesCombatFilter(tfCurse.Effects[0], grpProf)
+						&& CSharpCodeGen.CardSource(grpProf, tfCurse, 0).Contains("IEnumerableExtensions.TakeRandom(__trPool.Distinct(), 2,")
+						&& !CSharpCodeGen.CardSource(grpProf, tfCurse, 0).Contains("CardFactory.GetDistinctForCombat("), "绕开了");
+					Check("V0.3.289：随机变化目的地池仍按显式组列出两张诅咒（退化 / 石化 同类路径）",
+						CSharpCodeGen.CardSource(grpProf, tfCurse, 0).Contains("ModelDb.Card<UiCheckTransformCurseA>()")
+						&& CSharpCodeGen.CardSource(grpProf, tfCurse, 0).Contains("ModelDb.Card<UiCheckTransformCurseB>()"), "名单在");
+				}
+
 				// 真编译一遍：组 + 基础稀有度令牌 + 多选1 + 随机 N 张
 				string grpRoot = Path.Combine(Path.GetTempPath(), "forge_uicheck_grpbasic_" + Guid.NewGuid().ToString("N").Substring(0, 8));
 				try

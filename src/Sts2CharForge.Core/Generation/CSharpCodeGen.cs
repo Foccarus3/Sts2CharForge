@@ -1817,10 +1817,11 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 {
                     w.Line(SelfContainedMarker(e));   // 这一档的候选 / 选牌语句回读认不出来，靠标记整段跳过
                     w.Line($"// 加进牌组的那张卡自己挑：从「{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}」里{(e.SpawnChosen ? "自己挑一张" : $"先随机抽 {Math.Max(2, Math.Min(60, (int)e.SpawnChoice))} 张当候选，挑一张")}");
-                    EmitSpawnPickChoose(w, e, p, owner, choiceExpr, SpawnPoolExpr(e, p, owner), "__add", promptExpr);
+                    EmitSpawnPickChoose(w, e, p, owner, choiceExpr, SpawnPoolExpr(e, p, owner), "__add", promptExpr,
+                        cardScopeExpr: owner + ".RunState");
                     w.Open("if (__addPick is not null)");
                     w.Open($"for (int __addIdx = 0; __addIdx < {n}; __addIdx++)");
-                    w.Line($"CardModel gained = {owner}.RunState.CreateCard(__addPick, {owner});");
+                    w.Line($"CardModel gained = {owner}.RunState.CreateCard(__addPick.CanonicalInstance, {owner});");
                     if (e.SpawnUpgraded) w.Line("CardCmd.Upgrade(gained);   // 加进牌组时就是升级过的");
                     EmitSpawnKeyword(w, e, "gained", p);
                     w.Line("await CardPileCmd.Add(gained, PileType.Deck);");
@@ -1979,7 +1980,8 @@ public static class ExtraResourceEnergyCounterDiagPatch
                 {
                     w.Line(SelfContainedMarker(e));   // 这一档的候选 / 选牌语句回读认不出来，靠标记整段跳过
                     w.Line($"// 变成什么自己挑：从「{EffectCatalog.SpawnFilterZh(e.SpawnFilter)}」里{(e.SpawnChosen ? "自己挑一张" : $"先随机抽 {Math.Max(2, Math.Min(60, (int)e.SpawnChoice))} 张当候选，挑一张")}");
-                    EmitSpawnPickChoose(w, e, p, owner, choiceExpr, "__transformPool", "__tg", promptExpr);
+                    EmitSpawnPickChoose(w, e, p, owner, choiceExpr, "__transformPool", "__tg", promptExpr,
+                        cardScopeExpr: owner + ".RunState");
                     w.Open("if (__tgPick is not null)");
                     if (e.CountIsAll)
                     {
@@ -2048,7 +2050,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
     {
         if (pickedModelVar is not null)
         {
-            w.Line($"CardModel __made = {owner}.RunState.CreateCard({pickedModelVar}, {owner});");
+            // pickedModelVar 是选牌界面里那件**牌组实例**（已可变）；它本身可能被多次变化复用，
+            // 所以用它的规范模型另建一张，不能把同一个可变实例直接塞进多个牌堆。
+            w.Line($"CardModel __made = {owner}.RunState.CreateCard({pickedModelVar}.CanonicalInstance, {owner});");
             if (e.SpawnUpgraded) w.Line("CardCmd.Upgrade(__made);   // 变出来就是升级过的");
             w.Line($"await CardCmd.Transform({cardVar}, __made);");
             EmitSpawnKeyword(w, e, "__made", p);   // 需求 ⑦：变出来的这张卡带上关键词
@@ -10691,7 +10695,9 @@ public static class ExtraResourceEnergyCounterDiagPatch
         }
         if (pickedModelVar is not null)
         {
-            w.Line($"CardModel __made = {combatStateExpr}.CreateCard({pickedModelVar}, {playerExpr});");
+            // pickedModelVar 是选牌界面里的**战斗实例**（已可变）。一次变化可能选多张原卡，
+            // 每张都要独立的新卡：从它的规范模型另建，避免对可变实例二次 ToMutable / 多张共享同一实例。
+            w.Line($"CardModel __made = {combatStateExpr}.CreateCard({pickedModelVar}.CanonicalInstance, {playerExpr});");
             if (anyMods) CaptureAndModify($"CardCmd.Transform({cardVar}, __made)", nullable: true);
             else EmitCounted(w, $"await CardCmd.Transform({cardVar}, __made);", countInto);
             return;
@@ -10736,14 +10742,28 @@ public static class ExtraResourceEnergyCounterDiagPatch
     /// 所以 &gt; 3 走「简单网格」（本体「抉择悖论」用的就是它，正好是「N 张里选 1 张」）。
     /// </summary>
     private static void EmitSpawnPickChoose(CodeWriter w, EffectSpec e, CharacterProfile? p, string playerExpr,
-        string choiceExpr, string poolExpr, string prefix, string promptExpr = "base.SelectionScreenPrompt")
+        string choiceExpr, string poolExpr, string prefix, string promptExpr = "base.SelectionScreenPrompt",
+        string? cardScopeExpr = null)
     {
         int m = Math.Max(2, Math.Min(60, (int)e.SpawnChoice));
+        string scope = string.IsNullOrWhiteSpace(cardScopeExpr) ? playerExpr + ".Creature.CombatState" : cardScopeExpr!;
+        string make = $"Select(c => {scope}.CreateCard(c, {playerExpr})).ToList()";
         w.Line($"var {prefix}Pool = {poolExpr};");
         if (e.SpawnChosen)
-            w.Line($"List<CardModel> {prefix}Cand = {prefix}Pool.Take(60).ToList();   // 上限 60：再多选牌界面摆不下");
+            w.Line($"List<CardModel> {prefix}Cand = {prefix}Pool.Take(60).Select(c => {scope}.CreateCard(c, {playerExpr})).ToList();   // 上限 60：再多选牌界面摆不下；规范模型先建实例给选牌界面");
         else
-            w.Line($"List<CardModel> {prefix}Cand = MegaCrit.Sts2.Core.Factories.CardFactory.GetDistinctForCombat({playerExpr}, {prefix}Pool, {m}, {playerExpr}.RunState.Rng.CombatCardGeneration).ToList();   // 池子比候选张数小时本体少给几张：下面按「有几张算几张」");
+            // V0.3.289（用户报「投石 / 来自炼狱」两张牌都没效果）：多选 1 的候选也走的是
+            // GetDistinctForCombat → FilterForCombat，会把显式自定义组里的：
+            //   · 基础稀有度（这里「来自炼狱」的打击 / 防御，Rarity=Basic）；
+            //   · CanBeGeneratedInCombat=false 的自定义诅咒（这里「投石」的退化 / 石化）
+            // 整池滤空 → __trCand.Count == 0 → 选牌界面不弹、变化整段跳过。
+            // 显式组 / 关键词 / 标签走 V0.2.308 那套「直接按名单抽」；普通卡池维持原位体过滤。
+            // 候选必须是能直接进选牌界面的**战斗 / 牌组实例**（界面会读 Owner）；这里只把「抽哪些卡」
+            // 从 GetDistinctForCombat 换成 TakeRandom，再按调用方给的 scope 创建实例。
+            // 后续用 picked.CanonicalInstance 再 CreateCard，避免对可变实例二次 ToMutable（MutableModelException）。
+            w.Line(ExplicitSpawnPoolBypassesCombatFilter(e, p)
+                ? $"List<CardModel> {prefix}Cand = MegaCrit.Sts2.Core.Extensions.IEnumerableExtensions.TakeRandom({prefix}Pool.Distinct(), {m}, {playerExpr}.RunState.Rng.CombatCardGeneration).{make};   // 显式组绕开 GetDistinctForCombat（基础 / 诅咒会被本体滤掉）"
+                : $"List<CardModel> {prefix}Cand = MegaCrit.Sts2.Core.Extensions.IEnumerableExtensions.TakeRandom(MegaCrit.Sts2.Core.Factories.CardFactory.FilterForCombat({prefix}Pool), {m}, {playerExpr}.RunState.Rng.CombatCardGeneration).{make};   // 普通池仍先过 FilterForCombat；池子不够时按实际张数");
         w.Line($"CardModel? {prefix}Pick = null;");
         w.Open($"if ({prefix}Cand.Count > 0)");
         w.Line($"{prefix}Pick = {prefix}Cand.Count <= 3 ? await CardSelectCmd.FromChooseACardScreen({choiceExpr}, {prefix}Cand, {playerExpr}, canSkip: false) : (await CardSelectCmd.FromSimpleGrid({choiceExpr}, {prefix}Cand, {playerExpr}, new CardSelectorPrefs({promptExpr}, 1))).FirstOrDefault();");
