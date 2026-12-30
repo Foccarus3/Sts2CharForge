@@ -259,6 +259,27 @@ public static class PluginGen
         return sb.ToString();
     }
 
+    /// <summary>
+    /// 生成器从插件清单拷进工程的目标文件（相对工程根，/ 分隔）。
+    ///
+    /// 与 <see cref="CopyInto"/> 走同一套 ResolveFilePatterns，只列出 csFiles / assetFiles 真正会写出的目标；
+    /// **不扫描目录**。V0.3.292：编辑器扩展（如 EnemyForge）会把并入产物写进同一个
+    /// plugin_assets/&lt;插件id&gt;/ 目录，扫描目录会把它们误记成插件产物，下一次生成就会删掉。
+    /// 快照只使用这份清单（+ 实际写出的页面 outputs）。
+    /// </summary>
+    public static List<string> CopyIntoDestinationFiles(PluginSpec p, CharacterProfile? profile)
+    {
+        var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (p.Problems.Count > 0 || !p.Enabled) return files.ToList();
+        string csPrefix = "cs/Plugins/" + SafeFolderId(p.Id) + "/";
+        string assetPrefix = "plugin_assets/" + SafeFolderId(p.Id) + "/";
+        foreach (var (_, destRel) in ResolveFilePatterns(p, p.CsFiles, profile))
+            files.Add(csPrefix + destRel.Replace('\\', '/'));
+        foreach (var (_, destRel) in ResolveFilePatterns(p, p.AssetFiles, profile))
+            files.Add(assetPrefix + destRel.Replace('\\', '/'));
+        return files.ToList();
+    }
+
     public static int CopyInto(string projectRoot, CharacterProfile? profile = null)
     {
         int n = 0;

@@ -193,9 +193,10 @@ public static class ModGenerator
         }
         Directory.CreateDirectory(root);
         Log($"生成工程目录：{root}");
-        // V0.3.281：快照存在 → 清掉上次属于插件生成物的具体文件（含已取消 / 卸载插件、页面 outputs）；
-        // 旧工程没有快照 → 只能按“已安装插件 id 的 plugin_assets/<id>”这个可归属规则清理，
-        // 不认识的 plugin_assets 子目录（如 multichar）保留并在日志说明。
+        // V0.3.281：快照存在 → 清掉上次属于插件生成物的具体文件（含已取消 / 卸载插件、页面 outputs）。
+        // V0.3.292（EnemyForge 产物被删）：只信任“只记生成器自有文件”的新版快照；旧快照 / 无快照时
+        // 保留 plugin_assets 现有内容，绝不按“已安装插件 id”把 plugin_assets/<id> 整棵删除
+        //（同目录下可能有 EnemyForge 等编辑器扩展并入的产物）。
         if (clearedExistingProject)
         {
             int pluginRemoved = Plugins.PluginSnapshotStore.CleanupAfterClear(root, previousPluginSnapshot, profile, Log);
@@ -874,8 +875,9 @@ public static class ModGenerator
 
     /// <summary>
     /// V0.3.10：清掉上一次生成的工程，但**保留 `plugin_assets/`**。
-    /// V0.3.281 起紧随其后的 PluginSnapshotStore.CleanupAfterClear 会按快照 / 已安装插件 id
-    /// 清掉旧插件副本（含 plugin_assets/&lt;id&gt;），认不出的资源目录仍保留。
+    /// V0.3.281 起紧随其后的 PluginSnapshotStore.CleanupAfterClear 会按可信快照逐个清理
+    /// **生成器自己写入**的旧插件文件（含 plugin_assets/&lt;id&gt;/ 下的自有副本）；
+    /// V0.3.292 起不再按插件 id 整棵删除目录，编辑器扩展并入同一 plugin_assets/&lt;id&gt;/ 的文件保留。
     ///
     /// <para>插件的图片 / 资产（敌人生成器这类）是插件自己的数据，不该被「清理旧工程」删掉 ——
     /// 插件作者实测「点击构建后，工程里放图片的文件夹直接消失」。约定：原图放

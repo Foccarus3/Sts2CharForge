@@ -7,7 +7,12 @@ namespace Sts2CharForge.Core.Plugins;
 /// <summary>V0.3.281：生成工程记住的插件清单（.forge/plugin_snapshot.json）。</summary>
 public sealed class PluginSnapshotDocument
 {
-    public int Schema { get; set; } = 1;
+    /// <summary>
+    /// V0.3.292：快照格式 2 = Files 只记录生成器真正写出的自有文件，不能按插件 id 目录推断。
+    /// 旧格式 1 的 Files 是“扫描整个 id 目录”得来的，无法区分编辑器并入产物，因此新清理逻辑不信任它。
+    /// </summary>
+    public const int CurrentSchema = 2;
+    public int Schema { get; set; } = CurrentSchema;
     public string ModId { get; set; } = "";
     public string SelectionMode { get; set; } = PluginSelectionSpec.InheritGlobalMode;
     public List<PluginSnapshotPlugin> Plugins { get; set; } = new();
@@ -19,7 +24,11 @@ public sealed class PluginSnapshotPlugin
     public string Name { get; set; } = "";
     public string Version { get; set; } = "";
     public string Author { get; set; } = "";
-    /// <summary>由这个插件生成到工程里的相对路径（用 / 分隔）。清理时只删快照里认识的这些文件。</summary>
+    /// <summary>
+    /// 由生成器自己写进工程、并由这个插件拥有的相对路径（用 / 分隔）。
+    /// 只包含 csFiles / assetFiles 的目标与页面 outputs；**不包含**其他程序写入同一 plugin_assets/&lt;id&gt;/ 的文件。
+    /// 清理时只删快照里认识的这些文件。
+    /// </summary>
     public List<string> Files { get; set; } = new();
 }
 
@@ -54,8 +63,12 @@ public static class PluginSnapshotStore
     }
 
     /// <summary>
-    /// 记录当前工程实际由启用插件生成的文件：cs/Plugins/&lt;id&gt;/...、plugin_assets/&lt;id&gt;/...，
+    /// 记录生成器自己写出的插件文件：
+    /// csFiles 的目标（cs/Plugins/&lt;id&gt;/...）、assetFiles 的目标（plugin_assets/&lt;id&gt;/...），
     /// 以及插件自定义页 outputs 写出的每个目标文件。必须在 CopyInto / WritePages 之后调用。
+    ///
+    /// V0.3.292：不再扫描整个 cs/Plugins/&lt;id&gt;/ 或 plugin_assets/&lt;id&gt;/ 目录。
+    /// 同一目录里可能有编辑器扩展（EnemyForge 等）并入的产物，扫描会把它们当成插件副本并在下次生成时删掉。
     /// </summary>
     public static PluginSnapshotDocument Create(string projectRoot, CharacterProfile profile)
     {
@@ -67,8 +80,8 @@ public static class PluginSnapshotStore
         foreach (var p in PluginRegistry.ActivePlugins.OrderBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
         {
             var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-            AddDir(projectRoot, Path.Combine("cs", "Plugins", PluginGen.SafeFolderId(p.Id)), files);
-            AddDir(projectRoot, Path.Combine("plugin_assets", PluginGen.SafeFolderId(p.Id)), files);
+            foreach (string rel in PluginGen.CopyIntoDestinationFiles(p, profile))
+                if (File.Exists(SafeProjectFile(projectRoot, rel) ?? "")) files.Add(rel);
             foreach (string rel in PluginGen.PageOutputPaths(p))
                 if (File.Exists(SafeProjectFile(projectRoot, rel) ?? "")) files.Add(rel);
             doc.Plugins.Add(new PluginSnapshotPlugin
@@ -80,18 +93,6 @@ public static class PluginSnapshotStore
         return doc;
     }
 
-    private static void AddDir(string projectRoot, string relDir, SortedSet<string> files)
-    {
-        try
-        {
-            string dir = Path.Combine(projectRoot, relDir.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(dir)) return;
-            foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                files.Add(Path.GetRelativePath(projectRoot, f).Replace('\\', '/'));
-        }
-        catch { /* 快照是元数据：列出目录失败不能让生成失败 */ }
-    }
-
     public static void Write(string projectRoot, CharacterProfile profile)
     {
         var doc = Create(projectRoot, profile);
@@ -101,10 +102,14 @@ public static class PluginSnapshotStore
     }
 
     /// <summary>
-    /// 在已清空旧工程（但保留 plugin_assets）之后清理不再属于当前工程的插件生成物。
-    /// 1) 上次快照里记录的每个文件（含页面输出、当前已取消 / 卸载插件）；2) 所有已安装插件 id
-    /// 对应的 plugin_assets/&lt;id&gt;（随后由当前启用插件重新拷贝一份）。
-    /// 最后只留下不认识的 plugin_assets 子目录（如 multichar）不动。
+    /// 在已清空旧工程（但保留 plugin_assets）之后清理不再属于当前工程的、**生成器自己拥有**的插件文件。
+    ///
+    /// V0.3.292（用户报告 EnemyForge 产物被删）：
+    ///   · 只按可信快照（Schema &gt;= 2）里记录的生成器自有文件逐个删除，**绝不按插件 id
+    ///     把 plugin_assets/&lt;id&gt;/ 整棵删掉** —— 同一目录下可能有编辑器扩展（EnemyForge 等）并入的文件；
+    ///   · 旧格式快照（Schema 1）的清单是扫描整个 id 目录得来的，无法区分来源，不能用来删除；
+    ///     本次保留这些文件，生成结束后写出的新快照只记生成器自有文件；
+    ///   · 旧工程没有快照时同样没有 ownership，保留现有 plugin_assets 内容，只由本次 CopyInto 覆盖/补回自有文件。
     /// </summary>
     public static int CleanupAfterClear(string projectRoot, PluginSnapshotDocument? previous,
         CharacterProfile profile, Action<string>? log = null)
@@ -114,43 +119,37 @@ public static class PluginSnapshotStore
 
         if (previous is not null)
         {
-            foreach (var pl in previous.Plugins ?? new List<PluginSnapshotPlugin>())
+            bool trustedOwnership = previous.Schema >= PluginSnapshotDocument.CurrentSchema;
+            if (trustedOwnership)
             {
-                foreach (string rel in pl.Files ?? new List<string>())
+                foreach (var pl in previous.Plugins ?? new List<PluginSnapshotPlugin>())
                 {
-                    string? full = SafeProjectFile(projectRoot, rel);
-                    if (full is null || !File.Exists(full)) continue;
-                    try { FsSafe.DeleteFile(full); removed++; PruneEmptyParents(projectRoot, Path.GetDirectoryName(full)); } catch { }
+                    foreach (string rel in pl.Files ?? new List<string>())
+                    {
+                        string? full = SafeProjectFile(projectRoot, rel);
+                        if (full is null || !File.Exists(full)) continue;
+                        try { FsSafe.DeleteFile(full); removed++; PruneEmptyParents(projectRoot, Path.GetDirectoryName(full)); } catch { }
+                    }
                 }
+                var oldIds = (previous.Plugins ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var newIds = PluginRegistry.Plugins.Where(x => x.Problems.Count == 0).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var off = oldIds.Where(id => !newIds.Contains(id)).OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToList();
+                if (off.Count > 0) log?.Invoke("  上次工程用到、现在已经不在已安装列表里的插件产物已清：" + string.Join("、", off));
             }
-            var oldIds = (previous.Plugins ?? new()).Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var newIds = PluginRegistry.Plugins.Where(x => x.Problems.Count == 0).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var off = oldIds.Where(id => !newIds.Contains(id)).OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToList();
-            if (off.Count > 0) log?.Invoke("  上次工程用到、现在已经不在已安装列表里的插件产物已清：" + string.Join("、", off));
+            else
+            {
+                // 绝不能把旧快照当“插件产物全清单”：它可能就是按目录扫出来的，EnemyForge 并入的
+                // 敌人 .cs / 图片 / 本地化都在里面。保留并升级快照，比“清理干净”重要。
+                log?.Invoke("  [信息] 旧版插件快照不用于删除 plugin_assets 文件（旧记录无法区分插件副本与编辑器并入产物）；生成后会升级为只记录生成器自有文件的快照。");
+            }
         }
 
-        // 当前已安装插件 id 的资产目录一定可归属到插件；全部清掉后让本次启用的插件重新拷入，
-        // 也顺手解决“不勾某插件后再生成，plugin_assets 里的旧副本还在”的实测问题。
-        var knownIds = PluginRegistry.Plugins.Select(p => p.Id)
-            .Concat(previous?.Plugins?.Select(p => p.Id) ?? Enumerable.Empty<string>())
-            .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var knownFolders = new HashSet<string>(knownIds.Select(PluginGen.SafeFolderId), StringComparer.OrdinalIgnoreCase);
-        string assets = Path.Combine(projectRoot, "plugin_assets");
-        foreach (string dir in knownFolders.Select(x => Path.Combine(assets, x)).Where(Directory.Exists))
+        // 旧工程没有快照：没有 ownership（不知道哪些是生成器副本、哪些是编辑器并入产物），
+        // 所以保留现有 plugin_assets 内容。本次 CopyInto 会覆盖/补回启用插件的自有文件。
+        if (Directory.Exists(Path.Combine(projectRoot, "plugin_assets")) && previous is null)
         {
-            try
-            {
-                removed += Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Count();
-                FsSafe.DeleteTree(dir);
-            }
-            catch { }
-        }
-        // 什么也无法归属的子目录（编辑器自带资源等）不删，在日志里说出来。
-        if (Directory.Exists(assets) && previous is null)
-        {
-            foreach (string dir in Directory.GetDirectories(assets))
-                if (!knownFolders.Contains(Path.GetFileName(dir)))
-                    log?.Invoke("  [信息] 保留无法归属到插件清单的旧资源目录：plugin_assets/" + Path.GetFileName(dir));
+            foreach (string dir in Directory.GetDirectories(Path.Combine(projectRoot, "plugin_assets")))
+                log?.Invoke("  [信息] 旧工程没有插件快照，保留现有资源目录：plugin_assets/" + Path.GetFileName(dir));
         }
         return removed;
     }
@@ -163,10 +162,12 @@ public static class PluginSnapshotStore
         if (doc is null)
         {
             string msg = Directory.Exists(root)
-                ? "这个工程还没有插件快照；重新生成时会自动清理已安装插件的旧副本，并建立快照。"
+                ? "这个工程还没有插件快照；重新生成时会保留 plugin_assets 下已有内容（含编辑器并入文件），并建立只记录生成器自有文件的快照。"
                 : "还没有生成过工程，也没有插件快照。";
             return new(false, false, msg);
         }
+        if (doc.Schema < PluginSnapshotDocument.CurrentSchema)
+            return new(true, false, "插件快照是旧版格式（旧记录无法区分生成器副本与编辑器并入文件）；请重新生成工程升级快照。生成时会保留 plugin_assets 下来源不明的内容。");
         var saved = (doc.Plugins ?? new()).Select(p => p.Id + "\u0000" + p.Version).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         var current = PluginRegistry.ActivePlugins.Select(p => p.Id + "\u0000" + p.Version).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         if (saved.SequenceEqual(current, StringComparer.OrdinalIgnoreCase))

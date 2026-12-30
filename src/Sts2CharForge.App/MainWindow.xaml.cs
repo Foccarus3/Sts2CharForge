@@ -53841,17 +53841,17 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				Check("V0.3.281：改了本存档插件选择但未重新生成 → 快照检查明确报不一致，需要重新生成",
 					p281Ensured && !PluginSnapshotStore.Check(p281).Matches && PluginSnapshotStore.Check(p281).Message.Contains("不一致"),
 					PluginSnapshotStore.Check(p281).Message);
-				W281(Path.Combine(p281Proj, "plugin_assets", "uiA281", "manual-stale.txt"), "must-be-removed-with-plugin-id-dir");
+				W281(Path.Combine(p281Proj, "plugin_assets", "uiA281", "manual-stale.txt"), "must-survive-unknown-editor-file");
 				ModGenerator.ClearGeneratedProjectKeepingPluginAssets(p281Proj);
 				int p281Removed = PluginSnapshotStore.CleanupAfterClear(p281Proj, p281OldSnap, p281, null);
 				PluginGen.CopyInto(p281Proj, p281);
 				PluginGen.WritePages(p281Proj);
 				PluginSnapshotStore.Write(p281Proj, p281);
-				Check("V0.3.281：重生成清掉已取消插件的 cs/Plugins/<id>、plugin_assets/<id>，保留无关的 plugin_assets/multichar",
-					p281Removed >= 2
+				Check("V0.3.292：重生成清掉已取消插件自己的 cs/Plugins/<id> 与 plugin_assets/<id> 自有文件；同目录手工文件与无关的 multichar 保留",
+					p281Removed >= 1
 					&& !Directory.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiA281"))
 					&& !File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiA281", "a.txt"))
-					&& !File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiA281", "manual-stale.txt"))
+					&& File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiA281", "manual-stale.txt"))
 					&& File.Exists(Path.Combine(p281Proj, "plugin_assets", "multichar", "keep.txt"))
 					&& File.Exists(Path.Combine(p281Proj, "cs", "Plugins", "uiB281", "B.cs"))
 					&& File.Exists(Path.Combine(p281Proj, "plugin_assets", "uiB281", "b.txt")),
@@ -53882,9 +53882,9 @@ public sealed record TriggerScopeOption(string Id, string Display);
 				W281(Path.Combine(p281LegacyRoot, "plugin_assets", "uiB281", "old_asset.png"), "old");
 				W281(Path.Combine(p281LegacyRoot, "plugin_assets", "multichar", "keep.txt"), "keep");
 				int p281LegacyRemoved = PluginSnapshotStore.CleanupAfterClear(p281LegacyRoot, null, p281, null);
-				Check("V0.3.281：旧工程没有快照时也不静默删未知目录：只清理已安装插件 id 的 plugin_assets/<id>，multichar 保留",
-					p281LegacyRemoved == 1
-					&& !Directory.Exists(Path.Combine(p281LegacyRoot, "plugin_assets", "uiB281"))
+				Check("V0.3.292：旧工程没有快照时不按插件 id 整棵删目录：plugin_assets/uiB281 旧文件与 multichar 都保留",
+					p281LegacyRemoved == 0
+					&& File.Exists(Path.Combine(p281LegacyRoot, "plugin_assets", "uiB281", "old_asset.png"))
 					&& File.Exists(Path.Combine(p281LegacyRoot, "plugin_assets", "multichar", "keep.txt")),
 					$"legacy removed={p281LegacyRemoved}");
 
@@ -53915,6 +53915,161 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			finally
 			{
 				try { Directory.Delete(p281Root, true); } catch { }
+				try { PluginRegistry.Load(AppContext.BaseDirectory); } catch { }
+				try { RebuildProfilePluginSelectionUi(); } catch { }
+			}
+		}
+
+		// ===== V0.3.292：插件快照只记生成器自有文件，不整棵删除 plugin_assets/<id>（EnemyForge 并入产物保留）=====
+		{
+			string v292Root = Path.Combine(Path.GetTempPath(), "forge_uicheck_plugin_owner292_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			string v292App = Path.Combine(v292Root, "app");
+			string v292Plugins = Path.Combine(v292App, "plugins");
+			void W292(string path, string text)
+			{
+				Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+				File.WriteAllText(path, text, new UTF8Encoding(false));
+			}
+			const string V292PluginManifestOld = """
+			{
+			  "id": "enemyforge-editor", "name": "自检 EnemyForge 编辑器插件", "version": "0.12.37", "apiVersion": "2",
+			  "csFiles": [ "cs/EnemyForgePlugin.cs" ],
+			  "assetFiles": [ "assets/old_owned.txt" ]
+			}
+			""";
+			const string V292PluginManifestNew = """
+			{
+			  "id": "enemyforge-editor", "name": "自检 EnemyForge 编辑器插件", "version": "0.12.37", "apiVersion": "2",
+			  "csFiles": [ "cs/EnemyForgePlugin.cs" ],
+			  "assetFiles": [ "assets/new_owned.txt" ]
+			}
+			""";
+			W292(Path.Combine(v292Plugins, "enemyforge-editor", "plugin.json"), V292PluginManifestOld);
+			W292(Path.Combine(v292Plugins, "enemyforge-editor", "cs", "EnemyForgePlugin.cs"),
+				"namespace UiCheck292Plugin; public static class PluginOwned { }");
+			W292(Path.Combine(v292Plugins, "enemyforge-editor", "assets", "old_owned.txt"), "generator-owned-old");
+			W292(Path.Combine(v292Plugins, "enemyforge-editor", "assets", "new_owned.txt"), "generator-owned-new");
+			try
+			{
+				var v292Sel = new PluginSelectionSpec { Mode = PluginSelectionSpec.CustomMode, Enabled = { "enemyforge-editor" } };
+				PluginRegistry.Load(v292App, v292Sel);
+				var v292Profile = ProfileFactory.Sample();
+				v292Profile.ModId = "UiCheckEnemyForge292";
+				v292Profile.Paths.OutputDir = v292Root;
+				v292Profile.SaveName = "UiCheckEnemyForge292";
+				v292Profile.PluginSelection = v292Sel;
+				string v292Proj = ModGenerator.ProjectRootOf(v292Profile);
+				Directory.CreateDirectory(v292Proj);
+				PluginGen.CopyInto(v292Proj, v292Profile);
+				PluginGen.WritePages(v292Proj);
+
+				// 模拟 EnemyForge 并入产物：写在同一个 plugin_assets/enemyforge_editor/ 目录的下级；
+				// 再加 EventForge 风格的同级引用文件和一个目录根下的人工文件。
+				string v292InjectedDir = Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "UiCheckEnemyForge292");
+				W292(Path.Combine(v292InjectedDir, "EnemyForgeEnemies.cs"),
+					"namespace GeneratedEnemyForge; public static class Enemies { }");
+				W292(Path.Combine(v292InjectedDir, "EnemyForgeEncounters.cs"),
+					"namespace GeneratedEnemyForge; public static class Encounters { }");
+				W292(Path.Combine(v292InjectedDir, "pig_frames.png"), "not-a-real-png");
+				W292(Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "manual_note.txt"), "manual");
+				string v292EventDir = Path.Combine(v292Proj, "plugin_assets", "uicheckpig292");
+				W292(Path.Combine(v292EventDir, "EventForge_Proxy.cs"),
+					"namespace UiCheck292Events; public static class Proxy { public static System.Type T => typeof(GeneratedEnemyForge.Enemies); }");
+
+				// 即使快照是在编辑器并入之后写的，也只应记生成器自己的 csFiles / assetFiles / 页面 outputs。
+				PluginSnapshotStore.Write(v292Proj, v292Profile);
+				var v292Snap1 = PluginSnapshotStore.TryRead(v292Proj);
+				Check("V0.3.292：插件快照升级为 ownership 格式，只记生成器自有文件（不含同目录 EnemyForge 并入 .cs / 图片 / 手工文件）",
+					v292Snap1 is not null && v292Snap1.Schema == PluginSnapshotDocument.CurrentSchema
+					&& v292Snap1.Plugins.Any(x => x.Id == "enemyforge-editor"
+						&& x.Files.Contains("cs/Plugins/enemyforge_editor/EnemyForgePlugin.cs")
+						&& x.Files.Contains("plugin_assets/enemyforge_editor/old_owned.txt")
+						&& !x.Files.Any(f => f.Contains("EnemyForgeEnemies.cs") || f.Contains("EnemyForgeEncounters.cs")
+							|| f.Contains("pig_frames.png") || f.Contains("manual_note.txt")
+							|| f.Contains("uicheckpig292"))),
+					v292Snap1 is null ? "(没有快照)" : string.Join(" / ", v292Snap1.Plugins.SelectMany(x => x.Files)));
+
+				// 模拟用户点下一次「生成工程」：先整工程清理（只保 plugin_assets），再按上一份可信快照清自有文件。
+				var v292Prev = PluginSnapshotStore.TryRead(v292Proj);
+				ModGenerator.ClearGeneratedProjectKeepingPluginAssets(v292Proj);
+				int v292Removed = PluginSnapshotStore.CleanupAfterClear(v292Proj, v292Prev, v292Profile, null);
+				Check("V0.3.292：重生成只删生成器自己的旧 asset，EnemyForge 并入的 .cs / 图片、同目录手工文件与 EventForge 引用全部保留",
+					v292Removed == 1
+					&& !File.Exists(Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "old_owned.txt"))
+					&& File.Exists(Path.Combine(v292InjectedDir, "EnemyForgeEnemies.cs"))
+					&& File.Exists(Path.Combine(v292InjectedDir, "EnemyForgeEncounters.cs"))
+					&& File.Exists(Path.Combine(v292InjectedDir, "pig_frames.png"))
+					&& File.Exists(Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "manual_note.txt"))
+					&& File.Exists(Path.Combine(v292EventDir, "EventForge_Proxy.cs")),
+					$"removed={v292Removed}");
+
+				// 插件换版：旧 asset 已删且不再产出，新 asset 由 CopyInto 写入；并入文件仍然活着。
+				W292(Path.Combine(v292Plugins, "enemyforge-editor", "plugin.json"), V292PluginManifestNew);
+				PluginRegistry.Load(v292App, v292Sel);
+				PluginGen.CopyInto(v292Proj, v292Profile);
+				PluginGen.WritePages(v292Proj);
+				PluginSnapshotStore.Write(v292Proj, v292Profile);
+				var v292Snap2 = PluginSnapshotStore.TryRead(v292Proj);
+				Check("V0.3.292：插件旧 asset 不复活，新 asset 正常写入并只记自有文件；EnemyForge 产物跨连续生成稳定",
+					File.Exists(Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "new_owned.txt"))
+					&& !File.Exists(Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "old_owned.txt"))
+					&& File.Exists(Path.Combine(v292InjectedDir, "EnemyForgeEnemies.cs"))
+					&& File.Exists(Path.Combine(v292InjectedDir, "pig_frames.png"))
+					&& File.Exists(Path.Combine(v292Proj, "plugin_assets", "enemyforge_editor", "manual_note.txt"))
+					&& v292Snap2 is not null
+					&& v292Snap2.Plugins.Any(x => x.Id == "enemyforge-editor"
+						&& x.Files.Contains("plugin_assets/enemyforge_editor/new_owned.txt")
+						&& !x.Files.Any(f => f.Contains("EnemyForgeEnemies.cs") || f.Contains("uicheckpig292"))),
+					v292Snap2 is null ? "(没有快照)" : string.Join(" / ", v292Snap2.Plugins.SelectMany(x => x.Files)));
+
+				// 旧格式快照（Schema 1：按目录扫描，不能区分来源）不用于删除；旧自有文件也一起保守保留。
+				string v292Legacy = Path.Combine(v292Root, "legacy");
+				string v292LegacyInjected = Path.Combine(v292Legacy, "plugin_assets", "enemyforge_editor", "UiCheckEnemyForge292", "EnemyForgeEnemies.cs");
+				W292(v292LegacyInjected, "namespace GeneratedEnemyForge; public static class LegacyEnemies { }");
+				W292(Path.Combine(v292Legacy, "plugin_assets", "enemyforge_editor", "old_owned.txt"), "old-owned");
+				W292(Path.Combine(v292Legacy, "plugin_assets", "enemyforge_editor", "manual_note.txt"), "manual");
+				var v292LegacySnap = new PluginSnapshotDocument
+				{
+					Schema = 1,
+					ModId = v292Profile.ModId,
+					Plugins =
+					{
+						new PluginSnapshotPlugin
+						{
+							Id = "enemyforge-editor", Version = "0.12.37",
+							Files =
+							{
+								"plugin_assets/enemyforge_editor/UiCheckEnemyForge292/EnemyForgeEnemies.cs",
+								"plugin_assets/enemyforge_editor/old_owned.txt",
+							},
+						},
+					},
+				};
+				int v292LegacyRemoved = PluginSnapshotStore.CleanupAfterClear(v292Legacy, v292LegacySnap, v292Profile, null);
+				Check("V0.3.292：旧版 Schema 1 快照（旧记录混着 EnemyForge 文件）不用于删除；旧自有文件与并入文件都保留，新快照只记新自有文件",
+					v292LegacyRemoved == 0
+					&& File.Exists(v292LegacyInjected)
+					&& File.Exists(Path.Combine(v292Legacy, "plugin_assets", "enemyforge_editor", "old_owned.txt"))
+					&& File.Exists(Path.Combine(v292Legacy, "plugin_assets", "enemyforge_editor", "manual_note.txt"))
+					&& PluginSnapshotStore.Create(v292Legacy, v292Profile).Plugins
+						.Where(x => x.Id == "enemyforge-editor").SelectMany(x => x.Files)
+						.All(f => !f.Contains("EnemyForgeEnemies.cs")),
+					$"legacy removed={v292LegacyRemoved}");
+
+				// 旧工程完全没有快照：同样没有 ownership，不能被“已安装插件 id”一把整删。
+				string v292NoSnap = Path.Combine(v292Root, "nosnapshot");
+				string v292NoSnapInjected = Path.Combine(v292NoSnap, "plugin_assets", "enemyforge_editor", "UiCheckEnemyForge292", "EnemyForgeEnemies.cs");
+				W292(v292NoSnapInjected, "namespace GeneratedEnemyForge; public static class NoSnapEnemies { }");
+				W292(Path.Combine(v292NoSnap, "plugin_assets", "enemyforge_editor", "manual_note.txt"), "manual");
+				int v292NoSnapRemoved = PluginSnapshotStore.CleanupAfterClear(v292NoSnap, null, v292Profile, null);
+				Check("V0.3.292：旧工程没有快照时不按已安装插件 id 整棵删 plugin_assets/enemyforge_editor",
+					v292NoSnapRemoved == 0 && File.Exists(v292NoSnapInjected)
+					&& File.Exists(Path.Combine(v292NoSnap, "plugin_assets", "enemyforge_editor", "manual_note.txt")),
+					$"no-snapshot removed={v292NoSnapRemoved}");
+			}
+			finally
+			{
+				try { Directory.Delete(v292Root, true); } catch { }
 				try { PluginRegistry.Load(AppContext.BaseDirectory); } catch { }
 				try { RebuildProfilePluginSelectionUi(); } catch { }
 			}
