@@ -54075,6 +54075,78 @@ public sealed record TriggerScopeOption(string Id, string Display);
 			}
 		}
 
+		// ===== V0.3.293：naiyi_story 等插件生成的 C# 使用 RitsuLib（STS2RitsuLib）时自动补引用 =====
+		{
+			string v293Root = Path.Combine(Path.GetTempPath(), "forge_uicheck_ritsulib293_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			string v293Mods = Path.Combine(v293Root, "mods");
+			string v293Pkg = Path.Combine(v293Mods, "RitsuLibFake");
+			string v293Game = Path.Combine(v293Root, "game");
+			void W293(string path, string text)
+			{
+				Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+				File.WriteAllText(path, text, new UTF8Encoding(false));
+			}
+			W293(Path.Combine(v293Game, "release_info.json"), "{\"version\":\"v0.114.0\"}");
+			W293(Path.Combine(v293Pkg, "mod_manifest.json"), "{\"id\":\"STS2-RitsuLib\",\"version\":\"999.0.0\"}");
+			W293(Path.Combine(v293Pkg, "RitsuLib.References.props"), "<Project></Project>");
+			foreach (string target in new[] { "0.113.0", "0.114.0" })
+			{
+				W293(Path.Combine(v293Pkg, "compat", target, "STS2-RitsuLib.dll"), "fake");
+				W293(Path.Combine(v293Pkg, "compat", target, "STS2-RitsuLib.Runtime.dll"), "fake");
+			}
+			foreach (string name in new[] { "STS2-RitsuLib.Shared.dll", "STS2-RitsuLib.Ui.dll", "STS2-RitsuLib.Settings.dll" })
+				W293(Path.Combine(v293Pkg, "shared", name), "fake");
+			try
+			{
+				var v293Profile = ProfileFactory.Sample();
+				v293Profile.ModId = "UiCheckRitsu293";
+				v293Profile.SaveName = "UiCheckRitsu293";
+				v293Profile.CharacterClass = "UiCheckRitsu293";
+				v293Profile.Paths.InstallDir = v293Mods;
+				v293Profile.Paths.GameDataDir = Path.Combine(v293Game, "data_sts2_windows_x86_64");
+				v293Profile.Paths.VanillaProject = v293Game;
+				v293Profile.Paths.OutputDir = Path.Combine(v293Root, "out");
+				Directory.CreateDirectory(v293Profile.Paths.GameDataDir);
+				string v293Csproj = ProjectFilesGen.Csproj(Naming.From(v293Profile));
+				Check("V0.3.293：工程模板带条件导入 RitsuLib.References.props（该文件不存在时自动跳过，普通工程不受影响）",
+					v293Csproj.Contains("libs\\RitsuLib\\RitsuLib.References.props")
+					&& v293Csproj.Contains("Condition=\"Exists("), "有条件导入");
+
+				string v293Proj = Path.Combine(v293Root, "proj");
+				Directory.CreateDirectory(v293Proj);
+				File.WriteAllText(Path.Combine(v293Proj, "mod_manifest.json"), ProjectFilesGen.Manifest(v293Profile), new UTF8Encoding(false));
+				W293(Path.Combine(v293Proj, "plugin_assets", "naiyi_story", "NaiyiStoryGenerated.cs"),
+					"using STS2RitsuLib.Timeline.Scaffolding;\nnamespace UiCheckNaiyi;\npublic static class Probe { public static System.Type T => typeof(ModStoryTemplate); }");
+				Check("V0.3.293：只识别真正引用 STS2RitsuLib 的 C# 文件（按相对路径列出）",
+					RitsuLibSupport.FindCodeFilesUsingRitsuLib(v293Proj).SequenceEqual(new[] { "plugin_assets/naiyi_story/NaiyiStoryGenerated.cs" }),
+					string.Join(" / ", RitsuLibSupport.FindCodeFilesUsingRitsuLib(v293Proj)));
+				bool v293Prepared = RitsuLibSupport.TryEnsure(v293Profile, v293Proj, null, out string? v293Err);
+				Check("V0.3.293：检测到 STS2RitsuLib 后，从本机 RitsuLib 包复制 References.props 与匹配游戏版本的编译引用到 libs/RitsuLib/",
+					v293Prepared && string.IsNullOrEmpty(v293Err)
+					&& File.Exists(Path.Combine(v293Proj, "libs", "RitsuLib", "RitsuLib.References.props"))
+					&& File.Exists(Path.Combine(v293Proj, "libs", "RitsuLib", "compat", "0.114.0", "STS2-RitsuLib.dll"))
+					&& File.Exists(Path.Combine(v293Proj, "libs", "RitsuLib", "compat", "0.114.0", "STS2-RitsuLib.Runtime.dll"))
+					&& File.Exists(Path.Combine(v293Proj, "libs", "RitsuLib", "shared", "STS2-RitsuLib.Shared.dll"))
+					&& !Directory.Exists(Path.Combine(v293Proj, "libs", "RitsuLib", "compat", "0.113.0")),
+					v293Err ?? "已复制");
+				Check("V0.3.293：mod_manifest.json 自动声明 STS2-RitsuLib 前置及复制包的版本",
+					File.ReadAllText(Path.Combine(v293Proj, "mod_manifest.json")).Contains("\"STS2-RitsuLib\"")
+					&& File.ReadAllText(Path.Combine(v293Proj, "mod_manifest.json")).Contains("999.0.0"), "已声明");
+				string v293Plain = Path.Combine(v293Root, "plain");
+				Directory.CreateDirectory(v293Plain);
+				File.WriteAllText(Path.Combine(v293Plain, "mod_manifest.json"), ProjectFilesGen.Manifest(v293Profile), new UTF8Encoding(false));
+				bool v293PlainOk = RitsuLibSupport.TryEnsure(v293Profile, v293Plain, null, out string? v293PlainErr);
+				Check("V0.3.293：没有代码引用 RitsuLib 时不复制任何 libs/RitsuLib、不修改模组前置",
+					v293PlainOk && string.IsNullOrEmpty(v293PlainErr)
+					&& !Directory.Exists(Path.Combine(v293Plain, "libs", "RitsuLib"))
+					&& !File.ReadAllText(Path.Combine(v293Plain, "mod_manifest.json")).Contains("STS2-RitsuLib"), "未改动");
+			}
+			finally
+			{
+				try { Directory.Delete(v293Root, true); } catch { }
+			}
+		}
+
 		// ===== V0.2.341：「每 N 张牌触发一次」整体晚一张（用户报：手刃形态「用两张牌」不给、第三张才给）=====
 		// 真因两条（都对着本体源码核过）：
 		// ① CardModel.Play 的顺序是 `Hook.BeforeCardPlayed(...)` → `History.CardPlayStarted(...)` → OnPlay，

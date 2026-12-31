@@ -828,6 +828,11 @@ public static class ModGenerator
         if (pluginPages > 0) PluginCompatGen.WrapPluginNamespaces(root);
         if (pluginPages > 0)
             Log($"  插件自定义页：{pluginPages} 个文件已按页面里填的值生成进工程");
+        // V0.3.293（用户报 naiyi_story 构建缺 STS2RitsuLib）：插件生成的 C# 可能引用 RitsuLib。
+        // 若检测到 STS2RitsuLib，就从本机已安装的 RitsuLib 包取编译引用并写前置；
+        // 找不到时生成阶段直接报清楚，而不是让用户对着一堆 CS0246 猜。
+        if (!RitsuLibSupport.TryEnsure(profile, root, Log, out string? ritsuError) && ritsuError is not null)
+            issues.Add(new("错误", ritsuError));
         // V0.3.281：这次生成的插件集与文件清单落成工程快照（.forge/plugin_snapshot.json，PCK exclude）。
         // 下次生成先按它清理旧产物；打开存档 / 选择变化时可以对比它是不是过期。
         Plugins.PluginSnapshotStore.Write(root, profile);

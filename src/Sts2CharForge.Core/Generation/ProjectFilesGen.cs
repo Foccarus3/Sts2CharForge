@@ -57,6 +57,14 @@ export/convert_text_resources_to_binary=false
     </Reference>
   </ItemGroup>
 
+  <!--
+    V0.3.293：插件生成的代码可能使用 RitsuLib（例如 naiyi_story 的 Story / Epoch）。
+    生成器检测到 STS2RitsuLib 时会把本机 RitsuLib 0.6.x 的官方 References.props 和对应游戏版本的
+    编译引用复制到 libs/RitsuLib/。文件不存在时 import 自动跳过，不影响没有 RitsuLib 的工程。
+  -->
+  <Import Project="$(MSBuildProjectDirectory)\libs\RitsuLib\RitsuLib.References.props"
+          Condition="Exists('$(MSBuildProjectDirectory)\libs\RitsuLib\RitsuLib.References.props')" />
+
   <Target Name="CopyCustomOutput" AfterTargets="Build">
     <ItemGroup>
       <OutputDlls Include="$(OutputPath)\$(AssemblyName).dll" />
